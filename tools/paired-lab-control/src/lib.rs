@@ -142,7 +142,7 @@ struct ObservedLine {
 }
 
 impl Lab {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn test_output_burst(&mut self) {
         let (sender, events) = mpsc::sync_channel(128);
         let mut output = "CONTROL volume 1 muted false\n".repeat(512);
@@ -151,17 +151,17 @@ impl Lab {
         self.events = Some(events);
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn test_volume(&self) -> Option<u8> {
         self.snapshot.volume
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn test_take_stdin(&mut self) -> std::process::ChildStdin {
         self.child.as_mut().unwrap().stdin.take().unwrap()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_running(&mut self) {
         self.snapshot.running = true;
     }

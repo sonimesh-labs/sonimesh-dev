@@ -39,6 +39,9 @@ The output probe can launch a separately built lab listener alongside its own
 executable; debug builds may fall back to the checkout's debug listener. This
 does not bundle the listener, connect the main desktop shell, or promote the
 fixed lab invitation to production pairing.
+The experimental child-process controller is a separate tool library shared by
+desktop hosts. It manages only the lab listener and its status; it does not add
+Tauri or a production receiver to the shared core crates.
 
 The repository enforces the current direct Rust dependency graph with
 `tools/check_workspace_boundaries.py`, which reads `cargo metadata --no-deps`.

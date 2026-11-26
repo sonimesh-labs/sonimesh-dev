@@ -1330,6 +1330,10 @@ its **Paired audio lab**, first build the child listener from the repository roo
 cargo build -p opus-codec-prototype --bin paired-audio-lab --features playback
 ~~~
 
+The listener process controller is shared in `tools/paired-lab-control`. Run its
+unit tests separately with `cargo +1.98.1 test --locked --manifest-path
+tools/paired-lab-control/Cargo.toml`; the output probe has its own test suite.
+
 The probe first looks for `paired-audio-lab.exe` alongside its own executable.
 In debug builds it falls back to `target/debug/paired-audio-lab.exe` in this
 checkout. For a manually assembled release, place a playback-enabled listener

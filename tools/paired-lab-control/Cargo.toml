@@ -1,0 +1,16 @@
+[package]
+name = "sonimesh-paired-lab-control"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[features]
+test-support = []
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+sonimesh-platform = { path = "../../crates/sonimesh-platform", features = ["cpal-output"] }

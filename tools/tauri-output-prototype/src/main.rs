@@ -1,7 +1,7 @@
 use serde::Serialize;
 mod bluetooth;
-mod lab;
 mod loopback;
+use sonimesh_paired_lab_control as lab;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
