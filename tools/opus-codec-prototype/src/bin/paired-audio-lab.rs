@@ -1978,6 +1978,8 @@ mod tests {
             drop(udp_probe);
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let address = listener.local_addr().unwrap();
+            // A failed receiver closes the socket before replying; keep its error for the client.
+            let (receiver_result, receiver_result_rx) = std::sync::mpsc::channel();
             let server = std::thread::Builder::new()
                 .stack_size(LISTENER_STACK_BYTES)
                 .spawn(move || {
@@ -2021,7 +2023,7 @@ mod tests {
                         ..Options::default()
                     };
                     let mut playback = Playback::prepare(&options).unwrap();
-                    receive_audio(
+                    let result = receive_audio(
                         1,
                         &mut framed,
                         &mut coordinator,
@@ -2032,7 +2034,9 @@ mod tests {
                         &mut 0,
                         &mut false,
                         &mut 0,
-                    )
+                    );
+                    let _ = receiver_result.send(format!("{result:?}"));
+                    result
                 })
                 .unwrap();
             let mut client = TcpStream::connect(address).unwrap();
@@ -2055,7 +2059,15 @@ mod tests {
                 .write_all(&encode_control_frame(&start).unwrap())
                 .unwrap();
             let mut header = [0; 4];
-            client.read_exact(&mut header).unwrap();
+            if let Err(error) = client.read_exact(&mut header) {
+                std::thread::sleep(Duration::from_millis(200));
+                panic!(
+                    "the stream start reply was not read for {duration} ms frames: {error}; receiver: {:?}",
+                    receiver_result_rx
+                        .try_recv()
+                        .unwrap_or_else(|_| "still running".into())
+                );
+            }
             let mut frame = vec![0; u32::from_be_bytes(header) as usize + 4];
             frame[..4].copy_from_slice(&header);
             client.read_exact(&mut frame[4..]).unwrap();

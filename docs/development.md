@@ -494,6 +494,13 @@ It also sends a paced 20 ms native-Opus probe through the real paired listener
 with 120 ms startup buffering and adaptive playout, and requires correlation at
 the decoded output. This host-generated signal does not test Android capture or
 MediaCodec, a physical network, audible playback, or physical latency.
+The listener's in-process loopback test
+`receiver_runs_negotiated_ten_and_twenty_ms_opus_on_udp_loopback` failed
+intermittently on one Windows host on 2026-12-05: the receiver thread ended
+before replying to the stream start, which reached the test client as an
+unexpected end of file. A test binary built before that day's lab changes
+showed the same failure, and the test then passed 23 consecutive runs. The
+cause was not captured; the test now reports the receiver's error if it recurs.
 After the paired lab's empty-stream recovery was moved before packet polling,
 an API 37 x86_64 emulator run of `plays_latency_probe_during_paired_capture`
 used Windows playback and a loopback relay configured with
