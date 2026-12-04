@@ -134,6 +134,18 @@ function evidenceValue(value: unknown): string {
   return text.length <= 80 ? text : `${text.slice(0, 77)}...`
 }
 
+/** Share of played frames the receiver concealed, truncated to 0.1%; empty until frames exist. */
+const concealedShare = computed(() => {
+  const metrics = lab.value.metrics
+  if (!metrics || !/^\d+$/.test(metrics.plc) || !/^\d+$/.test(metrics.decoded)) return null
+  const concealed = BigInt(metrics.plc)
+  const total = concealed + BigInt(metrics.decoded)
+  if (total === 0n) return null
+  const perMille = concealed * 1000n / total
+  const tenths = perMille >= 10n ? (perMille / 10n).toString() : '0'
+  return `${tenths}.${perMille % 10n}% (${metrics.plc} of ${total})`
+})
+
 const LAB_SETTINGS_KEY = 'sonimesh.outputProbe.labSettings'
 const LAB_OUTPUT_ID_KEY = 'sonimesh.outputProbe.outputId'
 const startupBufferChoices = [0, 20, 40, 60, 80, 100, 120]
@@ -167,6 +179,7 @@ interface StoredLabSettings {
   labOutputDevice?: { label: string; sampleRateHz: number; channels: number }
   startupBufferMs?: number
   adaptive?: boolean
+  autoStart?: boolean
   mediaPort?: number
   controlPort?: number
   initialVolume?: number
@@ -188,6 +201,7 @@ function readLabSettings(): StoredLabSettings {
         ? parsed.labOutputDevice as StoredLabSettings['labOutputDevice'] : undefined,
       startupBufferMs: typeof parsed.startupBufferMs === 'number' && startupBufferChoices.includes(parsed.startupBufferMs) ? parsed.startupBufferMs : undefined,
       adaptive: typeof parsed.adaptive === 'boolean' ? parsed.adaptive : undefined,
+      autoStart: parsed.autoStart === true ? true : undefined,
       mediaPort: typeof parsed.mediaPort === 'number' && Number.isInteger(parsed.mediaPort) && parsed.mediaPort >= 0 && parsed.mediaPort <= 65535 ? parsed.mediaPort : undefined,
       controlPort: typeof parsed.controlPort === 'number' && Number.isInteger(parsed.controlPort) && parsed.controlPort >= 0 && parsed.controlPort <= 65535 ? parsed.controlPort : undefined,
       initialVolume: typeof parsed.initialVolume === 'number' && Number.isInteger(parsed.initialVolume) && parsed.initialVolume >= 0 && parsed.initialVolume <= 100 ? parsed.initialVolume : undefined,
@@ -218,6 +232,7 @@ function clearLabSettings() {
   labOutputDevice.value = null
   startupBufferMs.value = 60
   adaptive.value = false
+  autoStart.value = false
   mediaPort.value = '39093'
   controlPort.value = '47610'
   initialVolume.value = 100
@@ -240,7 +255,7 @@ function labEvidenceText(): string | null {
     `Session: ${lab.value.sessionActive ? 'active' : 'last reported'}`,
   ]
   if (lab.value.settings) {
-    lines.push(`Listener launch settings: ${lab.value.settings.startupBufferMs} ms startup buffer; ${lab.value.settings.adaptive ? 'adaptive' : 'fixed'} playout`)
+    lines.push(`Listener settings: ${lab.value.settings.startupBufferMs} ms startup buffer; ${lab.value.settings.adaptive ? 'adaptive' : 'fixed'} playout`)
   }
   if (lab.value.running && lab.value.volume != null && lab.value.muted != null) {
     lines.push(`Receiver controls (current): volume ${lab.value.volume}%; mute ${lab.value.muted ? 'on' : 'off'}`)
@@ -254,6 +269,7 @@ function labEvidenceText(): string | null {
     lines.push(`Decoded frames: ${evidenceValue(metrics.decoded)}`)
     lines.push(`Decoded peak: ${evidenceValue(metrics.peak)}`)
     lines.push(`Concealed frames: ${evidenceValue(metrics.plc)}`)
+    if (concealedShare.value) lines.push(`Concealed share of decoded and concealed frames: ${concealedShare.value}`)
     lines.push(`Decode errors: ${evidenceValue(metrics.decodeErrors)}`)
     lines.push(`Buffered frames: ${evidenceValue(metrics.buffered)}`)
     lines.push(`Output: ${evidenceValue(metrics.output)}`)
@@ -313,6 +329,7 @@ const suggestBusy = ref(false)
 const labOutput = ref(storedLabSettings.labOutput ?? '')
 const startupBufferMs = ref(storedLabSettings.startupBufferMs ?? 60)
 const adaptive = ref(storedLabSettings.adaptive ?? false)
+const autoStart = ref(storedLabSettings.autoStart === true)
 const mediaPort = ref(String(storedLabSettings.mediaPort ?? 39093))
 const mediaPortValid = computed(() => /^\d{1,5}$/.test(mediaPort.value) && Number(mediaPort.value) <= 65535)
 const controlPort = ref(String(storedLabSettings.controlPort ?? 47610))
@@ -351,10 +368,11 @@ let labRequest = 0
 let reconciling = false
 let controlRequest = 0
 let controlTimer: ReturnType<typeof setTimeout> | undefined
-let pendingControl: { volume: number | null; muted: boolean | null; sent: boolean } | null = null
+let pendingControl: { volume: number | null; muted: boolean | null; startupBufferMs: number | null; sent: boolean } | null = null
 let suggestRequest = 0
+let autoStartPending = false
 
-watch([labHost, androidHost, labOutput, startupBufferMs, adaptive, mediaPort, controlPort, initialVolume], () => {
+watch([labHost, androidHost, labOutput, startupBufferMs, adaptive, autoStart, mediaPort, controlPort, initialVolume], () => {
   if (labOutput.value === '') labOutputDevice.value = null
   const selected = !loaded.value || labOutput.value === '' || labOutput.value === 'unavailable'
     ? undefined
@@ -373,6 +391,7 @@ watch([labHost, androidHost, labOutput, startupBufferMs, adaptive, mediaPort, co
     labOutputDevice: labOutputDevice.value ?? undefined,
     startupBufferMs: startupBufferMs.value,
     adaptive: adaptive.value,
+    autoStart: autoStart.value,
     mediaPort: mediaPortValid.value ? Number(mediaPort.value) : undefined,
     controlPort: controlPortValid.value ? Number(controlPort.value) : undefined,
     initialVolume: initialVolume.value,
@@ -398,10 +417,16 @@ function confirmControl(snapshot: LabSnapshot) {
   }
   if (pendingControl?.sent &&
       (pendingControl.volume === null || pendingControl.volume === snapshot.volume) &&
-      (pendingControl.muted === null || pendingControl.muted === snapshot.muted)) {
+      (pendingControl.muted === null || pendingControl.muted === snapshot.muted) &&
+      (pendingControl.startupBufferMs === null || snapshot.settings?.startupBufferMs === pendingControl.startupBufferMs)) {
     if (pendingControl.volume !== null) initialVolume.value = pendingControl.volume
     clearControl()
   }
+}
+
+/** Sends a startup buffer to the running listener; it applies when playback next starts or recovers. */
+function changeStartupBuffer() {
+  if (lab.value.running) void controlLab(null, null, startupBufferMs.value)
 }
 
 function invalidateHostSuggestion() {
@@ -474,6 +499,10 @@ async function pollLab(retryUnknown = false) {
       if (snapshot.running) {
         rememberLabOutputId(snapshot.outputId ?? null)
         labOutput.value = snapshot.outputId == null ? '' : 'unavailable'
+        // The buffer select also adjusts the running listener, so show its live value.
+        if (snapshot.settings) startupBufferMs.value = snapshot.settings.startupBufferMs
+      } else if (autoStart.value) {
+        autoStartPending = true
       }
       void refresh()
     } else if (wasRunning && !snapshot.running) {
@@ -538,27 +567,32 @@ async function toggleLab() {
   }
 }
 
-async function controlLab(volume: number | null, muted: boolean | null) {
+async function controlLab(volume: number | null, muted: boolean | null, startupBufferMs: number | null = null) {
   if (!window.__TAURI__ || controlBusy.value || labBusy.value || !lab.value.running) return
   controlBusy.value = true
   controlError.value = null
   const request = ++controlRequest
-  pendingControl = { volume, muted, sent: false }
+  pendingControl = { volume, muted, startupBufferMs, sent: false }
   controlTimer = setTimeout(() => {
     if (request !== controlRequest || disposed) return
-    clearControl()
-    controlError.value = 'Listener did not confirm the adjustment. Check the displayed value and try again.'
+    failControl('Listener did not confirm the adjustment. Check the displayed value and try again.')
   }, 5000)
   try {
-    await window.__TAURI__.core.invoke('control_lab', { volume, muted })
+    await window.__TAURI__.core.invoke('control_lab', { volume, muted, startupBufferMs })
     if (disposed || request !== controlRequest || !pendingControl) return
     pendingControl.sent = true
     confirmControl(lab.value)
   } catch (cause) {
     if (disposed || request !== controlRequest) return
-    clearControl()
-    controlError.value = typeof cause === 'string' ? cause : 'Could not change audio control.'
+    failControl(typeof cause === 'string' ? cause : 'Could not change audio control.')
   }
+}
+
+/** After a failed adjustment, leave the buffer control on the listener's last reported value. */
+function failControl(message: string) {
+  clearControl()
+  if (lab.value.running && lab.value.settings) startupBufferMs.value = lab.value.settings.startupBufferMs
+  controlError.value = message
 }
 
 function changeLabVolume(event: Event) {
@@ -635,6 +669,12 @@ async function refresh() {
     error.value = 'Could not inspect output devices. Try refreshing.'
   } finally {
     busy.value = false
+    if (autoStartPending) {
+      autoStartPending = false
+      if (loaded.value && !lab.value.running && labOutput.value !== 'unavailable' && mediaPortValid.value && controlPortValid.value) {
+        void toggleLab()
+      }
+    }
   }
 }
 
@@ -694,9 +734,9 @@ onBeforeUnmount(() => { disposed = true; labRequest++; suggestRequest++; clearTi
       <p class="eyebrow">Controlled network experiment</p>
       <h2 id="lab-title">Paired audio lab</h2>
       <p class="preview-note">Uses a public test invitation. Use only on a controlled network; this is not product pairing.</p>
-      <p v-if="restoredLab" class="preview-note">Other listener settings below apply to the next start; the running listener may use different settings.</p>
+      <p v-if="restoredLab" class="preview-note">Apart from the startup buffer, the settings below apply to the next start; the running listener may use different settings.</p>
       <p v-if="lab.running && lab.mediaPort != null" class="preview-note">Running listener UDP port: {{ lab.mediaPort }}</p>
-      <p v-if="lab.settings" class="preview-note">{{ lab.running ? 'Running listener' : 'Last listener' }} launch settings: {{ lab.settings.startupBufferMs }} ms startup buffer, {{ lab.settings.adaptive ? 'adaptive' : 'fixed' }} playout.</p>
+      <p v-if="lab.settings" class="preview-note">{{ lab.running ? 'Running listener' : 'Last listener' }} settings: {{ lab.settings.startupBufferMs }} ms startup buffer, {{ lab.settings.adaptive ? 'adaptive' : 'fixed' }} playout.</p>
       <label for="lab-output">Playback output</label>
       <select id="lab-output" v-model="labOutput" :disabled="labBusy || busy || switchBusy || lab.outputSwitch?.status === 'pending' || (lab.running && !lab.sessionActive)" @change="onLabOutputChange">
         <option value="">System default output</option>
@@ -733,10 +773,10 @@ onBeforeUnmount(() => { disposed = true; labRequest++; suggestRequest++; clearTi
       <p id="lab-media-port-help" class="preview-note">{{ lab.running ? "For direct capture, use the running listener UDP port on Android. With a relay, use its listen port on Android." : "Enter 0 to choose an available port automatically. For direct capture, set Android's Desktop UDP port to the running port. With a relay, use the relay's forwarding port here and its listen port on Android." }}</p>
       <p v-if="!mediaPortValid" class="command-error" role="alert">Enter 0 for automatic selection or a receiver UDP port from 1 to 65535.</p>
       <label for="lab-buffer">Startup buffer</label>
-      <select id="lab-buffer" v-model.number="startupBufferMs" :disabled="lab.running || labBusy">
+      <select id="lab-buffer" v-model.number="startupBufferMs" :disabled="labBusy || controlBusy" @change="changeStartupBuffer">
         <option v-for="value in startupBufferChoices" :key="value" :value="value">{{ value }} ms</option>
       </select>
-      <p class="preview-note">Initial fixed playout wait; 0 ms starts without an extra wait. Adaptive mode can still wait for packets. Restart the listener to change it.</p>
+      <p class="preview-note">Initial fixed playout wait before playback starts or recovers; 0 ms starts without an extra wait. Adaptive mode can still wait for packets. While the listener runs, a change is sent to it and also becomes the value for its next start; without a confirmation it returns to the reported value.</p>
       <label for="lab-playout">Playout mode</label>
       <select id="lab-playout" v-model="adaptive" :disabled="lab.running || labBusy">
         <option :value="false">Fixed</option>
@@ -748,6 +788,8 @@ onBeforeUnmount(() => { disposed = true; labRequest++; suggestRequest++; clearTi
         <input id="lab-initial-volume" v-model.number="initialVolume" type="range" min="0" max="100" :disabled="labBusy" aria-describedby="lab-initial-volume-help" />
         <p id="lab-initial-volume-help" class="preview-note">Applied when the listener starts; system volume is unchanged.</p>
       </div>
+      <label for="lab-autostart"><input id="lab-autostart" v-model="autoStart" type="checkbox" /> Start the listener when this window opens</label>
+      <p class="preview-note">Uses the settings above once the output list has loaded. A saved output that is missing must be selected again.</p>
       <button type="button" class="preview-action" :disabled="lab.running || labBusy || busy" @click="clearLabSettings">Reset lab settings</button>
       <button type="button" class="preview-action" :disabled="labBusy || suggestBusy || (!lab.running && (playing !== null || busy || labOutput === 'unavailable' || !mediaPortValid || !controlPortValid))" @click="toggleLab">{{ lab.running ? 'Stop listener' : 'Start listener' }}</button>
       <p v-if="playing !== null" class="preview-note">Wait for the test sound to finish before starting the listener.</p>
@@ -784,6 +826,7 @@ onBeforeUnmount(() => { disposed = true; labRequest++; suggestRequest++; clearTi
           <div><dt>Decoded frames</dt><dd>{{ lab.metrics.decoded }}</dd></div>
           <div><dt>Decoded peak</dt><dd>{{ lab.metrics.peak }}</dd></div>
           <div><dt>Concealed frames</dt><dd>{{ lab.metrics.plc }}</dd></div>
+          <div v-if="concealedShare"><dt>Concealed share</dt><dd>{{ concealedShare }}</dd></div>
           <div><dt>Decode errors</dt><dd>{{ lab.metrics.decodeErrors }}</dd></div>
           <div><dt>Buffered frames</dt><dd>{{ lab.metrics.buffered }}</dd></div>
           <div v-if="lab.metrics.playout"><dt>Playout mode</dt><dd>{{ lab.metrics.playout === 'adaptive' ? 'Adaptive (experimental)' : 'Fixed' }}</dd></div>
@@ -802,6 +845,7 @@ onBeforeUnmount(() => { disposed = true; labRequest++; suggestRequest++; clearTi
         <p v-if="lab.metrics" class="preview-note">{{ lab.sessionActive ? 'Updated at session start, on media or output state changes, and every five seconds.' : lab.metrics.output === 'stopped' ? 'Final update after the stop drain.' : 'Last available update; the session may have ended before its final report.' }} Packet and decode counts and peak are cumulative; they do not confirm audible playback.</p>
         <p v-if="lab.metrics?.media" class="preview-note">Media arrival reports accepted packets within the past two seconds; a gap does not identify its cause.</p>
         <p v-if="lab.metrics?.late != null" class="preview-note">Late packets missed their playout deadline; resync drops are buffered frames discarded when the jitter buffer resynchronizes.</p>
+        <p v-if="concealedShare" class="preview-note">Concealed share is concealed frames divided by decoded and concealed frames; it is not a listening-quality measure.</p>
         <p v-if="lab.metrics?.adaptive" class="preview-note">Adaptive target, jitter, gated ticks and forced playouts reset with the stream epoch; stream resets count the session's resets.</p>
       </section>
       <section v-if="lab.events?.length" aria-labelledby="lab-events-title">

@@ -984,11 +984,18 @@ The probe retains the most recent session's observations while waiting; if a ses
 a final snapshot, it labels the retained values as the last update. A new client
 attempt clears the prior observations. When its view reloads, the probe checks
 for an existing listener and resumes its status updates. Settings shown in a
-restored view apply to the next start and may differ from the running listener.
-The probe stores the host fields, selected output index, startup buffer, and
-fixed/adaptive choice in browser storage so a page reload keeps the operator's
-last lab setup. Values are length- and enum-bounded; malformed storage is
-ignored, and no invitation or session secret is stored there.
+restored view apply to the next start and may differ from the running listener,
+except the startup buffer, which shows and adjusts the running listener's value.
+The probe stores the host fields, selected output index, startup buffer,
+fixed/adaptive choice, and automatic start choice in browser storage so a page
+reload keeps the operator's last lab setup. Values are length- and enum-bounded;
+malformed storage is ignored, and no invitation or session secret is stored
+there.
+**Start the listener when this window opens** uses the saved setup to start the
+listener once per window, after the output list has loaded. It does nothing
+when a listener already runs or the saved output is unavailable, and it does not
+repeat a failed automatic start; use **Start listener** to retry.
+**Reset lab settings** turns it off.
 Use **Reset lab settings** to remove that browser entry and return the host,
 output, buffer, and playout controls to their defaults without changing a
 running listener. The probe also remembers the last listener-confirmed volume
@@ -1548,9 +1555,16 @@ the Windows Tauri probe. This check did not cover device removal, reordered
 devices, or audible playback.
 
 Set the startup buffer before
-starting the listener (20–120 ms in 20 ms steps, default 60 ms); it controls the
+starting the listener (0–120 ms in 20 ms steps, default 60 ms); it controls the
 initial playout wait, not adaptive jitter or measured end-to-end latency.
-The optional **Adaptive (experimental)** playout mode uses the Balanced target
+Changing it while the listener runs sends the value to that listener, which
+applies it at its next playout start, and keeps it for the next start. The
+probe shows the listener-confirmed value under **Running listener settings**
+and disables the control until a status line reports the value or five seconds
+pass; without a confirmation, the control returns to the listener's reported
+value. A restored view shows the running listener's value in the control.
+The
+optional **Adaptive (experimental)** playout mode uses the Balanced target
 and a bounded gate after that initial wait. Gated ticks can produce silence and
 target decreases do not accelerate playback; compare it with the default fixed
 mode before drawing conclusions. Neither mode proves physical latency or audio
@@ -1583,6 +1597,8 @@ cargo +1.98.1 test --manifest-path tools/tauri-output-prototype/Cargo.toml real_
 
 This exercises the child process and control-output pipe without an active audio
 session; it is not evidence of playback or sustained-load audio continuity.
+On 2026-12-05 the same test also sent `buffer 80` after the volume burst and
+read the acknowledged 80 ms through the background drain.
 During an active session, the probe also shows the last reported one-second
 decoded-frame count and peak before output gain, excluding concealment. A zero
 frame count means no frames were decoded in that interval, not decoded silence.
@@ -1593,6 +1609,11 @@ played; output buffering can delay observations.
 This observation clears when the session ends and does not establish audible
 playback. Rebuild the listener after updating the probe so it supports the
 `--signal-status` option.
+Once the listener reports decoded or concealed frames, **Session observations**
+shows a **Concealed share**: concealed frames divided by decoded and concealed
+frames, truncated to 0.1%. Copied and shared evidence repeat the line. It counts
+frames the decoder produced without their packet and does not weigh loudness,
+so it is not a listening-quality measure.
 When observations are available, **Copy session evidence** copies a bounded text
 summary of the displayed status, counters, active-session signal interval, and latest listener lifecycle
 events without including the invitation or audio data. The listener retains the

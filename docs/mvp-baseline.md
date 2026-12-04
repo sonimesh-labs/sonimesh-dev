@@ -740,9 +740,14 @@ claiming that roadmap phases 0A–0D or the Windows WLAN MVP are complete.
   It can also start and stop the separately built paired-audio lab process and
   display its public test invitation, session status, and periodic packet,
   decode, and output-recovery observations. That process can use a selected output.
-  the probe retains its requested startup buffer and playout mode with the last
+  The probe retains its requested startup buffer and playout mode with the last
   listener snapshot, so reopening the panel and copying session evidence do not
-  confuse a running listener with settings for its next start.
+  confuse a running listener with settings for its next start. Its startup
+  buffer control also adjusts a running listener, which applies the value at
+  its next playout start. An optional saved setting starts the listener once
+  each time the window opens, after the output list has loaded. With decoded or
+  concealed frames the probe shows the concealed share of played frames, which
+  is not a listening-quality measure.
   The probe can restore an unavailable selected endpoint after it reappears during
   the same window session, matching its ID rather than its display name;
   the probe also retains a bounded ordered history of listener lifecycle events

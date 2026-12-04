@@ -327,10 +327,10 @@ describe('desktop output probe', () => {
     expect(wrapper.text()).toContain('Session active')
     expect(wrapper.text()).toContain('running listener may use different settings')
     expect(wrapper.text()).toContain('Running listener UDP port: 39094')
-    expect(wrapper.text()).toContain('Running listener launch settings: 80 ms startup buffer, adaptive playout.')
-    expect((wrapper.get('#lab-buffer').element as HTMLSelectElement).value).toBe('20')
+    expect(wrapper.text()).toContain('Running listener settings: 80 ms startup buffer, adaptive playout.')
+    expect((wrapper.get('#lab-buffer').element as HTMLSelectElement).value).toBe('80')
     await wrapper.findAll('button').find(button => button.text() === 'Copy session evidence')!.trigger('click')
-    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('Listener launch settings: 80 ms startup buffer; adaptive playout'))
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('Listener settings: 80 ms startup buffer; adaptive playout'))
     expect((wrapper.get('#lab-media-port').element as HTMLInputElement).value).toBe('39093')
     expect(wrapper.get('#lab-media-port-help').text()).toContain('use the running listener UDP port on Android')
     expect(invoke).toHaveBeenCalledWith('probe_outputs', { generation: 0, selectedIndex: null })
@@ -340,7 +340,7 @@ describe('desktop output probe', () => {
     await flushPromises()
     expect(invoke).toHaveBeenCalledWith('stop_lab')
     expect(wrapper.text()).not.toContain('Running listener UDP port:')
-    expect(wrapper.text()).toContain('Last listener launch settings: 80 ms startup buffer, adaptive playout.')
+    expect(wrapper.text()).toContain('Last listener settings: 80 ms startup buffer, adaptive playout.')
     expect(invoke).toHaveBeenCalledWith('probe_outputs', { generation: 0, selectedIndex: null })
     wrapper.unmount()
   })
@@ -643,7 +643,7 @@ describe('desktop output probe', () => {
     await wrapper.findAll('button').find(button => button.text() === 'Start listener')!.trigger('click')
     await wrapper.get('#lab-volume').setValue('35')
     await flushPromises()
-    expect(invoke).toHaveBeenCalledWith('control_lab', { volume: 35, muted: null })
+    expect(invoke).toHaveBeenCalledWith('control_lab', { volume: 35, muted: null, startupBufferMs: null })
     expect(wrapper.text()).toContain('Receiver volume: 100%')
     expect((wrapper.get('#lab-volume').element as HTMLInputElement).value).toBe('100')
     expect(wrapper.get('#lab-volume').attributes('disabled')).toBeDefined()
@@ -654,7 +654,7 @@ describe('desktop output probe', () => {
     expect(JSON.parse(localStorage.getItem('sonimesh.outputProbe.labSettings') ?? '{}').initialVolume).toBe(35)
     await wrapper.findAll('button').find(button => button.text() === 'Mute')!.trigger('click')
     await flushPromises()
-    expect(invoke).toHaveBeenCalledWith('control_lab', { volume: null, muted: true })
+    expect(invoke).toHaveBeenCalledWith('control_lab', { volume: null, muted: true, startupBufferMs: null })
     expect(wrapper.findAll('button').find(button => button.text() === 'Mute')!.attributes('disabled')).toBeDefined()
     await vi.advanceTimersByTimeAsync(1000)
     expect(wrapper.text()).toContain('Receiver volume: 35%')
@@ -713,7 +713,7 @@ describe('desktop output probe', () => {
     await vi.advanceTimersByTimeAsync(1000)
     expect(slider.element).toHaveProperty('value', '35')
     await slider.trigger('change')
-    expect(invoke).toHaveBeenCalledWith('control_lab', { volume: 35, muted: null })
+    expect(invoke).toHaveBeenCalledWith('control_lab', { volume: 35, muted: null, startupBufferMs: null })
     expect(slider.element).toHaveProperty('value', '100')
     expect(wrapper.text()).not.toContain('Selected: 35%')
     wrapper.unmount()
@@ -791,6 +791,166 @@ describe('desktop output probe', () => {
     expect(wrapper.findAll('button').find(button => button.text() === 'Mute')!.attributes('disabled')).toBeUndefined()
     wrapper.unmount()
   })
+
+  it('sends a startup buffer change to the running listener and keeps the confirmed value', async () => {
+    vi.useFakeTimers()
+    const running = (startupBufferMs: number) => ({ running: true, sessionActive: false, status: 'Waiting', invitation: null, metrics: null, volume: 100, muted: false, settings: { startupBufferMs, adaptive: false } })
+    const invoke = vi.fn()
+      .mockResolvedValueOnce({ generation: 1, devices: [] })
+      .mockResolvedValueOnce(running(60))
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(running(80))
+    window.__TAURI__ = { core: { invoke } }
+    const wrapper = mountStoppedProbe()
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'Start listener')!.trigger('click')
+    expect(wrapper.text()).toContain('Running listener settings: 60 ms startup buffer')
+    await wrapper.get('#lab-buffer').setValue('80')
+    await flushPromises()
+    expect(invoke).toHaveBeenCalledWith('control_lab', { volume: null, muted: null, startupBufferMs: 80 })
+    expect(wrapper.text()).toContain('Waiting for the listener to confirm the adjustment')
+    expect(wrapper.text()).toContain('Running listener settings: 60 ms startup buffer')
+    expect(wrapper.get('#lab-buffer').attributes('disabled')).toBeDefined()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(wrapper.text()).toContain('Running listener settings: 80 ms startup buffer')
+    expect(wrapper.get('#lab-buffer').attributes('disabled')).toBeUndefined()
+    expect(JSON.parse(localStorage.getItem('sonimesh.outputProbe.labSettings') ?? '{}').startupBufferMs).toBe(80)
+    wrapper.unmount()
+  })
+
+  it('reports a startup buffer change that was not sent', async () => {
+    const running = { running: true, sessionActive: false, status: 'Waiting', invitation: null, metrics: null, volume: 100, muted: false, settings: { startupBufferMs: 60, adaptive: false } }
+    const invoke = vi.fn((command: string) => {
+      if (command === 'probe_outputs') return Promise.resolve({ generation: 1, devices: [] })
+      if (command === 'control_lab') return Promise.reject('Could not send audio control.')
+      return Promise.resolve(running)
+    })
+    window.__TAURI__ = { core: { invoke: invoke as DesktopBridgeInvoke } }
+    const wrapper = mountStoppedProbe()
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'Start listener')!.trigger('click')
+    await wrapper.get('#lab-buffer').setValue('100')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Could not send audio control.')
+    expect(wrapper.text()).toContain('Running listener settings: 60 ms startup buffer')
+    expect((wrapper.get('#lab-buffer').element as HTMLSelectElement).value).toBe('60')
+    expect(wrapper.get('#lab-buffer').attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('returns the buffer control to the listener value when a change is not confirmed', async () => {
+    vi.useFakeTimers()
+    const running = { running: true, sessionActive: false, status: 'Waiting', invitation: null, metrics: null, volume: 100, muted: false, settings: { startupBufferMs: 60, adaptive: false } }
+    const invoke = vi.fn((command: string) => {
+      if (command === 'probe_outputs') return Promise.resolve({ generation: 1, devices: [] })
+      if (command === 'control_lab') return Promise.resolve(undefined)
+      return Promise.resolve(running)
+    })
+    window.__TAURI__ = { core: { invoke: invoke as DesktopBridgeInvoke } }
+    const wrapper = mountStoppedProbe()
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'Start listener')!.trigger('click')
+    await wrapper.get('#lab-buffer').setValue('100')
+    await flushPromises()
+    expect((wrapper.get('#lab-buffer').element as HTMLSelectElement).value).toBe('100')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(wrapper.text()).toContain('Listener did not confirm the adjustment')
+    expect((wrapper.get('#lab-buffer').element as HTMLSelectElement).value).toBe('60')
+    expect(wrapper.get('#lab-buffer').attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('starts the listener when the window opens if that was saved', async () => {
+    localStorage.setItem('sonimesh.outputProbe.labSettings', JSON.stringify({ autoStart: true, startupBufferMs: 40 }))
+    const invoke = vi.fn()
+      .mockResolvedValueOnce({ generation: 2, devices: [] })
+      .mockResolvedValueOnce({ running: true, sessionActive: false, status: 'Starting listener…', invitation: null, metrics: null, volume: null, muted: null })
+    window.__TAURI__ = { core: { invoke } }
+    const wrapper = mountStoppedProbe()
+    await flushPromises()
+    expect(invoke.mock.calls.map(([command]) => command)).toEqual(['probe_outputs', 'start_lab'])
+    expect(invoke).toHaveBeenCalledWith('start_lab', { host: '127.0.0.1', generation: 2, index: null, startupBufferMs: 40, adaptive: false, mediaPort: 39093, controlPort: 47610, initialVolume: 100 })
+    expect(wrapper.text()).toContain('Starting listener')
+    wrapper.unmount()
+  })
+
+  it('attempts an automatic start only once per window', async () => {
+    localStorage.setItem('sonimesh.outputProbe.labSettings', JSON.stringify({ autoStart: true }))
+    const stopped = { running: false, sessionActive: false, status: 'Stopped', invitation: null, metrics: null, volume: null, muted: null }
+    let starts = 0
+    const invoke = vi.fn((command: string) => {
+      if (command === 'probe_outputs') return Promise.resolve({ generation: 1, devices: [] })
+      if (command === 'start_lab') { starts++; return Promise.reject('Could not launch the lab listener.') }
+      return Promise.resolve(stopped)
+    })
+    window.__TAURI__ = { core: { invoke: invoke as DesktopBridgeInvoke } }
+    const wrapper = mountStoppedProbe()
+    await flushPromises()
+    expect(starts).toBe(1)
+    expect(wrapper.text()).toContain('Could not launch the lab listener.')
+    expect(wrapper.findAll('button').find(button => button.text() === 'Start listener')!.attributes('disabled')).toBeUndefined()
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(starts).toBe(1)
+    wrapper.unmount()
+  })
+
+  it('waits for an output selection instead of starting automatically', async () => {
+    localStorage.setItem('sonimesh.outputProbe.labSettings', JSON.stringify({ autoStart: true, labOutput: '1', labOutputDevice: { label: 'USB', sampleRateHz: 48000, channels: 2 } }))
+    const invoke = vi.fn().mockResolvedValueOnce({ generation: 1, devices: [{ label: 'Speakers', sampleRateHz: 48000, channels: 2, isDefault: true }] })
+    window.__TAURI__ = { core: { invoke } }
+    const wrapper = mountStoppedProbe()
+    await flushPromises()
+    expect((wrapper.get('#lab-output').element as HTMLSelectElement).value).toBe('unavailable')
+    expect(invoke.mock.calls.some(([command]) => command === 'start_lab')).toBe(false)
+    expect(wrapper.text()).toContain('Select an available output before starting the listener')
+    wrapper.unmount()
+  })
+
+  it('ignores a malformed automatic start setting', async () => {
+    localStorage.setItem('sonimesh.outputProbe.labSettings', '{"autoStart":"yes"}')
+    const invoke = vi.fn().mockResolvedValueOnce({ generation: 1, devices: [] })
+    window.__TAURI__ = { core: { invoke } }
+    const wrapper = mountStoppedProbe()
+    await flushPromises()
+    expect(invoke.mock.calls.some(([command]) => command === 'start_lab')).toBe(false)
+    expect((wrapper.get('#lab-autostart').element as HTMLInputElement).checked).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('reports the concealed share of decoded and concealed frames', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const metrics = { packets: '800', rejected: '0', decoded: '796', peak: '0.250', plc: '4', decodeErrors: '0', buffered: '0', output: 'active', late: '0', resyncDropped: '0', playout: 'fixed', adaptive: null }
+    const invoke = vi.fn()
+      .mockResolvedValueOnce({ generation: 1, devices: [] })
+      .mockResolvedValueOnce({ running: true, sessionActive: true, status: 'Session active', invitation: null, events: [], metrics })
+    window.__TAURI__ = { core: { invoke } }
+    const wrapper = mountStoppedProbe()
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Concealed share')
+    await wrapper.findAll('button').find(button => button.text() === 'Start listener')!.trigger('click')
+    expect(wrapper.text()).toContain('Concealed share0.5% (4 of 800)')
+    expect(wrapper.text()).toContain('Concealed share is concealed frames divided by decoded and concealed frames')
+    await wrapper.findAll('button').find(button => button.text() === 'Copy session evidence')!.trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('Concealed share of decoded and concealed frames: 0.5% (4 of 800)'))
+    wrapper.unmount()
+  })
+
+  it('omits the concealed share until frames are decoded', async () => {
+    const metrics = { packets: '0', rejected: '0', decoded: '0', peak: '0.000', plc: '0', decodeErrors: '0', buffered: '0', output: 'stopped', playout: 'fixed', adaptive: null }
+    const invoke = vi.fn()
+      .mockResolvedValueOnce({ running: false, sessionActive: false, status: 'Stopped', invitation: null, events: [], metrics, volume: null, muted: null })
+      .mockResolvedValueOnce({ generation: 1, devices: [] })
+    window.__TAURI__ = { core: { invoke: invoke as DesktopBridgeInvoke } }
+    const wrapper = mount(OutputProbe)
+    await flushPromises()
+    expect(wrapper.text()).toContain('Decoded frames0')
+    expect(wrapper.text()).not.toContain('Concealed share')
+    wrapper.unmount()
+  })
+
   it('requires a new selection if the selected device disappears on refresh', async () => {
     const invoke = vi.fn().mockResolvedValueOnce({ generation: 4, devices: [
       { label: 'Speakers', sampleRateHz: 48_000, channels: 2, isDefault: true },
@@ -807,7 +967,7 @@ describe('desktop output probe', () => {
     await wrapper.findAll('button').find(button => button.text() === 'Start listener')!.trigger('click')
     await flushPromises()
     expect(invoke).toHaveBeenCalledWith('start_lab', { host: '127.0.0.1', generation: 4, index: 1, startupBufferMs: 0, adaptive: true, mediaPort: 39093, controlPort: 47610, initialVolume: 100 })
-    expect(wrapper.get('#lab-buffer').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('#lab-buffer').attributes('disabled')).toBeUndefined()
     expect(wrapper.get('#lab-output').attributes('disabled')).toBeDefined()
     expect(wrapper.get('button').attributes('disabled')).toBeUndefined()
     await wrapper.findAll('button').find(button => button.text() === 'Stop listener')!.trigger('click')
@@ -1636,16 +1796,18 @@ describe('desktop output probe', () => {
 
   it('resets persisted lab settings without touching listener state', async () => {
     localStorage.setItem('sonimesh.outputProbe.labSettings', JSON.stringify({
-      labHost: '192.168.1.7', androidHost: '192.168.1.22', labOutput: '1', startupBufferMs: 100, adaptive: true, mediaPort: 39094,
+      labHost: '192.168.1.7', androidHost: '192.168.1.22', labOutput: '1', startupBufferMs: 100, adaptive: true, mediaPort: 39094, autoStart: true,
     }))
     const invoke = vi.fn().mockResolvedValueOnce({ generation: 1, devices: [] })
     window.__TAURI__ = { core: { invoke: invoke as DesktopBridgeInvoke } }
     const wrapper = mountStoppedProbe()
     await flushPromises()
+    expect((wrapper.get('#lab-autostart').element as HTMLInputElement).checked).toBe(true)
     await wrapper.findAll('button').find(button => button.text() === 'Reset lab settings')!.trigger('click')
     expect((wrapper.get('#lab-host').element as HTMLInputElement).value).toBe('127.0.0.1')
     expect((wrapper.get('#android-host').element as HTMLInputElement).value).toBe('')
     expect((wrapper.get('#lab-buffer').element as HTMLSelectElement).value).toBe('60')
+    expect((wrapper.get('#lab-autostart').element as HTMLInputElement).checked).toBe(false)
     expect((wrapper.get('#lab-media-port').element as HTMLInputElement).value).toBe('39093')
     expect((wrapper.get('#lab-playout').element as HTMLSelectElement).value).toBe('false')
     expect((wrapper.get('#lab-output').element as HTMLSelectElement).value).toBe('')

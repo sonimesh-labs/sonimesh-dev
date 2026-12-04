@@ -310,6 +310,7 @@ mod route_tests {
                 .write_all("volume 1\n".repeat(512).as_bytes())
                 .unwrap();
             stdin.write_all(b"volume 42\n").unwrap();
+            stdin.write_all(b"buffer 80\n").unwrap();
         });
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
@@ -317,6 +318,15 @@ mod route_tests {
                 break;
             }
             assert!(Instant::now() < deadline, "listener output drain timed out");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // The listener started with 60 ms; the acknowledgement follows the burst.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while state.lab.lock().unwrap().test_startup_buffer() != Some(80) {
+            assert!(
+                Instant::now() < deadline,
+                "startup buffer acknowledgement timed out"
+            );
             std::thread::sleep(Duration::from_millis(20));
         }
         writer.join().unwrap();
@@ -471,12 +481,13 @@ fn control_lab(
     state: tauri::State<'_, ProbeState>,
     volume: Option<u8>,
     muted: Option<bool>,
+    startup_buffer_ms: Option<u16>,
 ) -> Result<(), &'static str> {
     state
         .lab
         .lock()
         .map_err(|_| "Could not access listener state.")?
-        .control(volume, muted, None)
+        .control(volume, muted, startup_buffer_ms)
 }
 
 #[tauri::command]
