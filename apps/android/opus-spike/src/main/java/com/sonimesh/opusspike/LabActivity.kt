@@ -56,6 +56,7 @@ class LabActivity : Activity() {
     private var pendingControlPort = DEFAULT_LAB_CONTROL_PORT
     private var pendingUsage = LabCaptureUsage.All
     private var pendingBitrate = OpusBitrate.STANDARD
+    private var pendingPhoneAudio = false
     private var importedInvitation: ByteArray? = null
     private var pendingInvitation: ByteArray? = null
     private var importedPin = ""
@@ -78,6 +79,8 @@ class LabActivity : Activity() {
     private lateinit var sessionConfig: TextView
     private lateinit var usage: Spinner
     private lateinit var bitrate: Spinner
+    private lateinit var phoneAudioSwitch: Switch
+    private lateinit var phoneAudioStatus: TextView
     private lateinit var muteSwitch: Switch
     private lateinit var gainSlider: SeekBar
     private lateinit var gainLabel: TextView
@@ -117,6 +120,9 @@ class LabActivity : Activity() {
     private val clippingIntervalObserver: (ClippingInterval?) -> Unit = { interval ->
         clippingInterval.text = "Clipped frames in last completed interval: ${interval?.let { "${it.clipped} of ${it.accepted}" } ?: "—"}"
     }
+    private val phoneAudioObserver: (LabPhoneAudioStatus?) -> Unit = { status ->
+        phoneAudioStatus.text = describePhoneAudio(status)
+    }
     private val statusObserver: (String) -> Unit = {
         val capturing = LabStatus.captureUsage != null
         if (observedCapture && !capturing) {
@@ -150,7 +156,8 @@ class LabActivity : Activity() {
     private val sessionObserver: (LabSessionConfig?) -> Unit = { config ->
         sessionConfig.text = if (config == null) "Session request: —" else
             "Session request: ${config.usage.label}, ${config.bitrate.bitsPerSecond / 1_000} kbps target\nTransport: ${config.transport.label}" +
-                (config.udpPort?.let { "\nRequested UDP port: $it" } ?: "")
+                (config.udpPort?.let { "\nRequested UDP port: $it" } ?: "") +
+                "\nPhone audio requested: ${if (config.phoneAudio) "keep playing on this phone" else "off"}"
     }
     private val labPreferences by lazy { getPreferences(MODE_PRIVATE) }
 
@@ -171,6 +178,8 @@ class LabActivity : Activity() {
         pendingUsage = LabCaptureUsage.fromValue(savedInstanceState?.getString("pendingUsage"))
         val defaultBitrate = OpusBitrate.STANDARD.bitsPerSecond
         pendingBitrate = OpusBitrate.fromBitsPerSecond(savedInstanceState?.getInt("pendingBitrate", defaultBitrate) ?: defaultBitrate)
+        pendingPhoneAudio = savedInstanceState?.getBoolean("phoneAudio")
+            ?: labPreferences.getBoolean(PREF_PHONE_AUDIO, false)
         savedInvitation?.let { encoded ->
             runCatching { labHexToBytes(encoded) }.onSuccess { bytes ->
                 try {
@@ -312,6 +321,8 @@ class LabActivity : Activity() {
         layout.addView(retryHint)
         signal = TextView(this)
         layout.addView(signal)
+        phoneAudioStatus = TextView(this).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        layout.addView(phoneAudioStatus)
         duration = TextView(this)
         layout.addView(duration)
         senderQueueDrops = TextView(this)
@@ -376,6 +387,20 @@ class LabActivity : Activity() {
             }
         }
         layout.addView(bitrate)
+        phoneAudioSwitch = Switch(this).apply {
+            text = "Keep audio playing on this phone"
+            contentDescription = "Phone audio playback for capture"
+            isSaveEnabled = false
+            isChecked = pendingPhoneAudio
+            setOnCheckedChangeListener { _, checked ->
+                pendingPhoneAudio = checked
+                labPreferences.edit().putBoolean(PREF_PHONE_AUDIO, checked).apply()
+            }
+        }
+        layout.addView(phoneAudioSwitch)
+        layout.addView(TextView(this).apply {
+            text = "Captured audio is silent on this phone unless this is on. It then also plays here, slightly delayed. Sender mute and gain apply only to the desktop stream."
+        })
         layout.addView(Button(this).apply {
             text = "Start ADB capture"
             setOnClickListener { startCapture(false) }
@@ -538,6 +563,7 @@ class LabActivity : Activity() {
         LabStatus.observeSenderGain(gainObserver)
         LabStatus.observeClippedFrames(clippingObserver)
         LabStatus.observeClippedInterval(clippingIntervalObserver)
+        LabStatus.observePhoneAudio(phoneAudioObserver)
     }
 
     override fun onStop() {
@@ -558,6 +584,7 @@ class LabActivity : Activity() {
         LabStatus.removeSenderGain(gainObserver)
         LabStatus.removeClippedFrames(clippingObserver)
         LabStatus.removeClippedInterval(clippingIntervalObserver)
+        LabStatus.removePhoneAudio(phoneAudioObserver)
         super.onStop()
     }
 
@@ -572,6 +599,7 @@ class LabActivity : Activity() {
         outState.putString("pendingUsage", pendingUsage.value)
         outState.putString("selectedUsage", selectedUsage().value)
         outState.putInt("pendingBitrate", pendingBitrate.bitsPerSecond)
+        outState.putBoolean("phoneAudio", phoneAudioSwitch.isChecked)
         outState.putInt("selectedBitrate", selectedBitrate().bitsPerSecond)
         importedInvitation?.let { outState.putString("importedInvitation", labHex(it)) }
         pendingInvitation?.let { outState.putByteArray("pendingInvitation", it.copyOf()) }
@@ -643,6 +671,7 @@ class LabActivity : Activity() {
         pairedMode = paired
         pendingUsage = selectedUsage()
         pendingBitrate = selectedBitrate()
+        pendingPhoneAudio = phoneAudioSwitch.isChecked
         val needsPermission = checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
         val needsNotification = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -960,6 +989,7 @@ class LabActivity : Activity() {
                     putExtra("pairedMode", pairedMode)
                     putExtra("captureUsage", pendingUsage.value)
                     putExtra("bitrate", pendingBitrate.bitsPerSecond)
+                    putExtra("phoneAudio", pendingPhoneAudio)
                     if (pairedMode) {
                         putExtra("pairedPin", pendingPin)
                         putExtra("pairedHost", pendingHost)
@@ -1099,5 +1129,6 @@ private const val PREF_HOST = "labHost"
 private const val PREF_CONTROL_PORT = "labControlPort"
 private const val PREF_USAGE = "labCaptureUsage"
 private const val PREF_BITRATE = "labBitrate"
+private const val PREF_PHONE_AUDIO = "labPhoneAudio"
 private const val PREF_MEDIA_PORT = "labMediaPort"
 private const val PREF_INVITATION_USES_UDP_ADDRESS = "labInvitationUsesUdpAddress"

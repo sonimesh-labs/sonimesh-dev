@@ -356,6 +356,18 @@ claiming that roadmap phases 0A–0D or the Windows WLAN MVP are complete.
   does not detect clipping already present in the captured source or codec output.
   It also shows clipped frames in the last completed approximately one-second
   interval so a gain adjustment can be evaluated without starting a new run.
+  **Keep audio playing on this phone** is an opt-in, remembered choice for the
+  next capture. The lab then also replays each captured 20 ms frame on the
+  phone, taken before sender mute or gain, through a stream marked as not
+  capturable so the copy is not captured again. At most five unpublished
+  frames (100 ms) are kept, and an older frame is skipped when phone playback
+  falls behind; a phone playback failure is reported while desktop sending
+  continues. Host tests cover the bounded frame hand-off and the status text.
+  On 2026-12-05, an API 37 emulator run observed an advancing phone playback
+  position during a paired tone capture and capture falling silent after the
+  tone stopped; the listener decoded 255 packets with no late packets or
+  resynchronization drops. Phone delay, audible output, synchronization with
+  phone video, and physical-device behavior are unverified.
   It checks encoded Opus duration headers against the fixed 20 ms lab stream
   before enqueueing and reports incompatible output instead of sending it with
   misleading timestamps. Host tests exercise the duration check; Android codec

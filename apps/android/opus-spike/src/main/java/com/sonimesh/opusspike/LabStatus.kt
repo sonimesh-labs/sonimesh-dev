@@ -23,7 +23,31 @@ internal data class LabSessionConfig(
     val bitrate: OpusBitrate,
     val transport: LabTransport,
     val udpPort: Int? = null,
+    val phoneAudio: Boolean = false,
 )
+
+internal enum class LabPhoneAudio(val label: String) {
+    Off("off"),
+    Starting("starting"),
+    Playing("playing"),
+    Unavailable("unavailable"),
+}
+
+/** Replayed-audio state of the current or most recent capture; `null` before any capture. */
+internal data class LabPhoneAudioStatus(
+    val state: LabPhoneAudio,
+    val detail: String? = null,
+    val playedFrames: Long = 0,
+)
+
+/** One bounded line for the screen and the evidence summary. */
+internal fun describePhoneAudio(status: LabPhoneAudioStatus?): String = when (status?.state) {
+    null -> "Phone audio: —"
+    LabPhoneAudio.Off -> "Phone audio: off for this capture"
+    LabPhoneAudio.Starting -> "Phone audio: starting…"
+    LabPhoneAudio.Playing -> "Phone audio: playing (${status.playedFrames.coerceAtLeast(0) / 48_000}s played)"
+    LabPhoneAudio.Unavailable -> "Phone audio: unavailable (${status.detail?.take(80) ?: "no reason reported"}). Desktop sending continues."
+}
 
 internal enum class LabSignalState(val label: String) {
     Silent("no capturable audio"),
@@ -67,13 +91,22 @@ internal object LabStatus {
     private val clippingObservers = mutableSetOf<(Long?) -> Unit>()
     private var clippedInterval: ClippingInterval? = null
     private val clippingIntervalObservers = mutableSetOf<(ClippingInterval?) -> Unit>()
+    private var phoneAudio: LabPhoneAudioStatus? = null
+    private var lastPhoneAudio = LabPhoneAudioStatus(LabPhoneAudio.Off)
+    private val phoneAudioObservers = mutableSetOf<(LabPhoneAudioStatus?) -> Unit>()
 
-    fun serviceStarted(usage: LabCaptureUsage, bitrate: OpusBitrate, transport: LabTransport = LabTransport.Adb, udpPort: Int? = null) {
+    fun serviceStarted(
+        usage: LabCaptureUsage,
+        bitrate: OpusBitrate,
+        transport: LabTransport = LabTransport.Adb,
+        udpPort: Int? = null,
+        phoneAudio: Boolean = false,
+    ) {
         captureUsage = usage
         captureAdmission.serviceStarted()
         retryAvailable = false
         observers.toList().forEach { it(message) }
-        sessionConfig = LabSessionConfig(usage, bitrate, transport, udpPort)
+        sessionConfig = LabSessionConfig(usage, bitrate, transport, udpPort, phoneAudio)
         signalState = null
         captureDurationSeconds = null
         senderTiming = null
@@ -82,6 +115,7 @@ internal object LabStatus {
         publishSenderGain(DEFAULT_SENDER_GAIN)
         publishClippedFrames(null)
         publishClippedInterval(null)
+        publishPhoneAudio(if (phoneAudio) LabPhoneAudioStatus(LabPhoneAudio.Starting) else LabPhoneAudioStatus(LabPhoneAudio.Off))
         sessionObservers.toList().forEach { it(sessionConfig) }
         signalObservers.toList().forEach { it(null) }
         durationObservers.toList().forEach { it(null) }
@@ -93,6 +127,7 @@ internal object LabStatus {
         captureAdmission.serviceFinished()
         publishSenderMuted(null)
         publishSenderGain(null)
+        publishPhoneAudio(null)
         if (hadCapture) {
             retryAvailable = true
             observers.toList().forEach { it(message) }
@@ -217,6 +252,25 @@ internal object LabStatus {
         return value.take(MAX_MESSAGE_CHARS - 3) + "..."
     }
 
+    /** Main-thread read of the current or most recent capture's phone audio state. */
+    val currentPhoneAudio: LabPhoneAudioStatus?
+        get() = phoneAudio
+
+    fun observePhoneAudio(observer: (LabPhoneAudioStatus?) -> Unit) {
+        phoneAudioObservers.add(observer)
+        observer(phoneAudio)
+    }
+
+    fun removePhoneAudio(observer: (LabPhoneAudioStatus?) -> Unit) {
+        phoneAudioObservers.remove(observer)
+    }
+
+    fun publishPhoneAudio(value: LabPhoneAudioStatus?) {
+        phoneAudio = value
+        if (value != null) lastPhoneAudio = value
+        phoneAudioObservers.toList().forEach { it(value) }
+    }
+
     fun observeSenderQueueDrops(observer: (Long?) -> Unit) {
         dropObservers.add(observer)
         observer(senderQueueDrops)
@@ -297,5 +351,6 @@ internal object LabStatus {
         appendLine("Last local send interval: ${senderInterval?.let { "${it.packets} packets in ${it.millis} ms" } ?: "—"}")
         appendLine("Send intervals under 10 ms: ${senderTiming?.let { "${it.underTenMillis} of ${it.intervals}" } ?: "—"}")
         appendLine("Encoded payload average: ${encoderRate?.let { "$it kbps" } ?: "—"}")
+        sessionConfig?.let { appendLine("Phone audio (last known): ${describePhoneAudio(lastPhoneAudio).removePrefix("Phone audio: ")}") }
     }.trimEnd()
 }

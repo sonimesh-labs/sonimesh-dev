@@ -34,6 +34,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 internal fun incrementSaturated(value: Long): Long =
     if (value == Long.MAX_VALUE) value else value + 1
@@ -120,7 +121,10 @@ class LabCaptureService : Service() {
         val transport = LabTransport.fromFlags(udpMode, pairedMode)
             foregroundTransportLabel = transport.label
         val destinationPort = intent?.getIntExtra("udpPort", DEFAULT_LAB_MEDIA_PORT) ?: DEFAULT_LAB_MEDIA_PORT
-        LabStatus.serviceStarted(usage, bitrate, transport, destinationPort.takeIf { udpMode && it in 1..65535 })
+        val phoneAudio = intent?.getBooleanExtra("phoneAudio", false) ?: false
+        LabStatus.serviceStarted(
+            usage, bitrate, transport, destinationPort.takeIf { udpMode && it in 1..65535 }, phoneAudio,
+        )
         running.set(true)
         LabStatus.publishSenderQueueDrops(null)
         LabStatus.publishSentPackets(null)
@@ -174,7 +178,10 @@ class LabCaptureService : Service() {
                     intent.getStringExtra("pairedHost") ?: "127.0.0.1",
                     intent.getIntExtra("pairedControlPort", DEFAULT_LAB_CONTROL_PORT)) else null
             val invitation = pendingInvitation
-            Thread({ capture(current, udpMode, destination, destinationPort, invitation, usage, bitrate) }, "audio-lab-capture")
+            Thread(
+                { capture(current, udpMode, destination, destinationPort, invitation, usage, bitrate, phoneAudio) },
+                "audio-lab-capture",
+            )
                 .also { captureWorker = it; it.start() }
             workerStarted = true
             pendingInvitation = null
@@ -195,8 +202,11 @@ class LabCaptureService : Service() {
         invitation: ByteArray?,
         usage: LabCaptureUsage,
         bitrate: OpusBitrate,
+        phoneAudio: Boolean,
     ) {
         var record: AudioRecord? = null
+        var localPlayback: LocalPlayback? = null
+        val phoneAudioState = AtomicReference(LabPhoneAudioStatus(LabPhoneAudio.Starting))
         var codec: OpusEncoder? = null
         var pairedSupervisor: PairedSessionSupervisor? = null
         var connected = false
@@ -305,6 +315,29 @@ class LabCaptureService : Service() {
                 .setBufferSizeInBytes(maxOf(minimum, 3_840)).build()
             record = activeRecord
             check(activeRecord.state == AudioRecord.STATE_INITIALIZED && activeRecord.sampleRate == 48_000 && activeRecord.channelCount == 2)
+            if (phoneAudio) {
+                localPlayback = try {
+                    LocalPlayback.create(OpusEncoder.FRAME_SAMPLES) { state, detail ->
+                        handler.post {
+                            if (running.get() && !terminalStatus) {
+                                val next = LabPhoneAudioStatus(state, detail)
+                                phoneAudioState.set(next)
+                                LabStatus.publishPhoneAudio(next)
+                            }
+                        }
+                    }.also { it.start() }
+                } catch (error: Exception) {
+                    Log.w("SoniMeshLab", "Phone playback unavailable", error)
+                    handler.post {
+                        if (running.get() && !terminalStatus) {
+                            LabStatus.publishPhoneAudio(
+                                LabPhoneAudioStatus(LabPhoneAudio.Unavailable, "phone playback could not start"),
+                            )
+                        }
+                    }
+                    null
+                }
+            }
             val activeCodec = OpusEncoder.create(bitrate)
             codec = activeCodec
             activeRecord.startRecording()
@@ -392,11 +425,17 @@ class LabCaptureService : Service() {
                     val duration = (now - captureStartMillis) / 1_000
                     val clippedFrames = gainProcessor.clippedFrames
                     val clippedInterval = gainProcessor.takeClippedInterval()
+                    val local = localPlayback
+                    val playedFrames = local?.playedFrames() ?: 0L
                     handler.post {
                         LabStatus.publishCaptureDuration(duration)
                         LabStatus.publishClippedFrames(clippedFrames)
                         LabStatus.publishClippedInterval(clippedInterval)
                         updateForegroundDuration(duration)
+                        val state = phoneAudioState.get()
+                        if (local != null && state.state == LabPhoneAudio.Playing) {
+                            LabStatus.publishPhoneAudio(state.copy(playedFrames = playedFrames))
+                        }
                     }
                 }
                 if (filled < pcm.size) {
@@ -427,6 +466,8 @@ class LabCaptureService : Service() {
                 }
                 var waitingForInput = false
                 if (filled == pcm.size) {
+                    // The phone hears the captured audio before sender mute or gain, which apply to the desktop only.
+                    localPlayback?.offer(pcm)
                     val muted = senderMuted.get()
                     val gain = senderGain.get()
                     val input = gainProcessor.prepare(pcm, muted, gain)
@@ -463,6 +504,8 @@ class LabCaptureService : Service() {
         } finally {
             try { record?.stop() } catch (_: IllegalStateException) { }
             record?.release()
+            localPlayback?.close()
+            localPlayback = null
             if (!running.get() && pairedSupervisor != null && !terminalStatus) {
                 try {
                     if (flushEncoderTail?.invoke() == false) {

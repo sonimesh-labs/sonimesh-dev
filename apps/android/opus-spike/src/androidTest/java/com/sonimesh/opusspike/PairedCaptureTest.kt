@@ -25,6 +25,7 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -170,7 +171,10 @@ class PairedCaptureTest {
     @Test
     fun plays_latency_probe_during_paired_capture() = runCapture(testLatencyProbe = true)
 
-    private fun runCapture(expectReconnect: Boolean = false, repeatedReconnects: Boolean = false, stopDuringReconnect: Boolean = false, retryAfterReconnectExhaustion: Boolean = false, screenOff: Boolean = false, notificationReturn: Boolean = false, startFromScan: Boolean = false, startFromPaste: Boolean = false, recreate: Boolean = false, changeUsage: Boolean = false, testMute: Boolean = false, expectConnectionRetry: Boolean = false, changeSetupDuringConsent: Boolean = false, changeManualPortDuringConsent: Boolean = false, testNotificationSignal: Boolean = false, testLatencyProbe: Boolean = false, testGain: Boolean = false) {
+    @Test
+    fun keeps_phone_audio_playing_without_feedback() = runCapture(localPlayback = true)
+
+    private fun runCapture(expectReconnect: Boolean = false, repeatedReconnects: Boolean = false, stopDuringReconnect: Boolean = false, retryAfterReconnectExhaustion: Boolean = false, screenOff: Boolean = false, notificationReturn: Boolean = false, startFromScan: Boolean = false, startFromPaste: Boolean = false, recreate: Boolean = false, changeUsage: Boolean = false, testMute: Boolean = false, expectConnectionRetry: Boolean = false, changeSetupDuringConsent: Boolean = false, changeManualPortDuringConsent: Boolean = false, testNotificationSignal: Boolean = false, testLatencyProbe: Boolean = false, testGain: Boolean = false, localPlayback: Boolean = false) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val args = InstrumentationRegistry.getArguments()
         var stopAcknowledgement = "unavailable"
@@ -187,6 +191,9 @@ class PairedCaptureTest {
                 (find(activity.window.decorView) {
                     it is Spinner && it.contentDescription == "Playback usage for capture"
                 } as Spinner).setSelection(if (changeUsage) 1 else 0)
+                (find(activity.window.decorView) {
+                    it is Switch && it.contentDescription == "Phone audio playback for capture"
+                } as Switch).isChecked = localPlayback
             }
             instrumentation.waitForIdleSync()
             (args.getString("bitrateKbps") ?: "96").let { requested ->
@@ -857,6 +864,56 @@ class PairedCaptureTest {
                         if (!signalRestored) SystemClock.sleep(100)
                     }
                     assertTrue("capture did not detect the restarted tone", signalRestored)
+                } else if (localPlayback) {
+                    fun phoneAudio(): LabPhoneAudioStatus? {
+                        var status: LabPhoneAudioStatus? = null
+                        scenario.onActivity { status = LabStatus.currentPhoneAudio }
+                        return status
+                    }
+                    fun hasStatus(prefix: String): Boolean {
+                        var found = false
+                        scenario.onActivity { activity -> found = containsStatus(activity.window.decorView, prefix) }
+                        return found
+                    }
+                    scenario.onActivity { activity ->
+                        find(activity.window.decorView) {
+                            it is TextView && it.text.toString().contains("Phone audio requested: keep playing on this phone")
+                        }
+                    }
+                    val playingDeadline = SystemClock.elapsedRealtime() + 5_000
+                    while (!hasStatus("Phone audio: playing") && SystemClock.elapsedRealtime() < playingDeadline) SystemClock.sleep(100)
+                    val started = phoneAudio()
+                    assertTrue("phone playback did not start: $started", started?.state == LabPhoneAudio.Playing)
+                    // More than one status interval, so the played-frame count has been refreshed.
+                    SystemClock.sleep(2_500)
+                    val advanced = phoneAudio()
+                    assertTrue(
+                        "phone playback did not advance: $started -> $advanced",
+                        requireNotNull(advanced).playedFrames > requireNotNull(started).playedFrames,
+                    )
+                    assertTrue("capture lost the tone while the phone replayed it", hasStatus("Status: Capturing audio"))
+                    scenario.onActivity { activity ->
+                        find(activity.window.decorView) {
+                            it is Button && it.text.toString() == "Stop test tone"
+                        }.performClick()
+                    }
+                    // With the tone gone, capture must fall silent: the phone's own copy is not captured again.
+                    val silentDeadline = SystemClock.elapsedRealtime() + 10_000
+                    while (!hasStatus("Capture signal: no capturable audio") && SystemClock.elapsedRealtime() < silentDeadline) {
+                        SystemClock.sleep(100)
+                    }
+                    assertTrue("phone playback was captured again: ${phoneAudio()}", hasStatus("Capture signal: no capturable audio"))
+                    assertTrue("phone playback stopped with the tone", hasStatus("Phone audio: playing"))
+                    scenario.onActivity { activity ->
+                        find(activity.window.decorView) {
+                            it is Button && it.text.toString() == "Start test tone"
+                        }.performClick()
+                    }
+                    val signalDeadline = SystemClock.elapsedRealtime() + 10_000
+                    while (!hasStatus("Status: Capturing audio") && SystemClock.elapsedRealtime() < signalDeadline) {
+                        SystemClock.sleep(100)
+                    }
+                    assertTrue("capture did not detect the restarted tone", hasStatus("Status: Capturing audio"))
                 } else if (screenOff) {
                     val power = instrumentation.targetContext.getSystemService(PowerManager::class.java)
                     try {
@@ -953,11 +1010,17 @@ class PairedCaptureTest {
             var pairedWorkersStopped = false
             while (!pairedWorkersStopped && SystemClock.elapsedRealtime() < pairedWorkersDeadline) {
                 pairedWorkersStopped = Thread.getAllStackTraces().keys.none {
-                    it.name == "audio-lab-paired-session" || it.name == "audio-lab-paired-sender"
+                    it.name == "audio-lab-paired-session" || it.name == "audio-lab-paired-sender" ||
+                        it.name == "audio-lab-local-playback"
                 }
                 if (!pairedWorkersStopped) SystemClock.sleep(50)
             }
             assertTrue("paired control or media worker remained alive after service cleanup", pairedWorkersStopped)
+            if (localPlayback) scenario.onActivity { activity ->
+                assertNull("phone playback state outlived capture", LabStatus.currentPhoneAudio)
+                assertTrue(containsStatus(activity.window.decorView, "Phone audio: —"))
+                assertTrue(LabStatus.copyableEvidence().contains("Phone audio (last known):"))
+            }
             if (testMute) scenario.onActivity { activity ->
                 val control = find(activity.window.decorView) { it is Switch && it.text.toString() == "Mute sending" } as Switch
                 assertTrue("mute control remained active after stop", !control.isEnabled && !control.isChecked)

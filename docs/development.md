@@ -687,6 +687,28 @@ The clipped and accepted frame counts in the last completed approximately one-se
 the operator can see whether clipping continues after changing gain. The last
 interval remains visible after stop; it is not a live post-stop measurement.
 
+**Keep audio playing on this phone** is off by default and is remembered in the
+app's private preferences for the next capture. While capturing, the phone then
+also replays each captured 20 ms frame locally instead of staying silent. The
+copy is taken before sender mute and gain, which apply only to the desktop
+stream, and follows the phone's media volume. The local stream is marked as not
+capturable, so the copy is not captured and replayed again; at most five
+unpublished frames (100 ms) are kept, and an older frame is skipped when phone
+playback falls behind. The copy is delayed by capture and playback buffering,
+so phone audio and video are not synchronized; the delay has not been measured.
+If phone playback fails, the screen reports it and desktop sending continues.
+**Phone audio** shows the state and, while playing, the played duration; copied
+or shared evidence includes the last known state. Host tests cover the bounded
+frame hand-off and the status text.
+On 2026-12-05, the `keeps_phone_audio_playing_without_feedback` instrumentation
+on an API 37 x86_64 emulator enabled the option during a paired tone capture.
+Phone playback reported playing with an advancing played-frame count, capture
+fell silent again after the tone stopped, and capture detected the restarted
+tone. The software listener decoded 255 packets with a 0.094 peak and no late
+packets or resynchronization drops. A headless emulator has no speaker, so this
+does not establish audible phone output, the phone delay, or behavior on a
+physical device.
+
 **Last local send interval** reports packets successfully sent by the local
 sender in the latest completed sampling interval, which is at least one second
 and displays its actual duration. It can show zero while capture continues
