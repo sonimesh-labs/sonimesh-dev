@@ -1,7 +1,7 @@
 # MVP implementation baseline
 
 > Status: foundation implemented; platform feasibility remains open
-> Updated: 2026-11-26
+> Updated: 2026-12-05
 
 This baseline turns the architecture documents into a buildable core without
 claiming that roadmap phases 0A–0D or the Windows WLAN MVP are complete.
@@ -295,7 +295,14 @@ claiming that roadmap phases 0A–0D or the Windows WLAN MVP are complete.
   twelve consecutive failures or when the
   operator stops capture. This uses the public fixed lab invitation and a
   keep-listening desktop lab process; it is not production pairing or a
-  production reconnect policy. API 37 loopback verification is recorded in the
+  production reconnect policy. The listener's TLS identity is the fixed public
+  secp256r1 test key pair from RFC 6979 Appendix A.2.5, so every launch presents
+  the same SPKI and an invitation saved on Android stays valid after the desktop
+  listener restarts; it is public test data, not product identity storage. On
+  2026-12-05 an API 37 emulator capture re-paired with its saved invitation
+  after the listener process was replaced and resumed without a second
+  projection consent.
+  API 37 loopback verification is recorded in the
   development guide; physical WLAN behavior remains open.
   Its Android service can cancel an in-progress paired connection before stream
   startup; after startup, normal shutdown attempts StopStream and moves forced

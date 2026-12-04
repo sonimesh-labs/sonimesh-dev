@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use rcgen::generate_simple_self_signed;
+use rcgen::{CertificateParams, CertifiedKey};
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use sonimesh_app::{
     AdaptiveTargetConfig, ControlReply, ControlStreamAction, ControlStreamCoordinator,
@@ -106,7 +106,7 @@ fn run() -> LabResult<()> {
         .port();
     let address = listener.local_addr()?;
     options.control_port = address.port();
-    let key = generate_simple_self_signed(vec!["localhost".to_owned()])?;
+    let key = lab_identity()?;
     let pin = key.key_pair.public_key_der();
     let mut private = Zeroizing::new(key.key_pair.serialize_der());
     let tls = Arc::new(server_config(
@@ -167,6 +167,30 @@ fn run() -> LabResult<()> {
             }
         }
     }
+}
+
+/// The lab's public TLS identity in PKCS#8 form: the secp256r1 test key pair
+/// published in RFC 6979 Appendix A.2.5.
+///
+/// Every listener launch therefore presents the same SPKI, and a lab invitation
+/// saved on Android keeps working after the desktop listener restarts. The key
+/// is public test data like `LAB_SECRET` and must never stand in for a product
+/// identity. It stays ECDSA P-256 because the Android lab client did not
+/// complete TLS 1.3 with an Ed25519 certificate.
+const LAB_IDENTITY_PKCS8_HEX: &str = "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721a1440342000460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299";
+
+fn lab_identity() -> LabResult<CertifiedKey> {
+    let pkcs8 = LAB_IDENTITY_PKCS8_HEX
+        .as_bytes()
+        .chunks_exact(2)
+        .map(|pair| -> LabResult<u8> { Ok(u8::from_str_radix(std::str::from_utf8(pair)?, 16)?) })
+        .collect::<LabResult<Vec<_>>>()?;
+    let key_pair = rcgen::KeyPair::from_pkcs8_der_and_sign_algo(
+        &PrivatePkcs8KeyDer::from(pkcs8),
+        &rcgen::PKCS_ECDSA_P256_SHA256,
+    )?;
+    let cert = CertificateParams::new(vec!["localhost".to_owned()])?.self_signed(&key_pair)?;
+    Ok(CertifiedKey { cert, key_pair })
 }
 
 fn render_lab_invitation(pin: &[u8], host: Ipv4Addr, control_port: u16) -> LabResult<Vec<u8>> {
@@ -3716,6 +3740,24 @@ mod tests {
         assert_eq!(decoded.control_port, 47611);
         assert_eq!(decoded.desktop_tls_spki, &[0xAB; 32]);
         assert_eq!(bytes_to_hex(&payload).len(), payload.len() * 2);
+    }
+
+    #[test]
+    fn lab_identity_is_the_published_rfc_6979_test_key() {
+        // RFC 6979 Appendix A.2.5 public key, so a dependency upgrade that
+        // changed the SPKI could not silently invalidate saved lab invitations.
+        const SPKI_HEX: &str = "3059301306072a8648ce3d020106082a8648ce3d03010703420004\
+            60fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6\
+            7903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299";
+        let first = lab_identity().unwrap();
+        let second = lab_identity().unwrap();
+        let pin = first.key_pair.public_key_der();
+        assert_eq!(bytes_to_hex(&pin), SPKI_HEX);
+        assert_eq!(pin.len(), 91);
+        assert_eq!(pin, second.key_pair.public_key_der());
+        let payload = render_lab_invitation(&pin, Ipv4Addr::LOCALHOST, 47610).unwrap();
+        let decoded = sonimesh_protocol::parse_pairing_qr_payload(&payload).unwrap();
+        assert_eq!(decoded.desktop_tls_spki, pin);
     }
 
     #[test]

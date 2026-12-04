@@ -63,9 +63,12 @@ The public fixed invitation does not establish production device trust; do not
 expose this experiment outside a controlled lab network. The optional
 continuous-listener mode handles one client at a time and starts a
 fresh invitation owner, control coordinator, and media session for each accepted
-connection. The process keeps its temporary TLS identity until it exits; a
-finished or failed session releases its output and returns to listening. This
-is a lab convenience, not persistent pairing or automatic reconnection.
+connection. The process uses a fixed TLS identity, the secp256r1 test key pair
+published in RFC 6979 Appendix A.2.5, so every launch presents the same SPKI and
+an invitation saved on Android keeps working after the listener restarts; a
+finished or failed session releases its output and returns to listening. The key
+is public test data like the fixed secret, not persistent pairing, product
+identity storage, or automatic reconnection.
 The lab also offers an optional Windows CPAL output: it starts the output before
 acknowledging Streaming and stops it before acknowledging Stopped. If the output
 reports a fault during a session, the lab keeps the control and media session
@@ -185,6 +188,11 @@ errors).
 - The non-blocking listener unit test verifies an empty poll followed by
   loopback admission, while the stream-level timeout test verifies that the
   accepted-stream boundary preserves the serialized handshake owner.
+- The paired lab's identity test pins the RFC 6979 SPKI, and a process test
+  checks that two listener launches announce the same SPKI and invitation. On
+  2026-12-05 an API 37 emulator capture re-paired with its saved invitation
+  after the desktop listener process was replaced and resumed without a second
+  projection consent (see the development guide).
 - No wire-schema change: envelopes and proof frames keep their published
   layouts and cross-language vectors.
 

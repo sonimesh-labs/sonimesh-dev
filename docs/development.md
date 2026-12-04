@@ -167,7 +167,20 @@ install both APKs. Set up
 cargo run -p opus-codec-prototype --bin paired-audio-lab -- --require-tone
 ~~~
 
-The listener prints `SPKI_HEX` and a complete lab-only `INVITATION_HEX`. In the
+The listener prints `SPKI_HEX` and a complete lab-only `INVITATION_HEX`. Its
+TLS identity is fixed: the secp256r1 test key pair published in RFC 6979
+Appendix A.2.5, wrapped as PKCS#8. The same host and control port therefore
+always print the same `SPKI_HEX` and `INVITATION_HEX`, and an invitation applied
+once on Android keeps working after the desktop listener restarts. The key is
+public test data, not product identity storage; a lab setup saved by an older
+listener build must apply the invitation once. A unit test pins the SPKI and a
+process test compares two listener launches. On 2026-12-05, an API 37 x86_64
+emulator paired with this identity and decoded 155 tone packets with no late
+packets or resynchronization drops. The same emulator reported `Desktop
+connection failed` and ended the session during pairing when the listener
+presented an Ed25519 certificate instead, so the lab stays on P-256; this
+observes only the bundled Conscrypt client and is not a general Ed25519
+compatibility claim. In the
 listener's `--media-port 0` mode, `MEDIA-PORT` reports the selected UDP port;
 the desktop probe can request this mode and includes the port in its direct
 invitation. Manual clients must use that reported port.
@@ -514,6 +527,21 @@ physical WLAN reliability or audible playback.
 ~~~powershell
 adb shell am instrument -w -e pairingInvitationHex $invitationHex -e mediaHost 10.0.2.2 -e reconnectTest true -e class 'com.sonimesh.opusspike.PairedCaptureTest#reconnects_after_desktop_disconnect_without_restarting_capture' com.sonimesh.opusspike.test/androidx.test.runner.AndroidJUnitRunner
 ~~~
+
+To replace the listener process itself during an established capture, start
+`paired-audio-lab` with `--keep-listening` and no injected disconnect, run the
+same method, and stop and restart the listener a few seconds after it reports
+`RESULT receiver started session 1`. On 2026-12-05, an API 37 x86_64 emulator
+run on a headless emulator did this without `--require-tone`. The restarted
+listener verified pairing from the invitation the app had already applied,
+started a fresh media session, and decoded all 163 packets it accepted with no
+late packets or resynchronization drops before the stop drain. The
+instrumentation passed and observed the restored connection without a second
+projection consent. An earlier run of the same procedure on that day, with a
+different fixed P-256 lab key, reported three late packets and 16
+resync-dropped frames in the restarted session; the cause was not investigated.
+This shows that a saved lab setup survives a listener restart. It does
+not establish physical WLAN reliability or audible continuity.
 
 To check repeated short sessions, start the same listener with
 `--disconnect-after-ms 2000 --disconnect-count 13` and run

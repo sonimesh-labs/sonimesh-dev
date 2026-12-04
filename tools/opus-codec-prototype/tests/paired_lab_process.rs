@@ -120,6 +120,64 @@ fn executable_reserves_media_port_until_listener_exits() {
     assert!(UdpSocket::bind(("127.0.0.1", media_port)).is_ok());
 }
 
+/// Reads the identity the listener announces, then stops it.
+fn announced_identity(control_port: u16, media_port: u16) -> (String, String) {
+    let mut child = Listener(
+        Command::new(env!("CARGO_BIN_EXE_paired-audio-lab"))
+            .args([
+                "--control-port",
+                &control_port.to_string(),
+                "--media-port",
+                &media_port.to_string(),
+            ])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let output = child.0.stdout.take().unwrap();
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(output).lines().map_while(Result::ok) {
+            if sender.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let (mut pin, mut invitation) = (None, None);
+    loop {
+        let line = receiver
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .expect("listener did not become ready");
+        if let Some(hex) = line.strip_prefix("SPKI_HEX ") {
+            pin = Some(hex.to_owned());
+        }
+        if let Some(hex) = line.strip_prefix("INVITATION_HEX ") {
+            invitation = Some(hex.to_owned());
+        }
+        if line == "READY" {
+            break;
+        }
+    }
+    drop(child);
+    (
+        pin.expect("listener announces its SPKI"),
+        invitation.expect("listener announces its invitation"),
+    )
+}
+
+#[test]
+fn executable_announces_the_same_lab_identity_after_a_restart() {
+    let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
+    let control_port = tcp.local_addr().unwrap().port();
+    let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let media_port = udp.local_addr().unwrap().port();
+    drop((tcp, udp));
+    let first = announced_identity(control_port, media_port);
+    let restarted = announced_identity(control_port, media_port);
+    assert_eq!(first, restarted);
+}
+
 #[cfg(all(windows, feature = "playback"))]
 #[test]
 #[ignore = "requires a Windows output device"]
