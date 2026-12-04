@@ -187,6 +187,8 @@ class PairedCaptureTest {
         if (startFromPaste) assumeTrue("paste test requires pairingInvitationHex", args.containsKey("pairingInvitationHex"))
         if (changeManualPortDuringConsent) assumeTrue("manual port test requires pairingSpkiHex and pairingPort", args.containsKey("pairingSpkiHex") && args.containsKey("pairingPort"))
         ActivityScenario.launch<LabActivity>(Intent(instrumentation.targetContext, LabActivity::class.java)).use { scenario ->
+            // A failed earlier test can leave its capture running, which would hide this test's own consent flow.
+            assertTrue("a capture left by an earlier test did not stop", stopLeftoverCapture(scenario))
             scenario.onActivity { activity ->
                 (find(activity.window.decorView) {
                     it is Spinner && it.contentDescription == "Playback usage for capture"
@@ -727,6 +729,21 @@ class PairedCaptureTest {
                         if (!sentWhileMuted) SystemClock.sleep(100)
                     }
                     assertTrue("media packets did not continue while muted", sentWhileMuted)
+                    // The activity-owned test tone stopped when the activity went to the background.
+                    scenario.onActivity { activity ->
+                        find(activity.window.decorView) {
+                            it is Button && it.text.toString() == "Start test tone"
+                        }.performClick()
+                    }
+                    var mutedToneCaptured = false
+                    val mutedToneDeadline = SystemClock.elapsedRealtime() + 10_000
+                    while (!mutedToneCaptured && SystemClock.elapsedRealtime() < mutedToneDeadline) {
+                        scenario.onActivity { activity ->
+                            mutedToneCaptured = containsStatus(activity.window.decorView, "Status: Capturing audio")
+                        }
+                        if (!mutedToneCaptured) SystemClock.sleep(100)
+                    }
+                    assertTrue("capture did not resume after returning from the notification", mutedToneCaptured)
                     SystemClock.sleep(4_000)
                     scenario.recreate()
                     scenario.onActivity { activity ->
@@ -1035,7 +1052,7 @@ class PairedCaptureTest {
                 assertTrue("capture cleanup did not finish", finished)
                 scenario.onActivity { activity ->
                     val root = activity.window.decorView
-                    find(root) { it is Button && it.text.toString() == "Stop test tone" }.performClick()
+                    // The activity-owned tone stops when capture ends; a new tone follows the stopped selection.
                     find(root) { it is Button && it.text.toString() == "Start test tone" }.performClick()
                     assertEquals(AudioAttributes.USAGE_GAME, activity.testToneUsage())
                     find(root) { it is Button && it.text.toString() == "Stop test tone" }.performClick()
@@ -1069,6 +1086,23 @@ class PairedCaptureTest {
                 }
             }
         }
+    }
+
+    /** Stops a capture left by an earlier test; false when it does not stop within ten seconds. */
+    private fun stopLeftoverCapture(scenario: ActivityScenario<LabActivity>): Boolean {
+        var busy = false
+        scenario.onActivity { busy = !LabStatus.captureAdmission.canBegin() }
+        if (!busy) return true
+        scenario.onActivity { activity ->
+            find(activity.window.decorView) { it is Button && it.text.toString() == "Stop capture" }.performClick()
+        }
+        val deadline = SystemClock.elapsedRealtime() + 10_000
+        while (SystemClock.elapsedRealtime() < deadline) {
+            scenario.onActivity { busy = !LabStatus.captureAdmission.canBegin() }
+            if (!busy) return true
+            SystemClock.sleep(100)
+        }
+        return false
     }
 
     private fun clickNode(automation: android.app.UiAutomation, text: String): Boolean {

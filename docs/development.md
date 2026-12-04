@@ -245,6 +245,22 @@ control, and emulator UDP decoded 154 frames in each session with nonzero PCM
 peaks; this is software evidence, not a physical WLAN, audible playback, or
 latency measurement.
 
+To run the whole `PairedCaptureTest` class, pass the class name with the
+invitation and `mediaHost` arguments. Run `notificationDenialDoesNotStartCapture`
+separately before any other test grants notification permission: on the Android
+17 image, revoking the already-granted permission kills the app process and ends
+the instrumentation with `Process crashed`. Methods that need listener
+injections are skipped when their arguments are absent.
+On 2026-12-05, the class without that method passed 21 tests on an API 37 x86_64
+emulator against a software listener, and the method passed alone. The run
+followed two repairs: since the test tone was changed to stop in the background
+and at capture end, the mute test had expected capture to stay active after
+returning from the notification, and the usage test's final check had expected
+the tone to outlive capture. Both now restart the tone explicitly. Each capture
+test also stops a capture left behind by an earlier failed test instead of
+failing on the missing consent dialog. This is software loopback evidence, not
+physical WLAN or audible-playback evidence.
+
 To test the paired media path with controlled UDP impairments on the desktop,
 start the listener and relay in separate terminals from the repository root:
 
