@@ -476,7 +476,7 @@ fn control_lab(
         .lab
         .lock()
         .map_err(|_| "Could not access listener state.")?
-        .control(volume, muted)
+        .control(volume, muted, None)
 }
 
 #[tauri::command]

@@ -13,7 +13,7 @@ mod lab_probe;
 use std::fmt::Write;
 use std::io::Write as IoWrite;
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -81,7 +81,7 @@ fn run() -> LabResult<()> {
     let mut session_number = 0_u64;
     let mut playback = Playback::prepare(&options)?;
     if options.control {
-        playback.start_controls()?;
+        playback.start_controls(Arc::clone(&options.startup_buffer_ms))?;
     }
     let listener = PairingListener::bind(SocketAddrV4::new(options.bind, options.control_port))
         .inspect_err(|error| {
@@ -292,7 +292,7 @@ struct Options {
     signal_status: bool,
     adaptive: bool,
     initial_volume: Option<u8>,
-    startup_buffer: Duration,
+    startup_buffer_ms: Arc<AtomicU64>,
     disconnect_after_ms: Option<u64>,
     disconnect_count: Option<u8>,
     reject_starts: u8,
@@ -318,7 +318,7 @@ impl Default for Options {
             signal_status: false,
             adaptive: false,
             initial_volume: None,
-            startup_buffer: Duration::from_millis(60),
+            startup_buffer_ms: Arc::new(AtomicU64::new(60)),
             disconnect_after_ms: None,
             disconnect_count: None,
             reject_starts: 0,
@@ -332,6 +332,11 @@ impl Default for Options {
 }
 
 impl Options {
+    /// The live startup buffer; the console `buffer` command may change it between playout starts.
+    fn startup_buffer(&self) -> Duration {
+        Duration::from_millis(self.startup_buffer_ms.load(Ordering::Relaxed))
+    }
+
     #[allow(clippy::too_many_lines)] // Keep CLI validation alongside its option parsing.
     fn parse(args: impl IntoIterator<Item = String>) -> LabResult<Self> {
         let mut result = Self::default();
@@ -419,7 +424,7 @@ impl Options {
                     if value > 120 || value % 20 != 0 {
                         return Err("startup buffer must be 0 to 120 ms in 20 ms steps".into());
                     }
-                    result.startup_buffer = Duration::from_millis(value);
+                    result.startup_buffer_ms = Arc::new(AtomicU64::new(value));
                     startup_buffer_set = true;
                 }
                 "--bind" if !bind_set => {
@@ -751,6 +756,7 @@ impl ResyncObservations {
     }
 }
 
+#[allow(clippy::too_many_arguments)] // One line of cumulative lab observations.
 fn status_if_due(
     next: &mut Option<Instant>,
     now: Instant,
@@ -759,12 +765,20 @@ fn status_if_due(
     peak: f32,
     output: &str,
     adaptive: bool,
+    startup_buffer_ms: u64,
 ) -> Option<String> {
     if next.is_none_or(|due| now < due) {
         return None;
     }
     *next = Some(now + STATUS_PERIOD);
-    Some(format_status(metrics, decoded, peak, output, adaptive))
+    Some(format_status(
+        metrics,
+        decoded,
+        peak,
+        output,
+        adaptive,
+        startup_buffer_ms,
+    ))
 }
 
 fn format_status(
@@ -773,6 +787,7 @@ fn format_status(
     peak: f32,
     output: &str,
     adaptive: bool,
+    startup_buffer_ms: u64,
 ) -> String {
     let mut status = format!(
         "STATUS packets {} rejected {} decoded {decoded} peak {peak:.3} plc {} decode_errors {} buffered {} output {output} late {} resync_dropped {}",
@@ -800,6 +815,8 @@ fn format_status(
     } else {
         status.push_str(" playout fixed");
     }
+    write!(status, " startup_buffer_ms {startup_buffer_ms}")
+        .expect("writing to a String cannot fail");
     status
 }
 
@@ -1081,13 +1098,14 @@ fn current_output_selection(
     allow(clippy::unused_self, clippy::unnecessary_wraps)
 )]
 impl Playback {
-    fn start_controls(&self) -> LabResult<()> {
+    fn start_controls(&self, startup_buffer_ms: Arc<AtomicU64>) -> LabResult<()> {
         #[cfg(all(windows, feature = "playback"))]
         if let Some(state) = &self.0 {
             lab_control::start_console_control_with_output(
                 state.controller.gain_handle(),
                 state.requests_tx.clone(),
                 Arc::clone(&state.active_session),
+                Some(startup_buffer_ms),
             );
             return Ok(());
         }
@@ -1585,7 +1603,7 @@ fn receive_audio<S: std::io::Read + std::io::Write>(
                             || request.sample_rate_hz != 48_000
                             || request.channels != 2
                             || !matches!(request.frame_duration_ms, 10 | 20)
-                            || options.startup_buffer
+                            || options.startup_buffer()
                                 > Duration::from_millis(
                                     u64::from(request.frame_duration_ms)
                                         * (JITTER_FRAMES as u64 - 1),
@@ -1752,7 +1770,8 @@ fn receive_audio<S: std::io::Read + std::io::Write>(
                                         decoded,
                                         peak,
                                         "stopped",
-                                        options.adaptive
+                                        options.adaptive,
+                                        options.startup_buffer_ms.load(Ordering::Relaxed),
                                     )
                                 );
                                 lab_println!("MEDIA {}", activity.status(now));
@@ -1850,7 +1869,7 @@ fn receive_audio<S: std::io::Read + std::io::Write>(
                                 admission,
                                 retry_at.is_some(),
                                 Instant::now(),
-                                options.startup_buffer,
+                                options.startup_buffer(),
                             );
                         }
                     }
@@ -1889,6 +1908,7 @@ fn receive_audio<S: std::io::Read + std::io::Write>(
                     decoded_peak,
                     output,
                     options.adaptive,
+                    options.startup_buffer_ms.load(Ordering::Relaxed),
                 ) {
                     lab_println!("{status}");
                 }
@@ -1995,7 +2015,7 @@ mod tests {
                     coordinator.accept(token, &hello).unwrap();
                     let options = Options {
                         media_port,
-                        startup_buffer: Duration::from_millis(startup_ms),
+                        startup_buffer_ms: Arc::new(AtomicU64::new(startup_ms)),
                         adaptive,
                         require_tone: true,
                         ..Options::default()
@@ -3514,14 +3534,18 @@ mod tests {
             ]))
             .is_err()
         );
-        assert_eq!(defaults.startup_buffer, Duration::from_millis(60));
+        assert_eq!(defaults.startup_buffer(), Duration::from_millis(60));
         for value in ["0", "20", "40", "60", "80", "100", "120"] {
             let options = Options::parse(args(&["--startup-buffer-ms", value])).unwrap();
             assert_eq!(
-                options.startup_buffer.as_millis(),
+                options.startup_buffer().as_millis(),
                 value.parse::<u128>().unwrap()
             );
         }
+        // The console `buffer` command changes what the next playout start uses.
+        let adjusted = Options::parse(args(&["--startup-buffer-ms", "20"])).unwrap();
+        lab_control::apply_startup_buffer("buffer 100", &adjusted.startup_buffer_ms).unwrap();
+        assert_eq!(adjusted.startup_buffer(), Duration::from_millis(100));
         for value in ["1", "19", "30", "140", "invalid"] {
             assert!(Options::parse(args(&["--startup-buffer-ms", value])).is_err());
         }
@@ -3781,15 +3805,19 @@ mod tests {
             stream_resets: 1,
             ..StreamMetricsSnapshot::default()
         };
-        assert!(status_if_due(&mut next, now, metrics, 115, 0.25, "recovering", true).is_none());
+        assert!(
+            status_if_due(&mut next, now, metrics, 115, 0.25, "recovering", true, 60).is_none()
+        );
         let late = now + STATUS_PERIOD * 3;
         assert_eq!(
-            status_if_due(&mut next, late, metrics, 115, 0.25, "recovering", true).as_deref(),
+            status_if_due(&mut next, late, metrics, 115, 0.25, "recovering", true, 60).as_deref(),
             Some(
-                "STATUS packets 120 rejected 3 decoded 115 peak 0.250 plc 2 decode_errors 1 buffered 4 output recovering late 9 resync_dropped 6 playout adaptive target 3 min 2 max 4 jitter_ms 17 gated 7 forced 2 resets 1"
+                "STATUS packets 120 rejected 3 decoded 115 peak 0.250 plc 2 decode_errors 1 buffered 4 output recovering late 9 resync_dropped 6 playout adaptive target 3 min 2 max 4 jitter_ms 17 gated 7 forced 2 resets 1 startup_buffer_ms 60"
             )
         );
-        assert!(status_if_due(&mut next, late, metrics, 115, 0.25, "recovering", true).is_none());
+        assert!(
+            status_if_due(&mut next, late, metrics, 115, 0.25, "recovering", true, 60).is_none()
+        );
         assert_eq!(
             status_if_due(
                 &mut next,
@@ -3798,14 +3826,15 @@ mod tests {
                 0,
                 0.0,
                 "software-check",
-                false
+                false,
+                0
             )
             .as_deref(),
             Some(
-                "STATUS packets 0 rejected 0 decoded 0 peak 0.000 plc 0 decode_errors 0 buffered 0 output software-check late 0 resync_dropped 0 playout fixed"
+                "STATUS packets 0 rejected 0 decoded 0 peak 0.000 plc 0 decode_errors 0 buffered 0 output software-check late 0 resync_dropped 0 playout fixed startup_buffer_ms 0"
             )
         );
-        assert!(status_if_due(&mut None, late, metrics, 0, 0.0, "active", false).is_none());
+        assert!(status_if_due(&mut None, late, metrics, 0, 0.0, "active", false, 60).is_none());
     }
 
     #[test]

@@ -882,6 +882,15 @@ wait can increase concealment when packets arrive late.
 The same wait is used after output recovery or decoder resynchronization. This is
 a fixed startup delay, not an adaptive jitter target or an end-to-end latency
 measurement; a longer wait can overflow the bounded packet buffer under bursts.
+With `--control`, the console command `buffer N` changes that wait while the
+listener runs, in the same steps. The listener reads the value each time playout
+is armed, so a change applies at the next start, output recovery, or
+resynchronization and leaves a running stream's schedule unchanged. Each
+accepted console command is answered with one `CONTROL` line that then ends in
+`startup_buffer_ms N`; a rejected value prints the usage and keeps the previous
+value. On 2026-12-05, a Windows process test started the listener with 0 ms,
+sent `buffer 80`, and read 80 ms from its status and stop reports. This is not
+evidence of latency or audio quality.
 On 2026-11-25, `PairedCaptureTest#captures_tone_after_pairing_and_stops` passed
 on the API 37 x86_64 emulator with `--startup-buffer-ms 0` and fixed playout.
 The Windows software listener received 141 packets, decoded 140 frames, and
@@ -1399,6 +1408,13 @@ cargo build -p opus-codec-prototype --bin paired-audio-lab --features playback
 The listener process controller is shared in `tools/paired-lab-control`. Run its
 unit tests separately with `cargo +1.98.1 test --locked --manifest-path
 tools/paired-lab-control/Cargo.toml`; the output probe has its own test suite.
+The controller's ignored tests start the real listener on fixed lab ports, so
+run them one at a time after building the listener above.
+`real_listener_starts_and_stops` needs TCP 47612 and UDP 39094 free:
+
+~~~powershell
+cargo +1.98.1 test --locked --offline --manifest-path tools/paired-lab-control/Cargo.toml real_listener_starts_and_stops -- --ignored
+~~~
 
 The probe first looks for `paired-audio-lab.exe` alongside its own executable.
 In debug builds it falls back to `target/debug/paired-audio-lab.exe` in this
@@ -1439,18 +1455,25 @@ and screen-capture consent, so changing the next setup during that flow does not
 replace the invitation used by the pending request.
 This wrapper is a lab convenience, not the production pairing QR format.
 The probe recognizes numbered listener session events and keeps connection
-endpoints out of its event history. To exercise the listener-to-snapshot path
-with the API 37 emulator at `emulator-5556`, install both audio-lab debug APKs,
-build the playback listener above, then run:
+endpoints out of its event history. To exercise the listener-to-snapshot path,
+install both audio-lab debug APKs on the API 37 emulator, map the control port
+with `adb reverse tcp:47610 tcp:47610`, build the playback listener above, then
+run:
 
 ~~~powershell
-cargo +1.98.1 test --manifest-path tools/tauri-output-prototype/Cargo.toml --locked emulator_capture_updates_real_listener_snapshot -- --ignored
+cargo +1.98.1 test --locked --offline --manifest-path tools/paired-lab-control/Cargo.toml emulator_capture_updates_real_listener_snapshot -- --ignored
 ~~~
 
+The test addresses `emulator-5556`; set `SONIMESH_LAB_ADB_SERIAL` to use another
+emulator instance.
 On 2026-11-25 this test observed an active decoded signal and retained decoded
 frame counts after the Android test stopped. It covers the Windows listener,
 snapshot parser and emulator loopback, not the window interaction, audible
 playback or a physical WLAN.
+On 2026-12-05 it sent `buffer 80` while an API 37 x86_64 emulator session was
+decoding: the session stayed active and kept decoding, and the listener reported
+80 ms during and after the session. That run does not compare playout before and
+after the change or check audible output.
 **Scan and start paired capture** applies a valid scanned invitation and then
 requests the usual recording permission and screen-capture consent. A cancelled
 scan or invalid invitation does not start capture. **Scan lab invitation**

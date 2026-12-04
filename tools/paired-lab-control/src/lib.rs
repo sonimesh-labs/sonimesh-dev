@@ -157,6 +157,14 @@ impl Lab {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub fn test_startup_buffer(&self) -> Option<u16> {
+        self.snapshot
+            .settings
+            .as_ref()
+            .map(|settings| settings.startup_buffer_ms)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn test_take_stdin(&mut self) -> std::process::ChildStdin {
         self.child.as_mut().unwrap().stdin.take().unwrap()
     }
@@ -383,13 +391,14 @@ impl Lab {
         }
     }
 
-    pub fn control(&mut self, volume: Option<u8>, muted: Option<bool>) -> Result<(), &'static str> {
-        let command = match (volume, muted) {
-            (Some(value @ 0..=100), None) => format!("volume {value}\n"),
-            (None, Some(true)) => "mute\n".into(),
-            (None, Some(false)) => "unmute\n".into(),
-            _ => return Err("Invalid audio control."),
-        };
+    /// Sends one listener control. A startup buffer takes effect at the next playout start.
+    pub fn control(
+        &mut self,
+        volume: Option<u8>,
+        muted: Option<bool>,
+        startup_buffer_ms: Option<u16>,
+    ) -> Result<(), &'static str> {
+        let command = control_command(volume, muted, startup_buffer_ms)?;
         self.refresh();
         let child = self.child.as_mut().ok_or("Listener is not running.")?;
         child
@@ -569,13 +578,10 @@ fn update_snapshot(snapshot: &mut LabSnapshot, line: &str) {
         if let Ok(port @ 1..=u16::MAX) = port.parse::<u16>() {
             snapshot.media_port = Some(port);
         }
-    } else if let ["CONTROL", "volume", volume, "muted", muted] =
-        line.split_whitespace().collect::<Vec<_>>().as_slice()
-    {
-        if let (Ok(volume @ 0..=100), Ok(muted)) = (volume.parse::<u8>(), muted.parse::<bool>()) {
-            snapshot.volume = Some(volume);
-            snapshot.muted = Some(muted);
-        }
+    } else if let Some((volume, muted, startup_buffer_ms)) = parse_control(line) {
+        snapshot.volume = Some(volume);
+        snapshot.muted = Some(muted);
+        apply_startup_buffer(snapshot, startup_buffer_ms);
     } else if let Some(invitation) = line.strip_prefix("INVITATION_HEX ") {
         if invitation.len() <= 1024 && invitation.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             snapshot.invitation = Some(invitation.to_owned());
@@ -621,10 +627,11 @@ fn update_snapshot(snapshot: &mut LabSnapshot, line: &str) {
     {
         metrics.output = state.into();
     } else if snapshot.session_active
-        && let Some(mut metrics) = parse_metrics(line)
+        && let Some((mut metrics, startup_buffer_ms)) = parse_metrics(line)
     {
         metrics.media = snapshot.pending_media.clone();
         snapshot.metrics = Some(metrics);
+        apply_startup_buffer(snapshot, startup_buffer_ms);
     } else if line == "RESULT session complete" {
         snapshot.status = "Session ended; waiting for Android".into();
         snapshot.session_active = false;
@@ -644,6 +651,63 @@ fn session_event(line: &str, event: &str) -> bool {
             .and_then(|suffix| suffix.split_whitespace().next())
             .and_then(|number| number.parse::<u64>().ok())
             .is_some_and(|number| number > 0)
+}
+
+fn control_command(
+    volume: Option<u8>,
+    muted: Option<bool>,
+    startup_buffer_ms: Option<u16>,
+) -> Result<String, &'static str> {
+    match (volume, muted, startup_buffer_ms) {
+        (Some(value @ 0..=100), None, None) => Ok(format!("volume {value}\n")),
+        (None, Some(true), None) => Ok("mute\n".into()),
+        (None, Some(false), None) => Ok("unmute\n".into()),
+        (None, None, Some(value)) => {
+            if value > 120 || !value.is_multiple_of(20) {
+                return Err("Startup buffer must be 0 to 120 ms in 20 ms steps.");
+            }
+            Ok(format!("buffer {value}\n"))
+        }
+        _ => Err("Invalid audio control."),
+    }
+}
+
+/// Reads `CONTROL volume V muted M [startup_buffer_ms B]`; older listeners omit the buffer.
+fn parse_control(line: &str) -> Option<(u8, bool, Option<u16>)> {
+    let parts: Vec<_> = line.split_whitespace().collect();
+    let (volume, muted, buffer) = match parts.as_slice() {
+        ["CONTROL", "volume", volume, "muted", muted] => (*volume, *muted, None),
+        [
+            "CONTROL",
+            "volume",
+            volume,
+            "muted",
+            muted,
+            "startup_buffer_ms",
+            buffer,
+        ] => (
+            *volume,
+            *muted,
+            Some(
+                buffer
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|value| *value <= 120 && value.is_multiple_of(20))?,
+            ),
+        ),
+        _ => return None,
+    };
+    let volume = volume.parse::<u8>().ok().filter(|volume| *volume <= 100)?;
+    let muted = muted.parse::<bool>().ok()?;
+    Some((volume, muted, buffer))
+}
+
+fn apply_startup_buffer(snapshot: &mut LabSnapshot, startup_buffer_ms: Option<u16>) {
+    if let Some(value) = startup_buffer_ms
+        && let Some(settings) = &mut snapshot.settings
+    {
+        settings.startup_buffer_ms = value;
+    }
 }
 
 fn parse_signal(line: &str) -> Option<LabSignal> {
@@ -696,7 +760,8 @@ fn bound_event(line: &str) -> String {
     }
 }
 
-fn parse_metrics(line: &str) -> Option<LabMetrics> {
+/// Parses one `STATUS` line and the live startup buffer it reports, if any.
+fn parse_metrics(line: &str) -> Option<(LabMetrics, Option<u16>)> {
     let parts: Vec<_> = line.split_whitespace().collect();
     let [
         "STATUS",
@@ -741,6 +806,18 @@ fn parse_metrics(line: &str) -> Option<LabMetrics> {
             (Some((*late).into()), Some((*dropped).into()), rest)
         }
         _ => (None, None, rest),
+    };
+    // Newer listeners end the line with the live startup buffer.
+    let (startup_buffer_ms, rest) = match rest {
+        [head @ .., "startup_buffer_ms", value] => {
+            // The listener reports the same steps the `buffer` command accepts.
+            let value = value
+                .parse::<u16>()
+                .ok()
+                .filter(|value| *value <= 120 && value.is_multiple_of(20))?;
+            (Some(value), head)
+        }
+        rest => (None, rest),
     };
     let (playout, adaptive) = match rest {
         [] => (None, None),
@@ -792,21 +869,24 @@ fn parse_metrics(line: &str) -> Option<LabMetrics> {
         }
         _ => return None,
     };
-    Some(LabMetrics {
-        packets: (*packets).into(),
-        rejected: (*rejected).into(),
-        decoded: (*decoded).into(),
-        peak: (*peak).into(),
-        plc: (*plc).into(),
-        decode_errors: (*decode_errors).into(),
-        buffered: (*buffered).into(),
-        output: (*output).into(),
-        late,
-        resync_dropped,
-        media: None,
-        playout,
-        adaptive,
-    })
+    Some((
+        LabMetrics {
+            packets: (*packets).into(),
+            rejected: (*rejected).into(),
+            decoded: (*decoded).into(),
+            peak: (*peak).into(),
+            plc: (*plc).into(),
+            decode_errors: (*decode_errors).into(),
+            buffered: (*buffered).into(),
+            output: (*output).into(),
+            late,
+            resync_dropped,
+            media: None,
+            playout,
+            adaptive,
+        },
+        startup_buffer_ms,
+    ))
 }
 
 #[cfg(test)]
@@ -1018,10 +1098,112 @@ mod tests {
                 .is_err()
         );
         assert!(!lab.refresh().running);
-        assert!(lab.control(Some(101), None).is_err());
-        assert!(lab.control(None, None).is_err());
-        assert!(lab.control(Some(50), Some(true)).is_err());
-        assert!(lab.control(Some(50), None).is_err());
+        assert!(lab.control(Some(101), None, None).is_err());
+        assert!(lab.control(None, None, None).is_err());
+        assert!(lab.control(Some(50), Some(true), None).is_err());
+        assert!(lab.control(Some(50), None, Some(60)).is_err());
+        assert!(lab.control(Some(50), None, None).is_err());
+    }
+
+    #[test]
+    fn startup_buffer_control_is_one_validated_console_command() {
+        assert_eq!(control_command(None, None, Some(0)).unwrap(), "buffer 0\n");
+        assert_eq!(
+            control_command(None, None, Some(120)).unwrap(),
+            "buffer 120\n"
+        );
+        assert_eq!(
+            control_command(Some(40), None, Some(80)).unwrap_err(),
+            "Invalid audio control."
+        );
+        for value in [1, 19, 30, 121, 140] {
+            assert_eq!(
+                control_command(None, None, Some(value)).unwrap_err(),
+                "Startup buffer must be 0 to 120 ms in 20 ms steps."
+            );
+        }
+    }
+
+    #[test]
+    fn live_startup_buffer_follows_control_and_status_lines() {
+        assert_eq!(
+            parse_control("CONTROL volume 50 muted false"),
+            Some((50, false, None))
+        );
+        assert_eq!(
+            parse_control("CONTROL volume 50 muted false startup_buffer_ms 80"),
+            Some((50, false, Some(80)))
+        );
+        assert_eq!(
+            parse_control("CONTROL volume 50 muted false startup_buffer_ms x"),
+            None
+        );
+        assert_eq!(
+            parse_control("CONTROL volume 50 muted false startup_buffer_ms 30"),
+            None
+        );
+        assert_eq!(
+            parse_control("CONTROL volume 101 muted false startup_buffer_ms 80"),
+            None
+        );
+        let mut snapshot = LabSnapshot::default();
+        update_snapshot(
+            &mut snapshot,
+            "CONTROL volume 50 muted true startup_buffer_ms 80",
+        );
+        assert_eq!((snapshot.volume, snapshot.muted), (Some(50), Some(true)));
+        assert_eq!(snapshot.settings, None);
+        let launch = LabSettings {
+            startup_buffer_ms: 60,
+            adaptive: false,
+        };
+        snapshot.settings = Some(launch.clone());
+        update_snapshot(
+            &mut snapshot,
+            "CONTROL volume 50 muted false startup_buffer_ms 80",
+        );
+        assert_eq!(
+            snapshot.settings,
+            Some(LabSettings {
+                startup_buffer_ms: 80,
+                adaptive: false
+            })
+        );
+        // An out-of-range value is ignored, and an older listener omits the field.
+        update_snapshot(
+            &mut snapshot,
+            "CONTROL volume 50 muted false startup_buffer_ms 400",
+        );
+        update_snapshot(&mut snapshot, "CONTROL volume 60 muted false");
+        assert_eq!(snapshot.volume, Some(60));
+        assert_eq!(
+            snapshot.settings.as_ref().map(|s| s.startup_buffer_ms),
+            Some(80)
+        );
+
+        update_snapshot(&mut snapshot, "RESULT receiver started session 1");
+        let status = "STATUS packets 9 rejected 0 decoded 8 peak 0.100 plc 1 decode_errors 0 buffered 0 output active late 0 resync_dropped 0 playout fixed";
+        update_snapshot(&mut snapshot, &format!("{status} startup_buffer_ms 40"));
+        assert_eq!(
+            snapshot.settings.as_ref().map(|s| s.startup_buffer_ms),
+            Some(40)
+        );
+        update_snapshot(&mut snapshot, &format!("{status} startup_buffer_ms 400"));
+        assert!(snapshot.metrics.is_some());
+        assert_eq!(
+            snapshot.settings.as_ref().map(|s| s.startup_buffer_ms),
+            Some(40)
+        );
+        update_snapshot(&mut snapshot, &format!("{status} startup_buffer_ms 30"));
+        assert_eq!(
+            snapshot.settings.as_ref().map(|s| s.startup_buffer_ms),
+            Some(40)
+        );
+        update_snapshot(&mut snapshot, status);
+        assert_eq!(
+            snapshot.settings.as_ref().map(|s| s.startup_buffer_ms),
+            Some(40)
+        );
     }
 
     #[test]
@@ -1275,11 +1457,12 @@ mod tests {
     #[test]
     fn parses_optional_late_and_resync_counts_without_losing_large_integers() {
         let prefix = "STATUS packets 120 rejected 3 decoded 115 peak 0.250 plc 2 decode_errors 1 buffered 4 output active";
-        let old = parse_metrics(&format!("{prefix} playout fixed")).unwrap();
+        let (old, buffer) = parse_metrics(&format!("{prefix} playout fixed")).unwrap();
+        assert_eq!(buffer, None);
         assert_eq!((old.late, old.resync_dropped), (None, None));
         assert_eq!(old.media, None);
         let extended = format!("{prefix} late 9007199254740993 resync_dropped 7 playout fixed");
-        let parsed = parse_metrics(&extended).unwrap();
+        let (parsed, _) = parse_metrics(&extended).unwrap();
         assert_eq!(parsed.late.as_deref(), Some("9007199254740993"));
         assert_eq!(parsed.resync_dropped.as_deref(), Some("7"));
         assert_eq!(parsed.playout.as_deref(), Some("fixed"));
@@ -1420,10 +1603,10 @@ mod tests {
         );
         update_snapshot(&mut snapshot, "RESULT client connected");
         assert!(snapshot.metrics.is_none());
-        let fixed = parse_metrics(&format!("{prefix} playout fixed")).unwrap();
+        let (fixed, _) = parse_metrics(&format!("{prefix} playout fixed")).unwrap();
         assert_eq!(fixed.playout.as_deref(), Some("fixed"));
         assert!(fixed.adaptive.is_none());
-        assert!(parse_metrics(prefix).unwrap().playout.is_none());
+        assert!(parse_metrics(prefix).unwrap().0.playout.is_none());
         assert!(parse_metrics(&format!("{prefix} playout adaptive target 3 min 2 max 4 jitter_ms 17 gated invalid forced 2 resets 1")).is_none());
     }
 
@@ -1666,12 +1849,16 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(25));
         }
-        lab.control(Some(35), None).unwrap();
-        lab.control(None, Some(true)).unwrap();
+        lab.control(Some(35), None, None).unwrap();
+        lab.control(None, Some(true), None).unwrap();
+        lab.control(None, None, Some(80)).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let state = lab.refresh();
-            if state.volume == Some(35) && state.muted == Some(true) {
+            if state.volume == Some(35)
+                && state.muted == Some(true)
+                && state.settings.as_ref().map(|s| s.startup_buffer_ms) == Some(80)
+            {
                 break;
             }
             assert!(
@@ -1687,7 +1874,14 @@ mod tests {
         let stopped = lab.stop();
         assert!(!stopped.running);
         assert_eq!(stopped.media_port, None);
-        assert_eq!(stopped.settings, started.settings);
+        // The live adjustment is retained; the listener started with 0 ms.
+        assert_eq!(
+            stopped.settings,
+            Some(LabSettings {
+                startup_buffer_ms: 80,
+                adaptive: false
+            })
+        );
         assert!(stopped.invitation.is_none());
         assert!(
             stopped
@@ -1726,6 +1920,11 @@ mod tests {
         assert_eq!(lab.refresh().media_port, None);
     }
 
+    /// Recorded runs used `emulator-5556`; set `SONIMESH_LAB_ADB_SERIAL` for another instance.
+    fn lab_emulator_serial() -> String {
+        std::env::var("SONIMESH_LAB_ADB_SERIAL").unwrap_or_else(|_| "emulator-5556".into())
+    }
+
     #[test]
     #[ignore = "requires the playback lab binary, Windows output and an installed API 37 emulator test"]
     fn emulator_capture_updates_real_listener_snapshot() {
@@ -1746,10 +1945,11 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         };
         let direct_invitation = format!("SONIMESH-LAB1:39094:{invitation}");
+        let serial = lab_emulator_serial();
         let mut instrumentation = Command::new("adb")
             .args([
                 "-s",
-                "emulator-5556",
+                &serial,
                 "shell",
                 "am",
                 "instrument",
@@ -1776,24 +1976,41 @@ mod tests {
             .unwrap();
         let deadline = Instant::now() + Duration::from_secs(50);
         let mut observed_signal = false;
+        let mut buffer_sent = false;
+        let mut active_after_change = false;
+        let mut decoded_after_change = false;
+        let mut acknowledged_in_session = false;
         let mut last_observation = String::new();
         while Instant::now() < deadline {
             let snapshot = lab.refresh();
             last_observation = format!(
-                "status={} active={} metrics={:?} signal={:?} events={:?}",
+                "status={} active={} settings={:?} metrics={:?} signal={:?} events={:?}",
                 snapshot.status,
                 snapshot.session_active,
+                snapshot.settings,
                 snapshot.metrics,
                 snapshot.signal,
                 snapshot.events
             );
-            if snapshot.session_active
+            let decoding = snapshot.session_active
                 && snapshot
                     .signal
                     .as_ref()
-                    .is_some_and(|signal| signal.decoded > 0)
-            {
-                observed_signal = true;
+                    .is_some_and(|signal| signal.decoded > 0);
+            observed_signal |= decoding;
+            if buffer_sent {
+                active_after_change |= snapshot.session_active;
+                decoded_after_change |= decoding;
+                acknowledged_in_session |= snapshot.session_active
+                    && snapshot
+                        .settings
+                        .as_ref()
+                        .map(|settings| settings.startup_buffer_ms)
+                        == Some(80);
+            } else if decoding {
+                // A live change must not disturb the stream that is decoding.
+                lab.control(None, None, Some(80)).unwrap();
+                buffer_sent = true;
             }
             if instrumentation.try_wait().unwrap().is_some() {
                 break;
@@ -1813,6 +2030,14 @@ mod tests {
             observed_signal,
             "listener snapshot did not report an active decoded signal: {last_observation}"
         );
+        assert!(
+            acknowledged_in_session,
+            "listener did not acknowledge the live startup buffer during the session: {last_observation}"
+        );
+        assert!(
+            active_after_change && decoded_after_change,
+            "the startup buffer change interrupted the session: {last_observation}"
+        );
         let deadline = Instant::now() + Duration::from_secs(3);
         let final_snapshot = loop {
             let snapshot = lab.refresh();
@@ -1821,6 +2046,13 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(50));
         };
+        assert_eq!(
+            final_snapshot
+                .settings
+                .map(|settings| settings.startup_buffer_ms),
+            Some(80),
+            "listener did not retain the live startup buffer: {last_observation}"
+        );
         assert!(
             final_snapshot.metrics.as_ref().is_some_and(|metrics| {
                 metrics.decoded.parse::<u64>().is_ok_and(|count| count > 0)
