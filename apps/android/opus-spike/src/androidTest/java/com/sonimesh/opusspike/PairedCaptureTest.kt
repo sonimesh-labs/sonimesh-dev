@@ -42,8 +42,15 @@ class PairedCaptureTest {
     @Test
     fun notificationDenialDoesNotStartCapture() {
         assumeTrue("notification permission is available on Android 13+", android.os.Build.VERSION.SDK_INT >= 33)
-        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
-        val packageName = InstrumentationRegistry.getInstrumentation().targetContext.packageName
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        // Revoking a granted runtime permission kills this process on the Android 17 image, so the
+        // denial path needs a permission that has not been granted yet.
+        assumeTrue(
+            "notification permission is already granted; revoke it while the app is stopped first",
+            instrumentation.targetContext.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED,
+        )
+        val automation = instrumentation.uiAutomation
+        val packageName = instrumentation.targetContext.packageName
         automation.executeShellCommand("pm grant $packageName android.permission.RECORD_AUDIO").close()
         automation.executeShellCommand("pm revoke $packageName android.permission.POST_NOTIFICATIONS").close()
         automation.executeShellCommand("pm clear-permission-flags $packageName android.permission.POST_NOTIFICATIONS user-set user-fixed").close()

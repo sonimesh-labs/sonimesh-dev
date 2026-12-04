@@ -246,13 +246,17 @@ peaks; this is software evidence, not a physical WLAN, audible playback, or
 latency measurement.
 
 To run the whole `PairedCaptureTest` class, pass the class name with the
-invitation and `mediaHost` arguments. Run `notificationDenialDoesNotStartCapture`
-separately before any other test grants notification permission: on the Android
-17 image, revoking the already-granted permission kills the app process and ends
-the instrumentation with `Process crashed`. Methods that need listener
-injections are skipped when their arguments are absent.
-On 2026-12-05, the class without that method passed 21 tests on an API 37 x86_64
-emulator against a software listener, and the method passed alone. The run
+invitation and `mediaHost` arguments. Methods that need listener injections are
+skipped when their arguments are absent. `notificationDenialDoesNotStartCapture`
+skips itself once notification permission is granted: on the Android 17 image,
+revoking an already-granted permission kills the app process and ends the
+instrumentation with `Process crashed`, so its denial path needs a permission
+that has not been granted yet. To exercise it again, stop the app and run
+`adb shell pm revoke com.sonimesh.opusspike android.permission.POST_NOTIFICATIONS`
+first.
+On 2026-12-05, the class passed 22 tests on an API 37 x86_64 emulator against a
+software listener; the denial method also passed alone from the not-granted
+state and skipped within 0.3 seconds from the granted state. The run
 followed two repairs: since the test tone was changed to stop in the background
 and at capture end, the mute test had expected capture to stay active after
 returning from the notification, and the usage test's final check had expected
