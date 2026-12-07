@@ -4,6 +4,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DesktopSnapshot } from './types'
 
 const desktopBridgeMock = vi.hoisted(() => ({
+  labStart: vi.fn(),
+  labStop: vi.fn(),
+  labControl: vi.fn(),
+  labHosts: vi.fn(),
+  labSwitchOutput: vi.fn(),
   createPairing: vi.fn(),
   expirePairing: vi.fn(),
   exportDiagnostics: vi.fn(),
@@ -241,7 +246,9 @@ describe('App', () => {
         streamControls: false,
         diagnostics: false,
         outputTest: true,
+        lab: true,
       },
+      lab: { running: false, status: 'Stopped', invitation: null },
     }
     desktopBridgeMock.snapshot.mockResolvedValueOnce(shellSnapshot)
     const wrapper = mount(App)
@@ -263,6 +270,170 @@ describe('App', () => {
 
     expect(desktopBridgeMock.testOutput).toHaveBeenCalledOnce()
     expect(wrapper.get('.output-test-status').text()).toBe('Test tone completed on the selected output.')
+  })
+  it('starts the explicitly labelled controlled lab listener from the desktop shell', async () => {
+    const shellSnapshot = {
+      ...previewSnapshot(),
+      previewAdapter: false,
+      capabilities: { receiver: false, pairing: false, streamControls: false, diagnostics: false, outputTest: true, lab: true },
+      lab: { running: false, status: 'Stopped', invitation: null },
+    }
+    desktopBridgeMock.snapshot.mockResolvedValueOnce(shellSnapshot)
+    desktopBridgeMock.labStart.mockResolvedValueOnce({ running: true, status: 'Waiting for Android', invitation: 'a1b2', mediaPort: 39094 })
+    const wrapper = mount(App)
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('This is not production pairing or the product receiver.')
+    await wrapper.get('#lab-host').setValue('10.1.2.3')
+    await wrapper.get('#lab-control-port').setValue('0')
+    await wrapper.get('#lab-media-port').setValue('0')
+    await wrapper.findAll('button').find((button) => button.text() === 'Start lab listener')!.trigger('click')
+    await flushPromises()
+
+    expect(desktopBridgeMock.labStart).toHaveBeenCalledWith({ host: '10.1.2.3', startupBufferMs: 60, adaptive: false, mediaPort: 0, controlPort: 0, initialVolume: 0 })
+    expect((wrapper.get('#lab-invitation').element as HTMLTextAreaElement).value).toBe('SONIMESH-LAB1:39094:a1b2')
+    expect(wrapper.find('#output-volume').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('loads desktop address candidates and applies the selected IPv4 address', async () => {
+    const shellSnapshot = {
+      ...previewSnapshot(),
+      previewAdapter: false,
+      capabilities: { receiver: false, pairing: false, streamControls: false, diagnostics: false, outputTest: true, lab: true },
+      lab: { running: false, status: 'Stopped', invitation: null },
+    }
+    desktopBridgeMock.snapshot.mockResolvedValueOnce(shellSnapshot)
+    desktopBridgeMock.labHosts.mockResolvedValueOnce(['10.0.0.2', '192.168.1.4'])
+    const wrapper = mount(App)
+    await flushPromises()
+
+    await wrapper.findAll('button').find((button) => button.text() === 'Find desktop addresses')!.trigger('click')
+    await flushPromises()
+    const addresses = wrapper.get('select[aria-label="Available desktop IPv4 addresses"]')
+    expect(addresses.text()).toContain('10.0.0.2')
+    expect(addresses.text()).toContain('192.168.1.4')
+    await addresses.setValue('192.168.1.4')
+    expect((wrapper.get('#lab-host').element as HTMLInputElement).value).toBe('192.168.1.4')
+    expect(wrapper.text()).toContain('detected addresses are candidates, not a connectivity check')
+    wrapper.unmount()
+  })
+
+  it('waits for an assigned media port before exposing a copyable Android invitation', async () => {
+    const shellSnapshot = {
+      ...previewSnapshot(),
+      previewAdapter: false,
+      capabilities: { receiver: false, pairing: false, streamControls: false, diagnostics: false, outputTest: true, lab: true },
+      lab: { running: true, status: 'Starting listener', invitation: 'a1b2', mediaPort: null },
+    }
+    desktopBridgeMock.snapshot.mockResolvedValueOnce(shellSnapshot)
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const wrapper = mount(App)
+    await flushPromises()
+
+    expect((wrapper.get('#lab-invitation').element as HTMLTextAreaElement).value).toBe('')
+    const copy = wrapper.findAll('button').find((button) => button.text() === 'Copy invitation')!
+    expect((copy.element as HTMLButtonElement).disabled).toBe(true)
+    expect(wrapper.text()).toContain('Waiting for the listener to confirm its UDP port')
+    await copy.trigger('click')
+    expect(writeText).not.toHaveBeenCalled()
+
+    wrapper.unmount()
+  })
+
+  it('copies the complete Android lab invitation payload', async () => {
+    desktopBridgeMock.snapshot.mockResolvedValueOnce({
+      ...previewSnapshot(),
+      previewAdapter: false,
+      capabilities: { receiver: false, pairing: false, streamControls: false, diagnostics: false, outputTest: true, lab: true },
+      lab: { running: true, status: 'Waiting for Android', invitation: 'a1b2', mediaPort: 39094 },
+    })
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const wrapper = mount(App)
+    await flushPromises()
+
+    await wrapper.findAll('button').find((button) => button.text() === 'Copy invitation')!.trigger('click')
+    await flushPromises()
+
+    expect(writeText).toHaveBeenCalledWith('SONIMESH-LAB1:39094:a1b2')
+    expect(wrapper.text()).toContain('Invitation copied.')
+    wrapper.unmount()
+  })
+
+  it('copies bounded lab session evidence without the invitation payload', async () => {
+    desktopBridgeMock.snapshot.mockResolvedValueOnce({
+      ...previewSnapshot(),
+      previewAdapter: false,
+      capabilities: { receiver: false, pairing: false, streamControls: false, diagnostics: false, outputTest: true, lab: true },
+      lab: {
+        running: true, sessionActive: true, status: 'Session active', invitation: 'private-test-invitation',
+        settings: { startupBufferMs: 60, adaptive: false },
+        metrics: { packets: '12', rejected: '1', decoded: '11', peak: '0.5', plc: '0', decodeErrors: '0', buffered: '2', output: 'active', media: 'receiving', late: '0', resyncDropped: '0', playout: 'fixed' },
+        signal: { decoded: 11, peak: 0.5 }, signalStale: false,
+        events: ['RESULT receiver started session 7'],
+      },
+    })
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const wrapper = mount(App)
+    await flushPromises()
+
+    await wrapper.findAll('button').find((button) => button.text() === 'Copy session evidence')!.trigger('click')
+    await flushPromises()
+
+    const evidence = writeText.mock.calls[0][0] as string
+    expect(evidence).toContain('Accepted packets: 12')
+    expect(evidence).toContain('Last decoded interval: 11 frames; peak 0.500000')
+    expect(evidence).toContain('RESULT receiver started session 7')
+    expect(evidence).toContain('do not confirm audible playback')
+    expect(evidence).not.toContain('private-test-invitation')
+    expect(wrapper.text()).toContain('Session evidence copied.')
+    wrapper.unmount()
+  })
+
+  it('requests an output switch from an active lab session', async () => {
+    const shellSnapshot = {
+      ...previewSnapshot(),
+      previewAdapter: false,
+      outputDevices: [
+        { id: 'default', label: 'Speakers', sampleRateHz: 48_000, channels: 2, isDefault: true },
+        { id: 'headphones', label: 'Headphones', sampleRateHz: 48_000, channels: 2, isDefault: false },
+      ],
+      capabilities: { receiver: false, pairing: false, streamControls: false, diagnostics: false, outputTest: true, lab: true },
+      lab: {
+        running: true, status: 'Session active', invitation: 'LAB-INVITE', sessionActive: true, volume: 50, muted: false, outputId: 'default', outputSwitch: null,
+        settings: { startupBufferMs: 60, adaptive: false },
+        metrics: { packets: '120', rejected: '2', decoded: '118', peak: '0.42', plc: '1', decodeErrors: '0', buffered: '3', output: 'active', late: '4', resyncDropped: '0', media: 'receiving', playout: 'fixed' },
+        signal: { decoded: 118, peak: 0.42 }, signalStale: false,
+        events: ['RESULT receiver started session 7', 'MEDIA receiving'],
+      },
+    }
+    desktopBridgeMock.snapshot.mockResolvedValueOnce(shellSnapshot)
+    desktopBridgeMock.labSwitchOutput.mockResolvedValueOnce({
+      ...shellSnapshot.lab,
+      outputSwitch: { id: '1', status: 'pending' },
+    })
+    const wrapper = mount(App)
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Accepted packets')
+    expect(wrapper.text()).toContain('Receiving packets')
+    expect(wrapper.text()).toContain('Decoded signal: 118 frames · peak 42%')
+    expect(wrapper.text()).toContain('do not confirm audible playback')
+    expect(wrapper.text()).toContain('RESULT receiver started session 7')
+
+    await wrapper.get('#lab-output').setValue('headphones')
+    await wrapper.findAll('button').find((button) => button.text() === 'Apply output')!.trigger('click')
+    await flushPromises()
+
+    expect(desktopBridgeMock.labSwitchOutput).toHaveBeenCalledWith('headphones')
+    expect(wrapper.text()).toContain('Switching output')
+    expect(wrapper.get('#lab-output').attributes('disabled')).toBeDefined()
+    await wrapper.get('#lab-running-buffer').setValue('80')
+    expect(desktopBridgeMock.labControl).toHaveBeenCalledWith(null, null, 80)
+    wrapper.unmount()
   })
   it('simulates the sender consuming the preview invitation from the pairing panel', async () => {
     desktopBridgeMock.snapshot.mockResolvedValueOnce({

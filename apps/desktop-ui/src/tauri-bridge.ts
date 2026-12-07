@@ -2,7 +2,7 @@ import type {
   DesktopBridge,
   DesktopBridgeInvoke,
 } from './bridge-contract'
-import type { DesktopSnapshot, JitterMode } from './types'
+import type { DesktopSnapshot, JitterMode, LabSnapshot } from './types'
 
 /**
  * Low-rate production adapter for the Tauri shell.
@@ -36,6 +36,33 @@ export class TauriDesktopBridge implements DesktopBridge {
 
   testOutput(): Promise<void> {
     return this.invoke<void>('desktop_test_output')
+  }
+
+  labStart(options: {
+    host: string
+    startupBufferMs: number
+    adaptive: boolean
+    mediaPort: number
+    controlPort: number
+    initialVolume: number
+  }): Promise<LabSnapshot> {
+    return this.invoke<LabSnapshot>('desktop_lab_start', options)
+  }
+
+  labStop(): Promise<LabSnapshot> {
+    return this.invoke<LabSnapshot>('desktop_lab_stop')
+  }
+
+  labControl(volume: number | null, muted: boolean | null, startupBufferMs: number | null = null): Promise<LabSnapshot> {
+    return this.invoke<LabSnapshot>('desktop_lab_control', { volume, muted, startupBufferMs })
+  }
+
+  labSwitchOutput(outputId: string | null): Promise<LabSnapshot> {
+    return this.invoke<LabSnapshot>('desktop_lab_switch_output', { outputId })
+  }
+
+  labHosts(): Promise<string[]> {
+    return this.invoke<string[]>('desktop_lab_hosts')
   }
 
   setGain(gain: number): Promise<DesktopSnapshot> {

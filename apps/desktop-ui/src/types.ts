@@ -105,6 +105,38 @@ export interface DiagnosticExportReceipt {
   bytes: string
 }
 
+export interface LabSnapshot {
+  running: boolean
+  status: string
+  invitation: string | null
+  volume?: number | null
+  muted?: boolean | null
+  sessionActive?: boolean
+  mediaPort?: number | null
+  controlPort?: number | null
+  settings?: { startupBufferMs: number; adaptive: boolean } | null
+  events?: string[]
+  metrics?: {
+    packets: string
+    rejected: string
+    decoded: string
+    peak: string
+    plc: string
+    decodeErrors: string
+    buffered: string
+    output: 'active' | 'recovering' | 'software-check' | 'stopped'
+    late?: string | null
+    resyncDropped?: string | null
+    media?: 'waiting' | 'receiving' | 'interrupted' | null
+    playout?: 'fixed' | 'adaptive' | null
+    adaptive?: { target: number; min: number; max: number; jitterMs: number; gated: string; forced: string; resets: string } | null
+  } | null
+  signal?: { decoded: number; peak: number | null } | null
+  signalStale?: boolean
+  outputId?: string | null
+  outputSwitch?: { id: string; status: string } | null
+}
+
 export interface DesktopSnapshot {
   session: SessionState
   outputDevices: OutputDevice[]
@@ -129,6 +161,8 @@ export interface DesktopSnapshot {
     streamControls: boolean
     diagnostics: boolean
     outputTest?: boolean
+    lab?: boolean
   }
+  lab?: LabSnapshot
   previewAdapter: boolean
 }

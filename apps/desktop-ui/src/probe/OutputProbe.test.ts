@@ -162,6 +162,40 @@ describe('desktop output probe', () => {
     wrapper.unmount()
   })
 
+  it.each(['0.0.0.0', '224.0.0.1', '255.255.255.255'])('rejects non-unicast listener address %s before start', async (address) => {
+    const invoke = vi.fn((command: string) => command === 'probe_outputs'
+      ? Promise.resolve({ generation: 1, devices: [] })
+      : Promise.resolve({ running: false, sessionActive: false, status: 'Stopped', invitation: null, metrics: null, volume: null, muted: null }))
+    window.__TAURI__ = { core: { invoke: invoke as DesktopBridgeInvoke } }
+    const wrapper = mountStoppedProbe()
+    await flushPromises()
+
+    await wrapper.get('#lab-host').setValue(address)
+
+    const start = wrapper.findAll('button').find(button => button.text() === 'Start listener')!
+    expect(start.attributes('disabled')).toBeDefined()
+    expect(wrapper.get('#lab-host').attributes('aria-invalid')).toBe('true')
+    expect(wrapper.text()).toContain('Enter a unicast IPv4 address.')
+    expect(invoke).not.toHaveBeenCalledWith('start_lab', expect.anything())
+    wrapper.unmount()
+  })
+
+  it('keeps loopback valid for the ADB-reversed emulator workflow', async () => {
+    const invoke = vi.fn((command: string) => command === 'probe_outputs'
+      ? Promise.resolve({ generation: 1, devices: [] })
+      : Promise.resolve({ running: false, sessionActive: false, status: 'Stopped', invitation: null, metrics: null, volume: null, muted: null }))
+    window.__TAURI__ = { core: { invoke: invoke as DesktopBridgeInvoke } }
+    const wrapper = mountStoppedProbe()
+    await flushPromises()
+
+    await wrapper.get('#lab-host').setValue('127.0.0.1')
+
+    const start = wrapper.findAll('button').find(button => button.text() === 'Start listener')!
+    expect(start.attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('#lab-host').attributes('aria-invalid')).toBe('false')
+    wrapper.unmount()
+  })
+
   it('validates and passes the receiver port while keeping stop available', async () => {
     const running = { running: true, sessionActive: false, status: 'Waiting', invitation: null, metrics: null, volume: null, muted: null }
     const invoke = vi.fn((command: string) => {
@@ -874,6 +908,21 @@ describe('desktop output probe', () => {
     wrapper.unmount()
   })
 
+  it('does not auto-start with a saved non-unicast address', async () => {
+    localStorage.setItem('sonimesh.outputProbe.labSettings', JSON.stringify({ autoStart: true, labHost: '224.0.0.1' }))
+    const invoke = vi.fn().mockResolvedValueOnce({ generation: 2, devices: [] })
+    window.__TAURI__ = { core: { invoke } }
+    const wrapper = mountStoppedProbe()
+
+    await flushPromises()
+
+    expect(invoke.mock.calls.map(([command]) => command)).toEqual(['probe_outputs'])
+    expect(wrapper.get('#lab-host').attributes('aria-invalid')).toBe('true')
+    expect(wrapper.text()).toContain('Enter a unicast IPv4 address.')
+    expect(wrapper.findAll('button').find(button => button.text() === 'Start listener')!.attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
   it('attempts an automatic start only once per window', async () => {
     localStorage.setItem('sonimesh.outputProbe.labSettings', JSON.stringify({ autoStart: true }))
     const stopped = { running: false, sessionActive: false, status: 'Stopped', invitation: null, metrics: null, volume: null, muted: null }
@@ -1419,6 +1468,26 @@ describe('desktop output probe', () => {
     wrapper.unmount()
   })
 
+  it('copies the invitation when the platform share API rejects it', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'share', { configurable: true, value: vi.fn().mockRejectedValue(new TypeError('WebView share unsupported')) })
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const invoke = vi.fn().mockResolvedValueOnce({ generation: 1, devices: [] })
+      .mockResolvedValueOnce({ running: true, status: 'Starting listener…', invitation: null })
+      .mockResolvedValueOnce({ running: true, status: 'Waiting for Android', invitation: '01ab' })
+    window.__TAURI__ = { core: { invoke: invoke as DesktopBridgeInvoke } }
+    const wrapper = mountStoppedProbe()
+    await flushPromises()
+    vi.useFakeTimers()
+    await wrapper.findAll('button').find(button => button.text() === 'Start listener')!.trigger('click')
+    await vi.advanceTimersByTimeAsync(1000)
+    await wrapper.findAll('button').find(button => button.text() === 'Share invitation')!.trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledWith('01ab')
+    expect(wrapper.text()).toContain('invitation copied instead')
+    wrapper.unmount()
+  })
+
   it('explains when invitation copying is unavailable', async () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
     const invoke = vi.fn().mockResolvedValueOnce({ generation: 1, devices: [] })
@@ -1567,6 +1636,35 @@ describe('desktop output probe', () => {
     await wrapper.findAll('button').find(button => button.text() === 'Share session evidence')!.trigger('click')
     await flushPromises()
     expect(writeText.mock.calls[0][0]).toContain('Decoded frames: 4')
+    expect(wrapper.text()).toContain('session evidence copied instead')
+    wrapper.unmount()
+  })
+
+  it('copies session evidence when the platform share API rejects it and preserves the notice on cancellation', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    const share = vi.fn().mockRejectedValue(new TypeError('WebView share unsupported'))
+    Object.defineProperty(navigator, 'share', { configurable: true, value: share })
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const metrics = { packets: '4', rejected: '0', decoded: '4', peak: '0.200', plc: '0', decodeErrors: '0', buffered: '1', output: 'active', media: 'receiving', adaptive: null }
+    const invoke = vi.fn().mockResolvedValueOnce({ generation: 1, devices: [] })
+      .mockResolvedValueOnce({ running: true, status: 'Starting listener…', invitation: null })
+      .mockResolvedValueOnce({ running: true, sessionActive: true, status: 'Session active', invitation: '01ab', metrics })
+    window.__TAURI__ = { core: { invoke: invoke as DesktopBridgeInvoke } }
+    const wrapper = mountStoppedProbe()
+    await flushPromises()
+    vi.useFakeTimers()
+    await wrapper.findAll('button').find(button => button.text() === 'Start listener')!.trigger('click')
+    await vi.advanceTimersByTimeAsync(1000)
+    await wrapper.findAll('button').find(button => button.text() === 'Share session evidence')!.trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('Decoded frames: 4'))
+    expect(writeText.mock.calls[0][0]).not.toContain('01ab')
+    expect(wrapper.text()).toContain('session evidence copied instead')
+
+    share.mockRejectedValueOnce(new DOMException('Dismissed', 'AbortError'))
+    await wrapper.findAll('button').find(button => button.text() === 'Share session evidence')!.trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledOnce()
     expect(wrapper.text()).toContain('session evidence copied instead')
     wrapper.unmount()
   })

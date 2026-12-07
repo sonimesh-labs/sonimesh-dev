@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import QRCode from 'qrcode'
+import { validateUnicastIpv4 } from '../ipv4'
 import BluetoothProbe from './BluetoothProbe.vue'
 
 interface OutputDevice {
@@ -114,17 +115,20 @@ async function copyInvitation() {
 async function shareInvitation() {
   const invitation = displayedInvitation.value
   if (!invitation) return
-  try {
-    if (navigator.share) {
+  if (navigator.share) {
+    try {
       await navigator.share({ title: 'SoniMesh lab invitation', text: invitation })
       invitationCopyMessage.value = 'Invitation shared.'
       return
+    } catch (cause) {
+      if (cause instanceof DOMException && cause.name === 'AbortError') return
     }
+  }
+  try {
     if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable')
     await navigator.clipboard.writeText(invitation)
     invitationCopyMessage.value = 'System sharing is unavailable; invitation copied instead.'
-  } catch (cause) {
-    if (cause instanceof DOMException && cause.name === 'AbortError') return
+  } catch {
     invitationCopyMessage.value = 'Could not share the invitation. Select the payload below instead.'
   }
 }
@@ -307,17 +311,20 @@ async function copyLabEvidence() {
 async function shareLabEvidence() {
   const text = labEvidenceText()
   if (!text) return
-  try {
-    if (navigator.share) {
+  if (navigator.share) {
+    try {
       await navigator.share({ title: 'SoniMesh session evidence', text })
       labEvidenceMessage.value = 'Session evidence shared.'
       return
+    } catch (cause) {
+      if (cause instanceof DOMException && cause.name === 'AbortError') return
     }
+  }
+  try {
     if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable')
     await navigator.clipboard.writeText(text)
     labEvidenceMessage.value = 'System sharing is unavailable; session evidence copied instead.'
-  } catch (cause) {
-    if (cause instanceof DOMException && cause.name === 'AbortError') return
+  } catch {
     labEvidenceMessage.value = 'Could not share session evidence. Select the visible metrics instead.'
   }
 }
@@ -335,6 +342,13 @@ const mediaPortValid = computed(() => /^\d{1,5}$/.test(mediaPort.value) && Numbe
 const controlPort = ref(String(storedLabSettings.controlPort ?? 47610))
 const initialVolume = ref(storedLabSettings.initialVolume ?? 100)
 const controlPortValid = computed(() => /^\d{1,5}$/.test(controlPort.value) && Number(controlPort.value) <= 65535)
+const labHostError = computed(() => validateUnicastIpv4(labHost.value))
+const labHostValid = computed(() => labHostError.value === null)
+const labHostValidationMessage = computed(() => {
+  if (labHostError.value === 'invalid') return 'Enter a valid IPv4 address.'
+  if (labHostError.value === 'not-unicast') return 'Enter a unicast IPv4 address.'
+  return ''
+})
 const labBusy = ref(true)
 let labKnown = false
 const restoredLab = ref(false)
@@ -541,7 +555,7 @@ async function switchLabOutput() {
 }
 
 async function toggleLab() {
-  if (labBusy.value || !window.__TAURI__ || (!lab.value.running && (playing.value !== null || busy.value || labOutput.value === 'unavailable' || !mediaPortValid.value || !controlPortValid.value))) return
+  if (labBusy.value || !window.__TAURI__ || (!lab.value.running && (playing.value !== null || busy.value || labOutput.value === 'unavailable' || !labHostValid.value || !mediaPortValid.value || !controlPortValid.value))) return
   labBusy.value = true
   labError.value = null
   clearControl()
@@ -671,7 +685,7 @@ async function refresh() {
     busy.value = false
     if (autoStartPending) {
       autoStartPending = false
-      if (loaded.value && !lab.value.running && labOutput.value !== 'unavailable' && mediaPortValid.value && controlPortValid.value) {
+      if (loaded.value && !lab.value.running && labOutput.value !== 'unavailable' && labHostValid.value && mediaPortValid.value && controlPortValid.value) {
         void toggleLab()
       }
     }
@@ -749,8 +763,10 @@ onBeforeUnmount(() => { disposed = true; labRequest++; suggestRequest++; clearTi
       <p v-if="switchError" class="command-error" role="alert">{{ switchError }}</p>
       <p v-if="labOutput === 'unavailable'" role="status">Select an available output {{ lab.running ? 'before applying a switch' : 'before starting the listener' }}.</p>
       <label for="lab-host">Desktop address for Android control</label>
-      <input id="lab-host" v-model="labHost" :disabled="lab.running || labBusy" autocomplete="off" />
+      <input id="lab-host" v-model="labHost" :disabled="lab.running || labBusy" autocomplete="off" :aria-invalid="!labHostValid" aria-describedby="lab-host-help" />
       <p class="preview-note">For ADB reverse use 127.0.0.1 here; enter the UDP address separately in Android (typically 10.0.2.2 for an emulator).</p>
+      <p id="lab-host-help" class="preview-note">The listener accepts a unicast IPv4 address. Loopback is valid for ADB-reversed emulator tests.</p>
+      <p v-if="!labHostValid" class="command-error" role="alert">{{ labHostValidationMessage }}</p>
       <button type="button" class="preview-action" :disabled="lab.running || labBusy || localHostsBusy" @click="listLocalHosts">{{ localHostsBusy ? 'Listing addresses…' : 'List desktop addresses' }}</button>
       <p v-if="localHostsError" class="command-error" role="alert">{{ localHostsError }}</p>
       <p v-if="localHosts && !localHosts.length" role="status">No desktop IPv4 addresses found.</p>
@@ -791,7 +807,7 @@ onBeforeUnmount(() => { disposed = true; labRequest++; suggestRequest++; clearTi
       <label for="lab-autostart"><input id="lab-autostart" v-model="autoStart" type="checkbox" /> Start the listener when this window opens</label>
       <p class="preview-note">Uses the settings above once the output list has loaded. A saved output that is missing must be selected again.</p>
       <button type="button" class="preview-action" :disabled="lab.running || labBusy || busy" @click="clearLabSettings">Reset lab settings</button>
-      <button type="button" class="preview-action" :disabled="labBusy || suggestBusy || (!lab.running && (playing !== null || busy || labOutput === 'unavailable' || !mediaPortValid || !controlPortValid))" @click="toggleLab">{{ lab.running ? 'Stop listener' : 'Start listener' }}</button>
+      <button type="button" class="preview-action" :disabled="labBusy || suggestBusy || (!lab.running && (playing !== null || busy || labOutput === 'unavailable' || !labHostValid || !mediaPortValid || !controlPortValid))" @click="toggleLab">{{ lab.running ? 'Stop listener' : 'Start listener' }}</button>
       <p v-if="playing !== null" class="preview-note">Wait for the test sound to finish before starting the listener.</p>
       <p v-else-if="lab.running" class="preview-note">Stop the listener before testing an output.</p>
       <p role="status">{{ lab.status }}</p>

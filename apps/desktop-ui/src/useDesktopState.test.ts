@@ -5,6 +5,11 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import type { DesktopSnapshot } from './types'
 
 const desktopBridgeMock = vi.hoisted(() => ({
+  labControl: vi.fn(),
+  labHosts: vi.fn(),
+  labStart: vi.fn(),
+  labSwitchOutput: vi.fn(),
+  labStop: vi.fn(),
   createPairing: vi.fn(),
   expirePairing: vi.fn(),
   exportDiagnostics: vi.fn(),
@@ -233,6 +238,109 @@ describe('useDesktopState', () => {
 
     expect(wrapper.vm.snapshot?.session).toBe('streaming')
     expect(wrapper.vm.refreshing).toBe(false)
+  })
+
+  it('keeps a lab command result when an older background snapshot resolves afterward', async () => {
+    const initial = { ...receiverSnapshot('idle'), lab: { running: false, status: 'Stopped', invitation: null } }
+    desktopBridgeMock.snapshot.mockResolvedValueOnce(initial)
+    const wrapper = mount(StateHarness)
+    await flushPromises()
+
+    const pendingSnapshot = deferred<DesktopSnapshot>()
+    desktopBridgeMock.snapshot.mockReturnValueOnce(pendingSnapshot.promise)
+    const refresh = wrapper.vm.refresh()
+    desktopBridgeMock.labStart.mockResolvedValueOnce({
+      running: true,
+      status: 'Waiting for Android',
+      invitation: 'LAB-INVITE',
+    })
+
+    await wrapper.vm.labStart({
+      host: '127.0.0.1',
+      startupBufferMs: 60,
+      adaptive: false,
+      mediaPort: 39094,
+      controlPort: 47610,
+      initialVolume: 0,
+    })
+    expect(wrapper.vm.snapshot?.lab?.running).toBe(true)
+
+    pendingSnapshot.resolve(initial)
+    await refresh
+    expect(wrapper.vm.snapshot?.lab?.invitation).toBe('LAB-INVITE')
+  })
+
+  it('forwards an active lab output switch and projects its listener status', async () => {
+    const initial = {
+      ...receiverSnapshot('idle'),
+      lab: { running: true, status: 'Session active', invitation: 'LAB-INVITE', sessionActive: true, outputId: 'default', outputSwitch: null },
+    }
+    desktopBridgeMock.snapshot.mockResolvedValueOnce(initial)
+    const wrapper = mount(StateHarness)
+    await flushPromises()
+    desktopBridgeMock.labSwitchOutput.mockResolvedValueOnce({
+      ...initial.lab,
+      outputSwitch: { id: '1', status: 'pending' },
+    })
+
+    await wrapper.vm.labSwitchOutput('headphones')
+
+    expect(desktopBridgeMock.labSwitchOutput).toHaveBeenCalledWith('headphones')
+    expect(wrapper.vm.snapshot?.lab?.outputSwitch).toEqual({ id: '1', status: 'pending' })
+  })
+
+  it('shows the listener error and refreshes devices when a lab output disappears', async () => {
+    const initial = {
+      ...receiverSnapshot('idle'),
+      previewAdapter: false,
+      outputDevices: [{ id: 'removed', label: 'Removed output', sampleRateHz: 48_000, channels: 2, isDefault: false }],
+      lab: { running: true, status: 'Session active', invitation: 'LAB-INVITE', sessionActive: true, outputId: 'default', outputSwitch: null },
+    }
+    const refreshed = { ...initial, outputDevices: [] }
+    desktopBridgeMock.snapshot.mockResolvedValueOnce(initial)
+    desktopBridgeMock.labSwitchOutput.mockRejectedValueOnce('The selected output device is no longer available.')
+    desktopBridgeMock.refreshOutputDevices.mockResolvedValueOnce(refreshed)
+    const wrapper = mount(StateHarness)
+    await flushPromises()
+
+    await wrapper.vm.labSwitchOutput('removed')
+
+    expect(wrapper.vm.error).toBe('The selected output device is no longer available.')
+    expect(wrapper.vm.snapshot?.outputDevices).toEqual([])
+    expect(desktopBridgeMock.refreshOutputDevices).toHaveBeenCalledOnce()
+    expect(wrapper.vm.busy).toBe(false)
+  })
+
+  it('forwards a running lab startup-buffer change', async () => {
+    const initial = {
+      ...receiverSnapshot('idle'),
+      lab: { running: true, status: 'Waiting for Android', invitation: 'LAB-INVITE', settings: { startupBufferMs: 60, adaptive: false } },
+    }
+    desktopBridgeMock.snapshot.mockResolvedValueOnce(initial)
+    const wrapper = mount(StateHarness)
+    await flushPromises()
+    desktopBridgeMock.labControl.mockResolvedValueOnce({ ...initial.lab, settings: { startupBufferMs: 80, adaptive: false } })
+
+    await wrapper.vm.labControl(null, null, 80)
+
+    expect(desktopBridgeMock.labControl).toHaveBeenCalledWith(null, null, 80)
+    expect(wrapper.vm.snapshot?.lab?.settings?.startupBufferMs).toBe(80)
+  })
+
+  it('loads optional lab host candidates and keeps manual entry available on failure', async () => {
+    desktopBridgeMock.snapshot.mockResolvedValueOnce(receiverSnapshot('idle'))
+    const wrapper = mount(StateHarness)
+    await flushPromises()
+
+    desktopBridgeMock.labHosts.mockResolvedValueOnce(['10.0.0.2'])
+    await wrapper.vm.refreshLabHosts()
+    expect(wrapper.vm.labHosts).toEqual(['10.0.0.2'])
+    expect(wrapper.vm.labHostsError).toBe(null)
+
+    desktopBridgeMock.labHosts.mockRejectedValueOnce(new Error('enumeration failed'))
+    await wrapper.vm.refreshLabHosts()
+    expect(wrapper.vm.labHosts).toEqual(['10.0.0.2'])
+    expect(wrapper.vm.labHostsError).toContain('Enter the address manually')
   })
 
   it('refreshes the output inventory through a serialized user command', async () => {

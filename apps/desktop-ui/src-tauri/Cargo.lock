@@ -3037,9 +3037,18 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "sonimesh-paired-lab-control",
  "sonimesh-platform",
  "tauri",
  "tauri-build",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "sonimesh-paired-lab-control"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

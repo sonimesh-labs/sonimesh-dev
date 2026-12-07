@@ -1,4 +1,4 @@
-import type { DesktopSnapshot, JitterMode } from './types'
+import type { DesktopSnapshot, JitterMode, LabSnapshot } from './types'
 
 export interface DesktopBridge {
   snapshot(): Promise<DesktopSnapshot>
@@ -9,6 +9,18 @@ export interface DesktopBridge {
   refreshOutputDevices(): Promise<DesktopSnapshot>
   /** Plays a short test tone through the currently selected desktop output. */
   testOutput(): Promise<void>
+  labStart?(options: {
+    host: string
+    startupBufferMs: number
+    adaptive: boolean
+    mediaPort: number
+    controlPort: number
+    initialVolume: number
+  }): Promise<LabSnapshot>
+  labStop?(): Promise<LabSnapshot>
+  labControl?(volume: number | null, muted: boolean | null, startupBufferMs?: number | null): Promise<LabSnapshot>
+  labSwitchOutput?(outputId: string | null): Promise<LabSnapshot>
+  labHosts?(): Promise<string[]>
   /** Publishes a bounded linear gain target; out-of-range or non-finite values are ignored. */
   setGain(gain: number): Promise<DesktopSnapshot>
   /** Publishes the per-stream mute flag. */

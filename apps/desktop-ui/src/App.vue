@@ -2,13 +2,14 @@
 import { Activity, AudioLines, RefreshCw, SlidersHorizontal } from '@lucide/vue'
 
 import DiagnosticsPanel from './components/DiagnosticsPanel.vue'
+import LabPanel from './components/LabPanel.vue'
 import OutputPanel from './components/OutputPanel.vue'
 import PairingPanel from './components/PairingPanel.vue'
 import RepliesPanel from './components/RepliesPanel.vue'
 import SessionPanel from './components/SessionPanel.vue'
 import { useDesktopState } from './useDesktopState'
 
-const { busy, createPairing, error, expirePairing, outputTestStatus, refresh, refreshing, refreshOutputDevices, refreshingDevices, resetPreview, revokePairing, selectOutput, setGain, setJitterMode, setMuted, simulateCommandRejection, simulateConnectionLost, simulateMetricsBurst, simulateOutputLost, simulateOutputRestored, simulatePairingConsumed, simulateReconnected, simulateSessionExpired, snapshot, start, stop, testOutput, exportDiagnostics } = useDesktopState()
+const { busy, createPairing, error, expirePairing, labControl, labHosts, labHostsBusy, labHostsError, labStart, labStop, labSwitchOutput, outputTestStatus, refresh, refreshLabHosts, refreshing, refreshOutputDevices, refreshingDevices, resetPreview, revokePairing, selectOutput, setGain, setJitterMode, setMuted, simulateCommandRejection, simulateConnectionLost, simulateMetricsBurst, simulateOutputLost, simulateOutputRestored, simulatePairingConsumed, simulateReconnected, simulateSessionExpired, snapshot, start, stop, testOutput, exportDiagnostics } = useDesktopState()
 </script>
 
 <template>
@@ -89,6 +90,7 @@ const { busy, createPairing, error, expirePairing, outputTestStatus, refresh, re
           />
           <div class="secondary-stack">
             <OutputPanel :devices="snapshot.outputDevices" :selected-id="snapshot.selectedOutputId" :output="snapshot.output" :gain="snapshot.gain" :muted="snapshot.muted" :busy="busy" :refreshing-devices="refreshingDevices" :preview="snapshot.previewAdapter" :receiver-available="snapshot.capabilities?.receiver !== false" :stream-controls-available="snapshot.capabilities?.streamControls !== false" :test-tone-available="snapshot.capabilities?.outputTest === true" :test-tone-status="outputTestStatus" @select="selectOutput" @refresh-devices="refreshOutputDevices" @gain="setGain" @mute="setMuted" @test-tone="testOutput" />
+            <LabPanel v-if="!snapshot.previewAdapter" :lab="snapshot.lab ?? { running: false, status: 'Stopped', invitation: null }" :devices="snapshot.outputDevices" :busy="busy" :available="Boolean(snapshot.capabilities?.lab)" :local-hosts="labHosts" :local-hosts-busy="labHostsBusy" :local-hosts-error="labHostsError" @start="labStart" @stop="labStop" @control="labControl" @switch-output="labSwitchOutput" @refresh-hosts="refreshLabHosts" />
             <PairingPanel :pairing="snapshot.pairing" :busy="busy" :preview="snapshot.previewAdapter" :available="snapshot.capabilities?.pairing !== false" @create="createPairing" @expire="expirePairing" @refresh="refresh" @revoke="revokePairing" @simulate-pairing-consumed="simulatePairingConsumed" />
           </div>
         </div>

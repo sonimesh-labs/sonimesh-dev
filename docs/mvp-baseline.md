@@ -1,7 +1,7 @@
 # MVP implementation baseline
 
 > Status: foundation implemented; platform feasibility remains open
-> Updated: 2026-12-05
+> Updated: 2026-12-07
 
 This baseline turns the architecture documents into a buildable core without
 claiming that roadmap phases 0A–0D or the Windows WLAN MVP are complete.
@@ -339,6 +339,20 @@ claiming that roadmap phases 0A–0D or the Windows WLAN MVP are complete.
   not validate the Android encoder or a physical audio path.
   An optional paired-listener status report exposes in-session packet and decode
   counts, decoded peak, and output recovery state for controlled-lab diagnosis.
+  The main desktop shell now presents the listener's accepted/rejected/late and
+  resynchronization counts, decode/concealment counts, buffered frames, media
+  arrival state, output state, playout mode, and adaptive jitter target when
+  present. It also shows the latest decoded-signal observation and marks it
+  stale when appropriate, together with the bounded recent listener event log.
+  These are controlled-lab operator observations; cumulative counts and decoded
+  signal do not confirm audible playback. While the listener is running, the
+  shell can also change the startup buffer used on the next playout start or
+  recovery; it does not retime audio already handed to the output. The shell can
+  copy a bounded session-evidence summary with metrics and recent events, without
+  including the invitation. Before startup, Windows address discovery can offer
+  filtered local IPv4 candidates for the invitation; the operator can still
+  enter an address manually, and a candidate is not proof that the phone can
+  reach it.
   During a session, the desktop probe highlights receiver mute or zero volume
   beside the decoded-signal observation and includes the confirmed current
   receiver controls in copied or shared evidence when available.
@@ -723,6 +737,21 @@ claiming that roadmap phases 0A–0D or the Windows WLAN MVP are complete.
   disables pairing, receiver, stream controls, and live diagnostics because it
   does not yet construct the receiver owner. No live receiver, audio, key, or
   realtime integration is connected to the desktop UI process.
+  The shell separately launches the existing `paired-audio-lab` as a
+  controlled-network experiment and exposes its invitation, lifecycle, and
+  listener-confirmed volume/mute controls through a low-rate panel. During an
+  active lab session, the panel can request a selected output or system default
+  and shows the listener's pending/applied/failure state. After the listener
+  reports its media port, the panel can render and share the full lab invitation
+  as a QR/payload; its session evidence supports bounded copy/share/download
+  without including the invitation. The panel retains the last reported counters and
+  recent events after stop, which may precede the listener's final output. It
+  gives an actionable Android invitation hint while waiting for the first media
+  packet and a recovery hint when recent media is interrupted. It
+  remembers validated host, ports, startup buffer, playout mode, and initial
+  volume locally without persisting invitation data. This lab
+  process remains outside the product receiver and does not change the disabled
+  production capabilities.
 - an isolated Tauri output-probe prototype that lists Windows CPAL devices and
   their default formats and can play a short test tone on a selected endpoint.
   Its Bluetooth system-playback experiment can monitor a selected Windows output

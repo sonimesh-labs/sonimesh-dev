@@ -1,7 +1,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
 import { desktopBridge } from './bridge'
-import type { DesktopSnapshot } from './types'
+import type { DesktopSnapshot, LabSnapshot } from './types'
 import type { JitterMode } from './types'
 
 const SNAPSHOT_POLL_INTERVAL_MS = 1_000
@@ -15,6 +15,9 @@ export function useDesktopState() {
   const error = computed(() => controlError.value ?? outputInventoryError.value)
   const outputTestStatus = ref<string | null>(null)
   const refreshingDevices = ref(false)
+  const labHosts = ref<string[]>([])
+  const labHostsBusy = ref(false)
+  const labHostsError = ref<string | null>(null)
   let snapshotPollTimer: ReturnType<typeof setInterval> | undefined
   let outputRefreshTimer: ReturnType<typeof setTimeout> | undefined
   let outputRefreshPending = false
@@ -126,6 +129,62 @@ export function useDesktopState() {
       'Could not play a test tone on the selected output. Check the device and try again.',
     )
   }
+  const labStart = (options: {
+    host: string
+    startupBufferMs: number
+    adaptive: boolean
+    mediaPort: number
+    controlPort: number
+    initialVolume: number
+  }) => runLab(() => desktopBridge.labStart ? desktopBridge.labStart(options) : Promise.resolve(undefined))
+  const labStop = () => runLab(() => desktopBridge.labStop ? desktopBridge.labStop() : Promise.resolve(undefined))
+  const labControl = (volume: number | null, muted: boolean | null, startupBufferMs?: number | null) => runLab(() => desktopBridge.labControl ? desktopBridge.labControl(volume, muted, startupBufferMs) : Promise.resolve(undefined))
+  const labSwitchOutput = (outputId: string | null) => runLab(
+    () => desktopBridge.labSwitchOutput ? desktopBridge.labSwitchOutput(outputId) : Promise.resolve(undefined),
+    outputId === null ? undefined : refreshOutputDevices,
+  )
+  async function refreshLabHosts() {
+    if (busy.value || labHostsBusy.value) return
+    labHostsBusy.value = true
+    labHostsError.value = null
+    try {
+      labHosts.value = desktopBridge.labHosts ? await desktopBridge.labHosts() : []
+    } catch {
+      labHostsError.value = 'Could not list desktop addresses. Enter the address manually.'
+    } finally {
+      labHostsBusy.value = false
+    }
+  }
+  async function runLab(
+    command: () => Promise<LabSnapshot | undefined>,
+    onFailure?: () => Promise<void>,
+  ) {
+    if (busy.value) return
+    snapshotRevision += 1
+    busy.value = true
+    controlError.value = null
+    let failureMessage: string | null = null
+    try {
+      const lab = await command()
+      if (lab !== undefined && snapshot.value) snapshot.value = { ...snapshot.value, lab }
+    } catch (error) {
+      const message = errorMessage(error)
+      failureMessage = message ?? 'The paired lab listener did not accept this command.'
+      controlError.value = failureMessage
+    } finally {
+      busy.value = false
+    }
+    if (failureMessage) {
+      await onFailure?.()
+      controlError.value = failureMessage
+    }
+  }
+
+  function errorMessage(error: unknown): string | null {
+    const message = typeof error === 'string' ? error : error instanceof Error ? error.message : ''
+    const trimmed = message.trim()
+    return trimmed ? trimmed.slice(0, 240) : null
+  }
   const setGain = (gain: number) => run(() => desktopBridge.setGain(gain))
   const setMuted = (muted: boolean) => run(() => desktopBridge.setMuted(muted))
   const setJitterMode = (mode: JitterMode) => run(() => desktopBridge.setJitterMode(mode))
@@ -178,6 +237,14 @@ export function useDesktopState() {
     refreshOutputDevices,
     refreshingDevices,
     testOutput,
+    labHosts,
+    labHostsBusy,
+    labHostsError,
+    refreshLabHosts,
+    labStart,
+    labStop,
+    labControl,
+    labSwitchOutput,
     setGain,
     setMuted,
     setJitterMode,

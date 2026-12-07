@@ -108,6 +108,12 @@ describe('TauriDesktopBridge', () => {
     await bridge.createPairing()
     await bridge.expirePairing()
     await bridge.revokePairing()
+    await bridge.labStart({ host: '127.0.0.1', startupBufferMs: 60, adaptive: false, mediaPort: 39094, controlPort: 47610, initialVolume: 0 })
+    await bridge.labControl(42, null)
+    await bridge.labControl(null, null, 80)
+    await bridge.labSwitchOutput('wasapi:headphones')
+    await bridge.labHosts()
+    await bridge.labStop()
 
     expect(calls).toEqual([
       ['desktop_snapshot', undefined],
@@ -123,6 +129,12 @@ describe('TauriDesktopBridge', () => {
       ['desktop_create_pairing', undefined],
       ['desktop_expire_pairing', undefined],
       ['desktop_revoke_pairing', undefined],
+      ['desktop_lab_start', { host: '127.0.0.1', startupBufferMs: 60, adaptive: false, mediaPort: 39094, controlPort: 47610, initialVolume: 0 }],
+      ['desktop_lab_control', { volume: 42, muted: null, startupBufferMs: null }],
+      ['desktop_lab_control', { volume: null, muted: null, startupBufferMs: 80 }],
+      ['desktop_lab_switch_output', { outputId: 'wasapi:headphones' }],
+      ['desktop_lab_hosts', undefined],
+      ['desktop_lab_stop', undefined],
     ])
     await expect(bridge.snapshot()).resolves.toMatchObject({ previewAdapter: false })
   })

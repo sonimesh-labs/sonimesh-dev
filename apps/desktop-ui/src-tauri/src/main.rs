@@ -6,12 +6,14 @@ use std::sync::{
 };
 
 use serde::{Deserialize, Serialize};
+use sonimesh_paired_lab_control::{Lab, LabSnapshot};
 use sonimesh_platform::{
     AudioOutput, CpalDeviceProbe, CpalOutput, MAX_CALLBACK_FRAMES, OutputDeviceId, RenderSource,
 };
 
 struct ShellState {
     output: CpalOutput,
+    lab: Lab,
     output_inventory: OutputInventory,
     preferred_output_id: Option<String>,
     selected_output_id: Option<String>,
@@ -83,6 +85,7 @@ struct DesktopSnapshot {
     diagnostic_exports: Vec<DiagnosticExportReceipt>,
     capabilities: DesktopCapabilities,
     preview_adapter: bool,
+    lab: LabSnapshot,
 }
 
 #[derive(Serialize)]
@@ -108,6 +111,7 @@ struct DesktopCapabilities {
     stream_controls: bool,
     diagnostics: bool,
     output_test: bool,
+    lab: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -197,6 +201,7 @@ impl DesktopSnapshot {
             &state.output_inventory.devices,
         );
         state.selected_output_id = selected_output_id;
+        let lab = state.lab.refresh();
 
         Ok(Self {
             session: "idle",
@@ -226,8 +231,10 @@ impl DesktopSnapshot {
                 stream_controls: false,
                 diagnostics: false,
                 output_test: true,
+                lab: true,
             },
             preview_adapter: false,
+            lab,
         })
     }
 }
@@ -327,6 +334,139 @@ async fn desktop_test_output(state: tauri::State<'_, Mutex<ShellState>>) -> Resu
     })
     .await
     .map_err(|_| "The output test could not complete.".to_owned())?
+}
+
+#[tauri::command]
+fn desktop_lab_start(
+    state: tauri::State<'_, Mutex<ShellState>>,
+    host: String,
+    startup_buffer_ms: u16,
+    adaptive: bool,
+    media_port: u16,
+    control_port: u16,
+    initial_volume: u8,
+) -> Result<LabSnapshot, String> {
+    let mut state = state.lock().map_err(|_| "Desktop state is unavailable.")?;
+    let devices = probe_output_devices(&state.output)?;
+    let preferred_output_id = state.preferred_output_id.clone();
+    let selected_output_id = refresh_output_selection(
+        preferred_output_id.as_deref(),
+        &mut state.output_inventory,
+        devices,
+    )?;
+    state.selected_output_id = selected_output_id;
+    let output_id = state.selected_output_id.clone();
+    state
+        .lab
+        .start(
+            &host,
+            output_id.as_deref(),
+            startup_buffer_ms,
+            adaptive,
+            media_port,
+            control_port,
+            initial_volume,
+        )
+        .map_err(|error| error.to_owned())
+}
+
+#[tauri::command]
+fn desktop_lab_stop(state: tauri::State<'_, Mutex<ShellState>>) -> Result<LabSnapshot, String> {
+    let mut state = state.lock().map_err(|_| "Desktop state is unavailable.")?;
+    Ok(state.lab.stop())
+}
+
+#[tauri::command]
+fn desktop_lab_control(
+    state: tauri::State<'_, Mutex<ShellState>>,
+    volume: Option<u8>,
+    muted: Option<bool>,
+    startup_buffer_ms: Option<u16>,
+) -> Result<LabSnapshot, String> {
+    let mut state = state.lock().map_err(|_| "Desktop state is unavailable.")?;
+    state
+        .lab
+        .control(volume, muted, startup_buffer_ms)
+        .map_err(str::to_owned)?;
+    Ok(state.lab.refresh())
+}
+
+#[tauri::command]
+fn desktop_lab_switch_output(
+    state: tauri::State<'_, Mutex<ShellState>>,
+    output_id: Option<String>,
+) -> Result<LabSnapshot, String> {
+    let mut state = state.lock().map_err(|_| "Desktop state is unavailable.")?;
+    let output_id = match output_id.as_deref() {
+        Some(device_id) => {
+            let devices = probe_output_devices(&state.output)?;
+            state.output_inventory.refresh(|| Ok(devices))?;
+            validate_lab_output_id(Some(device_id), &state.output_inventory.devices)?
+        }
+        None => None,
+    };
+    state
+        .lab
+        .switch_output(output_id.as_deref())
+        .map_err(str::to_owned)
+}
+
+#[tauri::command]
+fn desktop_lab_hosts() -> Result<Vec<String>, String> {
+    #[cfg(windows)]
+    {
+        use std::net::Ipv4Addr;
+        use windows::Networking::{Connectivity::NetworkInformation, HostNameType};
+
+        let hosts = NetworkInformation::GetHostNames()
+            .map_err(|_| "Could not list desktop addresses.".to_owned())?;
+        let count = hosts
+            .Size()
+            .map_err(|_| "Could not list desktop addresses.".to_owned())?
+            .min(256);
+        let mut addresses = Vec::new();
+        for index in 0..count {
+            let host = hosts
+                .GetAt(index)
+                .map_err(|_| "Could not list desktop addresses.".to_owned())?;
+            if host
+                .Type()
+                .map_err(|_| "Could not list desktop addresses.".to_owned())?
+                != HostNameType::Ipv4
+            {
+                continue;
+            }
+            let canonical = host
+                .CanonicalName()
+                .map_err(|_| "Could not list desktop addresses.".to_owned())?;
+            if let Ok(address) = canonical.to_string_lossy().parse::<Ipv4Addr>() {
+                addresses.push(address);
+            }
+        }
+        Ok(usable_lab_addresses(addresses))
+    }
+    #[cfg(not(windows))]
+    {
+        Err("Desktop address listing is available on Windows only.".into())
+    }
+}
+
+fn usable_lab_addresses(addresses: impl IntoIterator<Item = std::net::Ipv4Addr>) -> Vec<String> {
+    let mut addresses: Vec<_> = addresses
+        .into_iter()
+        .filter(|address| {
+            !address.is_unspecified()
+                && !address.is_loopback()
+                && !address.is_multicast()
+                && !address.is_broadcast()
+        })
+        .collect();
+    addresses.sort_unstable();
+    addresses.dedup();
+    addresses
+        .into_iter()
+        .map(|address| address.to_string())
+        .collect()
 }
 
 struct TestToneRunGuard(Arc<AtomicBool>);
@@ -430,6 +570,15 @@ fn select_available_output(device_id: &str, devices: &[OutputDevice]) -> Result<
         .ok_or_else(|| "The selected output device is no longer available.".into())
 }
 
+fn validate_lab_output_id(
+    output_id: Option<&str>,
+    devices: &[OutputDevice],
+) -> Result<Option<String>, String> {
+    output_id
+        .map(|device_id| select_available_output(device_id, devices))
+        .transpose()
+}
+
 fn resolve_output_selection(
     preferred_id: Option<&str>,
     devices: &[OutputDevice],
@@ -446,6 +595,15 @@ fn resolve_output_selection(
         .or_else(|| devices.first())
         .map(|device| device.id.clone());
     (fallback, preferred_id.is_some())
+}
+
+fn refresh_output_selection(
+    preferred_id: Option<&str>,
+    inventory: &mut OutputInventory,
+    devices: Vec<OutputDevice>,
+) -> Result<Option<String>, String> {
+    inventory.refresh(|| Ok(devices))?;
+    Ok(resolve_output_selection(preferred_id, &inventory.devices).0)
 }
 
 fn probe_output_devices(output: &CpalOutput) -> Result<Vec<OutputDevice>, String> {
@@ -503,6 +661,7 @@ fn main() {
             let preferred_output_id = load_selected_output(&selection_path);
             app.manage(Mutex::new(ShellState {
                 output: CpalOutput::new(),
+                lab: Lab::default(),
                 output_inventory: OutputInventory::default(),
                 preferred_output_id,
                 selected_output_id: None,
@@ -515,7 +674,12 @@ fn main() {
             desktop_snapshot,
             desktop_select_output,
             desktop_refresh_output_devices,
-            desktop_test_output
+            desktop_test_output,
+            desktop_lab_start,
+            desktop_lab_stop,
+            desktop_lab_control,
+            desktop_lab_switch_output,
+            desktop_lab_hosts
         ])
         .run(tauri::generate_context!())
         .expect("failed to run SoniMesh desktop shell");
@@ -525,9 +689,11 @@ fn main() {
 mod tests {
     use super::{
         DesktopCapabilities, DesktopSnapshot, OutputDevice, OutputInventory, OutputTestTone,
-        load_selected_output, persist_output_preference, resolve_output_selection,
-        save_selected_output, select_available_output,
+        load_selected_output, persist_output_preference, refresh_output_selection,
+        resolve_output_selection, save_selected_output, select_available_output,
+        usable_lab_addresses, validate_lab_output_id,
     };
+    use sonimesh_paired_lab_control::LabSnapshot;
     use sonimesh_platform::RenderSource;
     use std::sync::{
         Arc,
@@ -673,6 +839,33 @@ mod tests {
     }
 
     #[test]
+    fn lab_output_switch_accepts_current_devices_and_system_default_only() {
+        let devices = vec![
+            OutputDevice {
+                id: "speaker".into(),
+                label: "Speakers".into(),
+                sample_rate_hz: 48_000,
+                channels: 2,
+                is_default: true,
+            },
+            OutputDevice {
+                id: "headphones".into(),
+                label: "Headphones".into(),
+                sample_rate_hz: 48_000,
+                channels: 2,
+                is_default: false,
+            },
+        ];
+
+        assert_eq!(
+            validate_lab_output_id(Some("headphones"), &devices).unwrap(),
+            Some("headphones".into())
+        );
+        assert_eq!(validate_lab_output_id(None, &devices).unwrap(), None);
+        assert!(validate_lab_output_id(Some("removed"), &devices).is_err());
+    }
+
+    #[test]
     fn refreshing_inventory_falls_back_and_restores_preferred_output_when_it_returns() {
         let devices = vec![
             OutputDevice {
@@ -730,6 +923,42 @@ mod tests {
     }
 
     #[test]
+    fn listener_start_uses_current_fallback_and_restores_preferred_endpoint() {
+        let preferred = OutputDevice {
+            id: "headphones".into(),
+            label: "Headphones".into(),
+            sample_rate_hz: 48_000,
+            channels: 2,
+            is_default: false,
+        };
+        let fallback = OutputDevice {
+            id: "speakers".into(),
+            label: "Speakers".into(),
+            sample_rate_hz: 48_000,
+            channels: 2,
+            is_default: true,
+        };
+        let mut inventory = OutputInventory::default();
+
+        assert_eq!(
+            refresh_output_selection(Some("headphones"), &mut inventory, vec![fallback.clone()])
+                .unwrap()
+                .as_deref(),
+            Some("speakers")
+        );
+        assert_eq!(
+            refresh_output_selection(
+                Some("headphones"),
+                &mut inventory,
+                vec![fallback, preferred],
+            )
+            .unwrap()
+            .as_deref(),
+            Some("headphones")
+        );
+    }
+
+    #[test]
     fn output_test_tone_is_bounded_and_finishes_in_silence() {
         let completed = Arc::new(AtomicBool::new(false));
         let mut tone = OutputTestTone::new(48_000, 2, Arc::clone(&completed));
@@ -755,6 +984,7 @@ mod tests {
             stream_controls: false,
             diagnostics: false,
             output_test: true,
+            lab: true,
         };
         let encoded = serde_json::to_value(capabilities).unwrap();
 
@@ -763,6 +993,38 @@ mod tests {
         assert_eq!(encoded["streamControls"], false);
         assert_eq!(encoded["diagnostics"], false);
         assert_eq!(encoded["outputTest"], true);
+        assert_eq!(encoded["lab"], true);
+    }
+
+    #[test]
+    fn lab_host_candidates_are_filtered_sorted_and_deduplicated() {
+        let candidates = usable_lab_addresses([
+            "192.168.1.4".parse().unwrap(),
+            "127.0.0.1".parse().unwrap(),
+            "10.0.0.2".parse().unwrap(),
+            "0.0.0.0".parse().unwrap(),
+            "224.0.0.1".parse().unwrap(),
+            "255.255.255.255".parse().unwrap(),
+            "192.168.1.4".parse().unwrap(),
+        ]);
+        assert_eq!(candidates, ["10.0.0.2", "192.168.1.4"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_lab_host_command_returns_usable_sorted_addresses() {
+        let addresses = super::desktop_lab_hosts().unwrap();
+        let parsed = addresses
+            .iter()
+            .map(|address| address.parse::<std::net::Ipv4Addr>().unwrap())
+            .collect::<Vec<_>>();
+        assert!(parsed.iter().all(|address| {
+            !address.is_unspecified()
+                && !address.is_loopback()
+                && !address.is_multicast()
+                && !address.is_broadcast()
+        }));
+        assert!(parsed.windows(2).all(|pair| pair[0] < pair[1]));
     }
 
     #[test]
@@ -795,8 +1057,10 @@ mod tests {
                 stream_controls: false,
                 diagnostics: false,
                 output_test: true,
+                lab: true,
             },
             preview_adapter: false,
+            lab: LabSnapshot::default(),
         };
         let encoded = serde_json::to_value(snapshot).unwrap();
 
