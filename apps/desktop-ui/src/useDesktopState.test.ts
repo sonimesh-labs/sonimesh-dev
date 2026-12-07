@@ -159,6 +159,29 @@ describe('useDesktopState', () => {
     expect(desktopBridgeMock.refreshOutputDevices).toHaveBeenCalledTimes(1)
   })
 
+  it('refreshes output devices after a pending lab command finishes', async () => {
+    const initial = { ...receiverSnapshot('idle'), previewAdapter: false }
+    const updated = { ...initial, selectedOutputId: 'new' }
+    desktopBridgeMock.snapshot.mockResolvedValue(initial)
+    desktopBridgeMock.refreshOutputDevices.mockResolvedValue(updated)
+    const wrapper = mount(StateHarness)
+    await flushPromises()
+    const pending = deferred<{ running: boolean; status: string; invitation: null }>()
+    desktopBridgeMock.labStop.mockReturnValueOnce(pending.promise)
+    const stopping = wrapper.vm.labStop()
+    window.dispatchEvent(new Event('focus'))
+    window.dispatchEvent(new Event('focus'))
+    expect(desktopBridgeMock.refreshOutputDevices).not.toHaveBeenCalled()
+
+    pending.resolve({ running: false, status: 'Stopped', invitation: null })
+    await stopping
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    await flushPromises()
+    expect(desktopBridgeMock.refreshOutputDevices).toHaveBeenCalledTimes(1)
+    expect(wrapper.vm.snapshot?.selectedOutputId).toBe('new')
+    wrapper.unmount()
+  })
+
   it('does not refresh synthetic devices when the preview gains focus', async () => {
     desktopBridgeMock.snapshot.mockResolvedValue(receiverSnapshot('ready'))
     mount(StateHarness)

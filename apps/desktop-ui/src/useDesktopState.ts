@@ -173,6 +173,7 @@ export function useDesktopState() {
       controlError.value = failureMessage
     } finally {
       busy.value = false
+      scheduleOutputRefresh()
     }
     if (failureMessage) {
       await onFailure?.()

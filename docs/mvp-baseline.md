@@ -752,6 +752,8 @@ claiming that roadmap phases 0A–0D or the Windows WLAN MVP are complete.
   volume locally without persisting invitation data. This lab
   process remains outside the product receiver and does not change the disabled
   production capabilities.
+  If the window regains focus during a lab command, output-device refresh waits
+  for the command to finish so the panel can pick up device changes afterward.
 - an isolated Tauri output-probe prototype that lists Windows CPAL devices and
   their default formats and can play a short test tone on a selected endpoint.
   Its Bluetooth system-playback experiment can monitor a selected Windows output
