@@ -81,7 +81,7 @@ fn run() -> LabResult<()> {
     let mut session_number = 0_u64;
     let mut playback = Playback::prepare(&options)?;
     if options.control {
-        playback.start_controls(Arc::clone(&options.startup_buffer_ms))?;
+        playback.start_controls(&options.startup_buffer_ms)?;
     }
     let listener = PairingListener::bind(SocketAddrV4::new(options.bind, options.control_port))
         .inspect_err(|error| {
@@ -1098,14 +1098,16 @@ fn current_output_selection(
     allow(clippy::unused_self, clippy::unnecessary_wraps)
 )]
 impl Playback {
-    fn start_controls(&self, startup_buffer_ms: Arc<AtomicU64>) -> LabResult<()> {
+    fn start_controls(&self, startup_buffer_ms: &Arc<AtomicU64>) -> LabResult<()> {
+        #[cfg(not(all(windows, feature = "playback")))]
+        let _ = startup_buffer_ms;
         #[cfg(all(windows, feature = "playback"))]
         if let Some(state) = &self.0 {
             lab_control::start_console_control_with_output(
                 state.controller.gain_handle(),
                 state.requests_tx.clone(),
                 Arc::clone(&state.active_session),
-                Some(startup_buffer_ms),
+                Some(Arc::clone(startup_buffer_ms)),
             );
             return Ok(());
         }
