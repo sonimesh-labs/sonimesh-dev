@@ -29,7 +29,7 @@ PREVIEW_ONLY_OUTPUT_FIELDS = frozenset({"selectionFallback", "followsSystemDefau
 # DesktopSnapshot fields owned by the preview adapter or by separate low-rate
 # APIs rather than by the Rust control snapshot: output-device lists, volume
 # controls, the StreamCounters metrics, the reply log, the diagnostic-export
-# receipt log, and the adapter flag.
+# receipt log, the separately hosted lab listener, and the adapter flag.
 PREVIEW_ONLY_SNAPSHOT_FIELDS = frozenset(
     {
         "outputDevices",
@@ -40,6 +40,7 @@ PREVIEW_ONLY_SNAPSHOT_FIELDS = frozenset(
         "replies",
         "diagnosticExports",
         "capabilities",
+        "lab",
         "previewAdapter",
     }
 )
