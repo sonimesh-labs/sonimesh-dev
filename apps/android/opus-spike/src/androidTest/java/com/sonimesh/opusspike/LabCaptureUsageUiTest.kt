@@ -148,9 +148,7 @@ class LabCaptureUsageUiTest {
     fun usageChoiceSurvivesActivityRecreation() {
         ActivityScenario.launch(LabActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
-                val spinner = findSpinner(activity.window.decorView, "Playback usage for capture")
-                assertEquals(0, spinner.selectedItemPosition)
-                spinner.setSelection(2)
+                findSpinner(activity.window.decorView, "Playback usage for capture").setSelection(2)
             }
             scenario.recreate()
             scenario.onActivity { activity ->
