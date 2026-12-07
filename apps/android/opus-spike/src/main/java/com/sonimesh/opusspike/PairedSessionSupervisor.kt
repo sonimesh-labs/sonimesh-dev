@@ -82,7 +82,8 @@ internal class PairedSessionSupervisor(
         val reconnectFailures = PairedReconnectFailures()
         try {
             while (running.get()) {
-                if (hasStartedSession) {
+                val isReconnectAttempt = hasStartedSession
+                if (isReconnectAttempt) {
                     onStatus("Desktop connection lost. Reconnecting while capture continues…")
                     if (!waitBeforeReconnect(reconnectFailures.count)) break
                 }
@@ -106,7 +107,11 @@ internal class PairedSessionSupervisor(
                         }
                         break
                     }
-                    reconnectFailures.sessionEnded(sessionEstablishedAt, sessionEndedAt ?: SystemClock.elapsedRealtime())
+                    reconnectFailures.sessionEnded(
+                        isReconnectAttempt,
+                        sessionEstablishedAt,
+                        sessionEndedAt ?: SystemClock.elapsedRealtime(),
+                    )
                     if (reconnectFailures.count >= MAX_RECONNECT_ATTEMPTS) {
                         onReconnectFailure("Desktop connection could not stay connected after $MAX_RECONNECT_ATTEMPTS attempts. Stop and start capture to try again.")
                         break
@@ -134,12 +139,16 @@ internal class PairedSessionSupervisor(
         val sessionActive = AtomicBoolean(true)
         var sender: Thread? = null
         try {
-            Log.i(TAG, "paired[$traceId] control connected")
+            Log.i(
+                TAG,
+                "paired[$traceId] control connected local=${connection.socket.localSocketAddress} remote=${connection.socket.remoteSocketAddress}",
+            )
             connection.negotiateHello("android audio lab", listOf(2))
             Log.i(TAG, "paired[$traceId] hello complete")
             val session = nextSessionId()
             val streamIdentity = StreamIdentity(session, 1, 0)
             identity = streamIdentity
+            Log.i(TAG, "paired[$traceId] StreamStart identity session=${session.toULong().toString(16)} stream=${streamIdentity.streamId}")
             var startAttempt = 0
             requirePairedStart(
                 startPairedWithRetry(
@@ -256,7 +265,8 @@ internal class PairedSessionSupervisor(
                     onPacketSent()
                 }
             }
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            Log.e(TAG, "paired[$traceId] media sender failed", error)
             sessionActive.set(false)
         } finally {
             sealer.clear()
@@ -383,7 +393,8 @@ internal class PairedReconnectFailures {
     var count = 0
         private set
 
-    fun sessionEnded(establishedAt: Long?, now: Long) {
+    fun sessionEnded(isReconnectAttempt: Boolean, establishedAt: Long?, now: Long) {
+        if (!isReconnectAttempt) return
         count = if (establishedAt != null && now - establishedAt >= 10_000L) 0 else count + 1
     }
 }

@@ -10,19 +10,31 @@ class PairedReconnectDelayTest {
     fun onlyStableSessionsResetConsecutiveReconnectFailures() {
         val failures = PairedReconnectFailures()
         repeat(6) { attempt ->
-            failures.sessionEnded(establishedAt = 1_000L, now = 10_999L)
+            failures.sessionEnded(isReconnectAttempt = true, establishedAt = 1_000L, now = 10_999L)
             assertEquals(attempt + 1, failures.count)
         }
-        failures.sessionEnded(establishedAt = 1_000L, now = 11_000L)
+        failures.sessionEnded(isReconnectAttempt = true, establishedAt = 1_000L, now = 11_000L)
         assertEquals(0, failures.count)
         assertEquals(500L, pairedReconnectDelayMillis(failures.count))
         repeat(12) { attempt ->
-            failures.sessionEnded(establishedAt = null, now = 20_000L)
+            failures.sessionEnded(isReconnectAttempt = true, establishedAt = null, now = 20_000L)
             assertEquals(attempt + 1, failures.count)
         }
-        failures.sessionEnded(establishedAt = 20_000L, now = 30_000L)
+        failures.sessionEnded(isReconnectAttempt = true, establishedAt = 20_000L, now = 30_000L)
         repeat(12) { attempt ->
-            failures.sessionEnded(establishedAt = 30_000L, now = 30_100L)
+            failures.sessionEnded(isReconnectAttempt = true, establishedAt = 30_000L, now = 30_100L)
+            assertEquals(attempt + 1, failures.count)
+        }
+    }
+
+    @Test
+    fun initialSessionEndStartsReconnectBudgetWithoutConsumingAnAttempt() {
+        val failures = PairedReconnectFailures()
+        failures.sessionEnded(isReconnectAttempt = false, establishedAt = 1_000L, now = 4_000L)
+        assertEquals(0, failures.count)
+
+        repeat(12) { attempt ->
+            failures.sessionEnded(isReconnectAttempt = true, establishedAt = null, now = 5_000L)
             assertEquals(attempt + 1, failures.count)
         }
     }
@@ -30,7 +42,7 @@ class PairedReconnectDelayTest {
     @Test
     fun clockRegressionDoesNotTreatSessionAsStable() {
         val failures = PairedReconnectFailures()
-        failures.sessionEnded(establishedAt = 2_000L, now = 1_000L)
+        failures.sessionEnded(isReconnectAttempt = true, establishedAt = 2_000L, now = 1_000L)
         assertEquals(1, failures.count)
     }
 
