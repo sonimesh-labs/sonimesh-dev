@@ -893,6 +893,9 @@ fn parse_metrics(line: &str) -> Option<(LabMetrics, Option<u16>)> {
 mod tests {
     use super::*;
 
+    #[path = "../soak.rs"]
+    mod soak;
+
     #[test]
     fn listener_prefers_adjacent_binary_and_only_uses_an_explicit_fallback() {
         let directory = std::env::temp_dir().join(format!(
@@ -1920,6 +1923,48 @@ mod tests {
         assert_eq!(lab.refresh().media_port, None);
     }
 
+    #[test]
+    #[ignore = "requires the playback lab binary and a Windows output"]
+    fn real_listener_reports_ephemeral_media_and_control_ports() {
+        use std::time::{Duration, Instant};
+
+        let output = sonimesh_platform::CpalOutput::new();
+        let device = output.default_device_probe().unwrap().device.id;
+        let mut lab = Lab::default();
+        let started = lab
+            .start("127.0.0.1", Some(device.as_str()), 0, false, 0, 0, 0)
+            .unwrap();
+        assert_eq!(started.media_port, None);
+        assert_eq!(started.control_port, None);
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let ready = loop {
+            let snapshot = lab.refresh();
+            if snapshot.invitation.is_some()
+                && snapshot.media_port.is_some()
+                && snapshot.control_port.is_some()
+            {
+                break snapshot;
+            }
+            assert!(
+                snapshot.running && Instant::now() < deadline,
+                "{}",
+                snapshot.status
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        };
+        assert!(ready.media_port.unwrap() > 0);
+        assert!(ready.control_port.unwrap() > 0);
+        assert_eq!(ready.status, "Waiting for Android");
+
+        let stopped = lab.stop();
+        assert!(!stopped.running);
+        assert!(stopped.invitation.is_none());
+        assert_eq!(stopped.media_port, None);
+        assert_eq!(stopped.control_port, None);
+        assert!(lab.child.is_none());
+    }
+
     /// Recorded runs used `emulator-5556`; set `SONIMESH_LAB_ADB_SERIAL` for another instance.
     fn lab_emulator_serial() -> String {
         std::env::var("SONIMESH_LAB_ADB_SERIAL").unwrap_or_else(|_| "emulator-5556".into())
@@ -1928,8 +1973,33 @@ mod tests {
     #[test]
     #[ignore = "requires the playback lab binary, Windows output and an installed API 37 emulator test"]
     fn emulator_capture_updates_real_listener_snapshot() {
+        let outputs = sonimesh_platform::CpalOutput::new()
+            .probe_devices()
+            .unwrap();
+        let requested_output_id = std::env::var("SONIMESH_LAB_OUTPUT_ID").ok();
+        let alternate_output_id = outputs
+            .iter()
+            .find(|device| {
+                requested_output_id
+                    .as_deref()
+                    .map_or(!device.device.is_default, |id| {
+                        device.device.id.as_str() == id && !device.device.is_default
+                    })
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "output switching integration requires an available non-default output{}",
+                    requested_output_id
+                        .as_deref()
+                        .map(|id| format!(" matching SONIMESH_LAB_OUTPUT_ID={id}"))
+                        .unwrap_or_default()
+                )
+            })
+            .device
+            .id
+            .clone();
         let mut lab = Lab::default();
-        lab.start("10.0.2.2", None, 60, false, 39094, 47610, 100)
+        lab.start("10.0.2.2", None, 60, false, 39094, 47610, 0)
             .unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         let invitation = loop {
@@ -1980,6 +2050,9 @@ mod tests {
         let mut active_after_change = false;
         let mut decoded_after_change = false;
         let mut acknowledged_in_session = false;
+        let mut output_switch_sent = false;
+        let mut output_switch_acknowledged = false;
+        let mut decoded_after_output_switch = false;
         let mut last_observation = String::new();
         while Instant::now() < deadline {
             let snapshot = lab.refresh();
@@ -2007,6 +2080,18 @@ mod tests {
                         .as_ref()
                         .map(|settings| settings.startup_buffer_ms)
                         == Some(80);
+                if acknowledged_in_session && decoding && !output_switch_sent {
+                    lab.switch_output(Some(alternate_output_id.as_str()))
+                        .unwrap();
+                    output_switch_sent = true;
+                }
+                output_switch_acknowledged |= output_switch_sent
+                    && snapshot
+                        .output_switch
+                        .as_ref()
+                        .is_some_and(|result| result.status == "applied")
+                    && snapshot.output_id.as_deref() == Some(alternate_output_id.as_str());
+                decoded_after_output_switch |= output_switch_acknowledged && decoding;
             } else if decoding {
                 // A live change must not disturb the stream that is decoding.
                 lab.control(None, None, Some(80)).unwrap();
@@ -2037,6 +2122,14 @@ mod tests {
         assert!(
             active_after_change && decoded_after_change,
             "the startup buffer change interrupted the session: {last_observation}"
+        );
+        assert!(
+            output_switch_acknowledged,
+            "listener did not acknowledge switching to another output: {last_observation}"
+        );
+        assert!(
+            decoded_after_output_switch,
+            "the output switch interrupted decoded media: {last_observation}"
         );
         let deadline = Instant::now() + Duration::from_secs(3);
         let final_snapshot = loop {

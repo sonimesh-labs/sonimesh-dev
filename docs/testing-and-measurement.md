@@ -635,6 +635,87 @@ Before MVP release:
   stream-error status counters;
 - private/public network profiles and firewall approval/denial.
 
+### Paired lab soak
+
+The paired audio lab has a host-paced soak for this matrix. It is software
+evidence for one emulator or device on one host. It is not the 8-hour playback
+or 24-hour drift qualification, which still need the reference matrix.
+
+Procedure:
+
+1. Install both audio-lab debug APKs, build the playback listener, and map the
+   control port with `adb reverse tcp:47610 tcp:47610`.
+2. Run the soak harness described in [Development](development.md) with a
+   planned duration. It starts the listener at zero receiver volume, starts a
+   paired capture of the lab's continuous test tone on Android, and keeps both
+   until the duration ends.
+3. Keep the dated report: per-minute accepted, decoded, concealed, late, and
+   resynchronization-dropped counts; the raw cumulative accepted/decoded/error
+   counters and jitter-buffer occupancy observed at each status line; the Android
+   sender's cumulative and interval packet counts; the session count; and the
+   host load.
+
+The Android side ends the run with a failure as soon as its capture leaves the
+active state, so a dropped session is reported rather than hidden by a
+reconnection. The harness fails when the listener reports an ended session
+before the planned duration.
+
+Reading the report:
+
+- Late packets, concealment, and resynchronization drops are receiver
+  decisions. A loaded host can cause them without network loss, so compare runs
+  only under comparable load.
+- The drift estimate is the least-squares slope of the reported jitter-buffer
+  occupancy over the longest interval without concealment or resynchronization,
+  converted with the frame duration. Occupancy is sampled once per status line,
+  about every five seconds, so a short run reveals only drift of a few hundred
+  parts per million or more. A slope within the sampling noise is reported as
+  inconclusive, not as zero drift, and a run without such an interval reports
+  no estimate.
+- The report's per-sample table is the source data for that estimate. The
+  per-minute table is a presentation summary and should not be used to recompute
+  the slope when the first or last minute is partial.
+- Emulator audio may follow the host clock, so an emulator run does not
+  establish the drift of a physical phone or a WLAN link.
+- Android packet counts are local completed UDP sends, while listener accepted
+  counts are authenticated datagrams observed by the desktop process. The
+  report shows both timelines but does not subtract them into a packet-loss
+  percentage: their start/stop and drain windows are not identical, and the
+  counters do not share a clock.
+
+On 2026-12-07, the API 37 x86_64 `Medium_Phone_API_37.0` emulator completed a
+65-second fixed-playout loopback soak over ADB-reversed control. Android reported
+3,222 sends; the listener observed 3,232 authenticated packets, decoded 3,228
+frames, and reported no concealment, late packets, or resynchronization drops.
+The 64-second clean occupancy interval estimated about +546 ppm sender-ahead
+drift. This single emulator/host sample is coarse evidence only; emulator and
+host clocks, sparse occupancy samples, and the short interval do not establish
+physical-device drift or the 8-hour playback / 24-hour drift qualification.
+
+Later on 2026-12-07, two 120-second runs used the same API 37 x86_64 AVD,
+60 ms startup buffer, and receiver volume 0. Fixed playout accepted 5,956
+packets and decoded 5,941 with no concealment, late packets, or resynchronization
+drops; its clean occupancy trend was +4.6 frames/min, about +1,535 ppm. Adaptive
+playout accepted 5,975 and decoded 5,969 with the same zero disturbance counts;
+its trend was +1.5 frames/min, about +502 ppm. A repeated adaptive run later
+accepted 5,974 and decoded 5,968, again with zero disturbance counts, and
+estimated +1.6 frames/min, about +526 ppm. A repeated fixed run later that
+day accepted 5,974 and decoded 5,970, again without those disturbance counts,
+but reported an inconclusive +0.27 frames/min trend. Its raw occupancy timeline
+is retained in `.dev/paired-lab-soak-120s.md`. The difference between repeated
+adaptive estimates is small, while the earlier fixed estimate is much larger;
+this is not enough to claim a controller benefit. They are software observations
+on one emulator and host, not evidence for physical-device clock drift or the
+8-hour/24-hour qualification.
+
+The same fixed configuration completed a 480-second run later that day. The
+listener accepted 23,983 packets and decoded 23,971; it reported three concealed
+frames and two late packets, all before approximately 55 seconds, then no new
+disturbance for the remaining 430 seconds. Buffer occupancy stayed between 9 and
+11 frames in that clean interval, with an inconclusive +0.04 frames/min trend.
+This longer run strengthens the software-path observation but still does not
+qualify the reference matrix or physical clock drift.
+
 ## CI versus hardware-in-the-loop
 
 CI should run pure protocol/audio logic, fuzz targets, virtual network tests,

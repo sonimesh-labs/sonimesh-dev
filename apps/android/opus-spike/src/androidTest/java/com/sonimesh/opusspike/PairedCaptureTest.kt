@@ -181,7 +181,16 @@ class PairedCaptureTest {
     @Test
     fun keeps_phone_audio_playing_without_feedback() = runCapture(localPlayback = true)
 
-    private fun runCapture(expectReconnect: Boolean = false, repeatedReconnects: Boolean = false, stopDuringReconnect: Boolean = false, retryAfterReconnectExhaustion: Boolean = false, screenOff: Boolean = false, notificationReturn: Boolean = false, startFromScan: Boolean = false, startFromPaste: Boolean = false, recreate: Boolean = false, changeUsage: Boolean = false, testMute: Boolean = false, expectConnectionRetry: Boolean = false, changeSetupDuringConsent: Boolean = false, changeManualPortDuringConsent: Boolean = false, testNotificationSignal: Boolean = false, testLatencyProbe: Boolean = false, testGain: Boolean = false, localPlayback: Boolean = false) {
+    @Test
+    fun keeps_paired_capture_for_requested_soak_duration() {
+        val seconds = InstrumentationRegistry.getArguments().getString("soakSeconds")?.toLongOrNull()
+        assumeTrue("soakSeconds must be provided", seconds != null)
+        val durationSeconds = requireNotNull(seconds)
+        require(durationSeconds in 10..86_400) { "soakSeconds must be 10 to 86400" }
+        runCapture(soakSeconds = durationSeconds)
+    }
+
+    private fun runCapture(expectReconnect: Boolean = false, repeatedReconnects: Boolean = false, stopDuringReconnect: Boolean = false, retryAfterReconnectExhaustion: Boolean = false, screenOff: Boolean = false, notificationReturn: Boolean = false, startFromScan: Boolean = false, startFromPaste: Boolean = false, recreate: Boolean = false, changeUsage: Boolean = false, testMute: Boolean = false, expectConnectionRetry: Boolean = false, changeSetupDuringConsent: Boolean = false, changeManualPortDuringConsent: Boolean = false, testNotificationSignal: Boolean = false, testLatencyProbe: Boolean = false, testGain: Boolean = false, localPlayback: Boolean = false, soakSeconds: Long? = null) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val args = InstrumentationRegistry.getArguments()
         var stopAcknowledgement = "unavailable"
@@ -317,6 +326,18 @@ class PairedCaptureTest {
                 }
                 throw AssertionError("capture did not start: $observation")
             }
+            var sentPackets = 0L
+            val packetDeadline = SystemClock.elapsedRealtime() + 10_000
+            while (sentPackets == 0L && SystemClock.elapsedRealtime() < packetDeadline) {
+                scenario.onActivity { activity ->
+                    val packetStatus = find(activity.window.decorView) {
+                        it is TextView && it.text.toString().matches(Regex("Media packets sent: [0-9]+"))
+                    } as TextView
+                    sentPackets = packetStatus.text.toString().substringAfter(": ").toLong()
+                }
+                if (sentPackets == 0L) SystemClock.sleep(100)
+            }
+            assertTrue("capture became active without sending media packets", sentPackets > 0)
             if (testGain) {
                 scenario.onActivity { activity ->
                     val slider = find(activity.window.decorView) {
@@ -512,6 +533,20 @@ class PairedCaptureTest {
                         if (!returned) SystemClock.sleep(100)
                     }
                     assertTrue("notification did not return to capture activity", returned)
+                    scenario.onActivity { activity ->
+                        find(activity.window.decorView) {
+                            it is Button && it.text.toString() == "Start test tone"
+                        }.performClick()
+                    }
+                    var signalResumed = false
+                    val signalDeadline = SystemClock.elapsedRealtime() + 10_000
+                    while (!signalResumed && SystemClock.elapsedRealtime() < signalDeadline) {
+                        scenario.onActivity { activity ->
+                            signalResumed = containsStatus(activity.window.decorView, "Capture signal: signal detected")
+                        }
+                        if (!signalResumed) SystemClock.sleep(100)
+                    }
+                    assertTrue("capture signal did not resume after returning from the reconnect notification", signalResumed)
                 }
                 if (retryAfterReconnectExhaustion) {
                     scenario.onActivity { activity ->
@@ -593,7 +628,33 @@ class PairedCaptureTest {
                         "manual retry did not start a new paired capture (status=$retryStatus, admissionCanBegin=$retryAdmissionCanBegin)",
                         capturingAgain,
                     )
+                    // Projection consent moves the activity to the background and its lifecycle
+                    // intentionally stops the prior test tone. Start a fresh source for this
+                    // newly authorized capture before requiring signal or media recovery.
                     scenario.onActivity { activity ->
+                        find(activity.window.decorView) {
+                            it is Button && it.text.toString() == "Start test tone"
+                        }.performClick()
+                    }
+                    scenario.onActivity { activity ->
+                        val root = activity.window.decorView
+                        assertEquals(
+                            "manual retry should not require pasting the applied invitation again",
+                            "",
+                            (find(root) { it is EditText && it.contentDescription == "Lab invitation payload" } as EditText).text.toString(),
+                        )
+                        assertTrue(
+                            "paired setup was not retained for manual retry",
+                            (find(root) { it is EditText && it.contentDescription == "Paired lab desktop SPKI" } as EditText).text.isNotEmpty(),
+                        )
+                        val expectedMediaPort = args.getString("expectedMediaPort") ?: args.getString("mediaPort")
+                        expectedMediaPort?.let { expected ->
+                            assertEquals(
+                                "manual retry changed the applied invitation's media port",
+                                expected,
+                                (find(root) { it is EditText && it.contentDescription == "Desktop UDP port" } as EditText).text.toString(),
+                            )
+                        }
                         assertTrue("retry did not use the updated bitrate", containsStatus(activity.window.decorView,
                             "Session request: All supported usages, 64 kbps target"))
                     }
@@ -938,6 +999,46 @@ class PairedCaptureTest {
                         SystemClock.sleep(100)
                     }
                     assertTrue("capture did not detect the restarted tone", hasStatus("Status: Capturing audio"))
+                } else if (soakSeconds != null) {
+                    val soakStartedAt = SystemClock.elapsedRealtime()
+                    var lastReportedSecond = 0L
+                    while (SystemClock.elapsedRealtime() - soakStartedAt < soakSeconds * 1_000) {
+                        val elapsedSeconds = (SystemClock.elapsedRealtime() - soakStartedAt) / 1_000
+                        var active = false
+                        var packetsSent = 0L
+                        scenario.onActivity { activity ->
+                            val root = activity.window.decorView
+                            active = containsStatus(root, "Status: Capturing audio") &&
+                                !LabStatus.captureAdmission.canBegin()
+                            val packetStatus = find(root) {
+                                it is TextView && it.text.toString().matches(Regex("Media packets sent: [0-9]+"))
+                            } as TextView
+                            packetsSent = packetStatus.text.toString().substringAfter(": ").toLong()
+                        }
+                        assertTrue("capture stopped during soak at ${elapsedSeconds}s", active)
+                        if (elapsedSeconds - lastReportedSecond >= 60 || elapsedSeconds >= soakSeconds) {
+                            instrumentation.sendStatus(1, Bundle().apply {
+                                putLong("soakPacketsSent", packetsSent)
+                                putLong("soakElapsedSeconds", elapsedSeconds)
+                            })
+                            lastReportedSecond = elapsedSeconds
+                        }
+                        val remainingMillis = soakSeconds * 1_000 - (SystemClock.elapsedRealtime() - soakStartedAt)
+                        if (remainingMillis > 0) SystemClock.sleep(minOf(1_000L, remainingMillis))
+                    }
+                    val elapsedSeconds = (SystemClock.elapsedRealtime() - soakStartedAt) / 1_000
+                    var packetsSent = 0L
+                    scenario.onActivity { activity ->
+                        val packetStatus = find(activity.window.decorView) {
+                            it is TextView && it.text.toString().matches(Regex("Media packets sent: [0-9]+"))
+                        } as TextView
+                        packetsSent = packetStatus.text.toString().substringAfter(": ").toLong()
+                    }
+                    instrumentation.sendStatus(1, Bundle().apply {
+                        putLong("soakPacketsSent", packetsSent)
+                        putLong("soakElapsedSeconds", elapsedSeconds)
+                    })
+                    assertTrue("soak completed without sending media packets", packetsSent > 0)
                 } else if (screenOff) {
                     val power = instrumentation.targetContext.getSystemService(PowerManager::class.java)
                     try {
@@ -1075,8 +1176,20 @@ class PairedCaptureTest {
                 }
                 assertTrue("final sent packet count was not retained", sent is TextView)
             }
+            var completionStatus = "unavailable"
+            val completionDeadline = SystemClock.elapsedRealtime() + 2_000
+            while (completionStatus != "Status: Capture stopped." && SystemClock.elapsedRealtime() < completionDeadline) {
+                scenario.onActivity { activity ->
+                    completionStatus = runCatching {
+                        find(activity.window.decorView) {
+                            it is TextView && it.text.toString().startsWith("Status:")
+                        }.let { (it as TextView).text.toString() }
+                    }.getOrDefault("status unavailable")
+                }
+                if (completionStatus != "Status: Capture stopped.") SystemClock.sleep(50)
+            }
             scenario.onActivity { activity ->
-                assertTrue("capture did not publish completion", containsStatus(activity.window.decorView, "Status: Capture stopped."))
+                assertEquals("capture did not publish completion: $completionStatus", "Status: Capture stopped.", completionStatus)
                 val rate = find(activity.window.decorView) {
                     it is TextView && if (retryAfterReconnectExhaustion) {
                         it.text.toString().startsWith("Encoded payload average: ")
