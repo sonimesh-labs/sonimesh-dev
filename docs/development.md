@@ -1494,6 +1494,15 @@ installed desktop npm dependencies, and an Android SDK. CMake 4 requires the
 signed installer or a public beta: the listener uses a public lab identity and
 the main production pairing and receiver are not connected.
 
+On 2026-12-07, an API 37 x86_64 emulator ran the
+`emulator_capture_updates_real_listener_snapshot` integration test with the
+APK from this kit and a copy of its release listener adjacent to the compiled
+test executable. The test observed decoding, applied an 80 ms startup buffer,
+and switched to a non-default Windows output while decoding continued. It used
+ADB reverse for the control connection. This checks the packaged Android and
+listener binaries together; it does not exercise launching the listener from
+the desktop window, verify audibility, or establish physical-network behavior.
+
 The isolated Tauri prototype displays the Windows output endpoints and default
 formats returned by the CPAL adapter, and can play a short test tone after the
 operator selects an endpoint. It can manage the separate lab listener but does
