@@ -466,12 +466,13 @@ class LabCaptureService : Service() {
                 }
                 var waitingForInput = false
                 if (filled == pcm.size) {
-                    // The phone hears the captured audio before sender mute or gain, which apply to the desktop only.
-                    localPlayback?.offer(pcm)
                     val muted = senderMuted.get()
                     val gain = senderGain.get()
                     val input = gainProcessor.prepare(pcm, muted, gain)
-                    if (activeCodec.tryQueue(input, frame * 20_000)) {
+                    if (submitCapturedFrame(
+                        encode = { activeCodec.tryQueue(input, frame * 20_000) },
+                        replay = { localPlayback?.offer(pcm) },
+                    )) {
                         publishEncoderOutputTransition(encoderOutputMonitor.accepted(
                             SystemClock.elapsedRealtime(), !muted && gain > 0 && input.any { it != 0.toShort() },
                         ))

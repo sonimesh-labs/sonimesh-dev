@@ -85,6 +85,9 @@ signal, not Android system volume or the desktop's independent receiver gain.
 Gain changes ramp across one 20 ms frame, and the ramp advances only when that
 frame is accepted by the encoder. Mute sends silence immediately; after muted
 audio is accepted, unmuting ramps up from silence over one frame.
+Optional local phone playback receives the original captured frame only after
+encoder input accepts it. Retrying a full encoder input buffer cannot replay
+that frame repeatedly, although encoder backpressure can delay phone audio.
 The capture-signal indicator still observes the unscaled input.
 The lab warns when the encoder continuously accepts non-silent, unmuted input
 for two seconds without emitting an audio packet. Silence, mute, zero gain, or

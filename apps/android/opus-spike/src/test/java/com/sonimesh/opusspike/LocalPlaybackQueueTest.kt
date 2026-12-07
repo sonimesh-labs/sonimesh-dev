@@ -13,6 +13,21 @@ class LocalPlaybackQueueTest {
     private fun frame(vararg samples: Short) = shortArrayOf(*samples)
 
     @Test
+    fun encoderBackpressureDoesNotReplayTheSameCaptureFrame() {
+        val queue = LocalPlaybackQueue(capacity = 3, samplesPerFrame = 1)
+        val original = frame(7)
+        repeat(4) {
+            assertFalse(submitCapturedFrame(encode = { false }, replay = { queue.offer(original) }))
+        }
+        assertNull(queue.take(0))
+        assertTrue(submitCapturedFrame(encode = { true }, replay = { queue.offer(original) }))
+        assertTrue(submitCapturedFrame(encode = { true }, replay = { queue.offer(frame(9)) }))
+        assertArrayEquals(original, queue.take(10))
+        assertArrayEquals(frame(9), queue.take(10))
+        assertNull(queue.take(0))
+    }
+
+    @Test
     fun copiesFramesInOrderAndRecyclesSlots() {
         val queue = LocalPlaybackQueue(capacity = 2, samplesPerFrame = 2)
         assertFalse(queue.offer(frame(1, 2)))

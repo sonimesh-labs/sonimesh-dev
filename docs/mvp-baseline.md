@@ -379,7 +379,9 @@ claiming that roadmap phases 0A–0D or the Windows WLAN MVP are complete.
   capturable so the copy is not captured again. At most five unpublished
   frames (100 ms) are kept, and an older frame is skipped when phone playback
   falls behind; a phone playback failure is reported while desktop sending
-  continues. Host tests cover the bounded frame hand-off and the status text.
+  continues. A frame is offered once after encoder input accepts it; encoder
+  backpressure can delay phone replay. Host tests cover the bounded frame
+  hand-off, retry behavior, and the status text.
   On 2026-12-05, an API 37 emulator run observed an advancing phone playback
   position during a paired tone capture and capture falling silent after the
   tone stopped; the listener decoded 255 packets with no late packets or

@@ -3,6 +3,16 @@ package com.sonimesh.opusspike
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 
+/** Offers the original capture once, after the encoder accepts this frame. */
+internal inline fun submitCapturedFrame(
+    encode: () -> Boolean,
+    replay: () -> Unit,
+): Boolean {
+    if (!encode()) return false
+    replay()
+    return true
+}
+
 /**
  * Pooled hand-off of full PCM frames from capture to phone playback.
  *
