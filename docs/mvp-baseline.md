@@ -327,9 +327,10 @@ claiming that roadmap phases 0A–0D or the Windows WLAN MVP are complete.
   lives in a reusable experimental Android module;
   the main capture-only application does not yet use it.
   Each paired-lab TCP connection attempt is bounded to three seconds; pairing
-  handshake reads keep their separate timeout. This does not detect a silently
-  stalled established control channel. The Android lab also reports sustained
-  silent capture and returns to its
+  handshake reads keep their separate timeout. A TCP connect timeout uses the
+  same bounded setup retries as a refusal; handshake timeouts do not. This does
+  not detect a silently stalled established control channel. The Android lab also
+  reports sustained silent capture and returns to its
   capturing status when signal resumes; this does not establish desktop delivery.
   Its activity-owned test tone stops when capture finishes or the activity leaves
   the foreground, while configuration recreation retains an active tone. API 37 x86_64

@@ -129,6 +129,8 @@ The Android paired lab bounds each TCP connection attempt to three seconds so
 an unreachable desktop does not hold a reconnect attempt for the pairing
 client's longer handshake timeout. TLS and pairing reads retain their separate
 timeout; this does not detect a silently stalled established control channel.
+The lab retries TCP connect timeouts within its existing bounded setup retry
+policy; handshake timeouts are not retried as connection timeouts.
 When phone replay is enabled, the paired lab offers each captured frame once
 after the encoder accepts it. Encoder backpressure can delay phone replay but
 does not enqueue the same frame repeatedly; replay uses the unscaled capture.

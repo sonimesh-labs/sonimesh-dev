@@ -1,5 +1,7 @@
 package com.sonimesh.opusspike
 
+import com.sonimesh.sender.pairing.PairingConnectTimeoutException
+import java.io.IOException
 import java.net.ConnectException
 
 internal fun <T> connectPairedWithRetry(
@@ -12,7 +14,8 @@ internal fun <T> connectPairedWithRetry(
         check(running()) { "capture stopped before pairing" }
         try {
             return connect()
-        } catch (error: ConnectException) {
+        } catch (error: IOException) {
+            if (error !is ConnectException && error !is PairingConnectTimeoutException) throw error
             if (attempt == 5 || !running()) throw error
             onRetry()
             repeat(20) {

@@ -100,6 +100,9 @@ from bypassing the twelve-failure limit. The delay remains bounded and cancellab
 Each lab TCP connect attempt has a three-second timeout, separate from the
 existing pairing handshake read timeout. This bounds connection attempts to an
 unresponsive address but does not detect an established silent partition.
+The lab retries a TCP connect timeout using the same six-attempt policy as a
+refused connection; a timeout during the TLS or pairing handshake is not treated
+as a TCP connect timeout. Each retry creates a fresh socket and can be cancelled.
 On normal lab shutdown the UDP sender gets up to 2.5 seconds to drain and a
 further 0.5 seconds to exit after cancellation. StopStream is attempted only
 after it exits, with a 2-second reply timeout; the control socket close grace is

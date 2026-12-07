@@ -22,9 +22,10 @@ class PairingSocketTest {
             }
         }
         val address = InetSocketAddress("127.0.0.1", 1234)
-        assertThrows(SocketTimeoutException::class.java) {
+        val error = assertThrows(PairingConnectTimeoutException::class.java) {
             connectPairingSocket(socket, address, 3_000)
         }
+        assertTrue(error.cause is SocketTimeoutException)
         assertEquals(3_000, observedTimeout)
         assertThrows(IllegalArgumentException::class.java) { connectPairingSocket(socket, address, 0) }
         assertThrows(IllegalArgumentException::class.java) { connectPairingSocket(socket, address, 30_001) }

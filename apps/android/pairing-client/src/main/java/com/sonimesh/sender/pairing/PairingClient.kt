@@ -5,6 +5,7 @@ import com.sonimesh.sender.protocol.PairingQr
 import java.io.DataInputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
@@ -205,9 +206,19 @@ object PairingClient {
     private val ROOT_LABEL = "sonimesh pairing media root v1".encodeToByteArray()
 }
 
+/** A TCP connection attempt timed out before the TLS handshake began. */
+class PairingConnectTimeoutException(cause: SocketTimeoutException) :
+    SocketTimeoutException("TCP connection timed out") {
+    init { initCause(cause) }
+}
+
 internal fun connectPairingSocket(socket: Socket, address: InetSocketAddress, timeoutMs: Int) {
     require(timeoutMs in 1..30_000) { "invalid TCP connect timeout" }
-    socket.connect(address, timeoutMs)
+    try {
+        socket.connect(address, timeoutMs)
+    } catch (error: SocketTimeoutException) {
+        throw PairingConnectTimeoutException(error)
+    }
 }
 
 internal fun pairingDerive(prk: ByteArray, label: ByteArray, id: ByteArray, role: Byte?): ByteArray {
