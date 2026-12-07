@@ -192,8 +192,10 @@ In the Android lab activity, paste `INVITATION_HEX` into **Lab invitation payloa
 tap **Apply invitation payload** to fill the SPKI and paired control address.
 The desktop output probe provides **Copy invitation** and **Share invitation**
 beside the displayed payload. Sharing uses the system share API when available
-and otherwise falls back to copying; if both are unavailable, the read-only
-payload can still be selected manually.
+and falls back to copying when the API is missing or rejects the payload, including
+when unsupported by the WebView. A user-cancelled share leaves the existing notice
+unchanged; if copying is also unavailable, the read-only payload can still be
+selected manually.
 The Android lab's **Paste lab invitation** button reads the current clipboard,
 rejects empty or oversized text, and fills the invitation field for review before
 the operator applies it.
@@ -248,10 +250,18 @@ On 2026-11-23, an API 37 x86_64 emulator using the manual SPKI, ADB-reversed
 control, and emulator UDP decoded 154 frames in each session with nonzero PCM
 peaks; this is software evidence, not a physical WLAN, audible playback, or
 latency measurement.
+On 2026-12-07, `PairedCaptureTest#captures_again_after_stopping` passed on the
+API 37 x86_64 `Medium_Phone_API_37.0` AVD against the playback-enabled software
+listener. It completed two separate capture authorizations and paired sessions;
+the listener decoded 154 frames in the first session and 152 in the second,
+with one late packet in the second session and three PLC frames in each. This
+confirms the repeated capture workflow while keeping its timing variation
+visible; it is not physical WLAN, audible-playback, or latency evidence.
 
 To run the whole `PairedCaptureTest` class, pass the class name with the
 invitation and `mediaHost` arguments. Methods that need listener injections are
-skipped when their arguments are absent. `notificationDenialDoesNotStartCapture`
+skipped when their arguments are absent. The soak method also requires
+`-e soakSeconds N` (10 to 86400); it skips in the ordinary suite. `notificationDenialDoesNotStartCapture`
 skips itself once notification permission is granted: on the Android 17 image,
 revoking an already-granted permission kills the app process and ends the
 instrumentation with `Process crashed`, so its denial path needs a permission
@@ -268,6 +278,44 @@ the tone to outlive capture. Both now restart the tone explicitly. Each capture
 test also stops a capture left behind by an earlier failed test instead of
 failing on the missing consent dialog. This is software loopback evidence, not
 physical WLAN or audible-playback evidence.
+On 2026-12-07, the full `opus-spike:connectedDebugAndroidTest` suite executed
+98 tests on the same API 37 AVD with zero failures and 26 skipped cases;
+listener-backed cases and the parameterized soak case were skipped because no
+external arguments were provided. Gradle's terminal summary reports 124 total
+cases because it includes those skipped cases. This is an emulator test result,
+not physical-device evidence.
+On 2026-12-07, the standalone `PairedAudioInteropTest#pairs_starts_sends_opus_and_stops`
+case passed on the same API 37 x86_64 AVD after installing freshly built debug
+and test APKs. The test paired through the ADB-reversed control port, sent the
+synthetic Opus stream, and stopped cleanly against `paired-audio-lab`; this is a
+software loopback check and does not establish MediaProjection capture, physical
+WLAN, audible playback, or end-to-end latency.
+The same day, `PairedCaptureTest#captures_tone_after_pairing_and_stops` also
+passed against the keep-listening fixture. It exercised the interactive capture
+consent path, MediaCodec encoding, ADB-reversed control, emulator UDP, and clean
+stop; the listener reported an average encoded payload of 90 kbps. This remains
+API 37 emulator loopback evidence, not physical-device capture, physical WLAN,
+audible playback, or a latency measurement.
+Also on 2026-12-07, `PairedCaptureTest#keeps_capturing_tone_after_activity_recreation`
+passed on the same AVD. The listener observed 308 accepted packets, 307 decoded
+frames, one late packet, and three PLC frames while the activity was recreated;
+the instrumentation reported a 94 kbps average encoded payload. This confirms
+service-owned capture survives the activity recreation path in the emulator;
+it does not qualify background execution on physical devices or audible output.
+Also on 2026-12-07, `PairedCaptureTest#captures_after_pasted_invitation` passed
+on this AVD against the keep-listening software listener. It accepted the pasted
+invitation, obtained screen-capture consent, encoded the built-in tone, and
+stopped with a confirmed control response; the listener received 167 packets and
+decoded 164 frames with zero rejects and zero resynchronization drops. This is
+emulator loopback evidence only, not physical WLAN, physical-device capture,
+audible playback, or end-to-end latency.
+The same day, the parameterized `keeps_paired_capture_for_requested_soak_duration`
+case passed for 10 seconds after granting the emulator's notification and record
+permissions. Android reported 506 packets during the active interval and a
+94 kbps encoded-payload average; the listener accepted 512 packets and decoded
+512 frames with no gaps, late packets, or resynchronization drops. This is a
+short emulator loopback liveness check, not a long-run drift, power, or physical
+device qualification.
 
 To test the paired media path with controlled UDP impairments on the desktop,
 start the listener and relay in separate terminals from the repository root:
@@ -554,6 +602,16 @@ disconnect instrumentation passed with capture continuing through reconnection.
 A separate paired-session instrumentation observed the preparation status
 before the capturing status and completed normally. These runs do not establish
 physical WLAN reliability or audible playback.
+On 2026-12-07, the test passed on `Medium_Phone_API_37.0` with the playback-enabled
+listener starting at receiver volume zero. The test now restarts its local tone
+after returning from the reconnecting notification and waits for capture signal
+to resume. Android restored the desktop session without a second projection
+consent, advanced capture duration, and continued increasing its media-send
+count. The listener accepted and decoded 162 frames in the reconnected session
+with three PLC frames, one rejected packet, no late packets, and no
+resynchronization drops; its decoded peak was 0.388. This verifies emulator
+session, packet-flow, and non-silent loopback recovery, not audible continuity or
+physical WLAN behavior.
 
 ~~~powershell
 adb shell am instrument -w -e pairingInvitationHex $invitationHex -e mediaHost 10.0.2.2 -e reconnectTest true -e class 'com.sonimesh.opusspike.PairedCaptureTest#reconnects_after_desktop_disconnect_without_restarting_capture' com.sonimesh.opusspike.test/androidx.test.runner.AndroidJUnitRunner
@@ -649,10 +707,79 @@ After extending the test to wait for signal and media, another run on the same
 day passed and the listener decoded 207 frames with a peak of 0.093 before the
 session completed. This is emulator loopback evidence, not physical WLAN or
 audible playback evidence.
+On 2026-12-07, a fresh API 37 x86_64 emulator run reached all 12 automatic
+reconnect sessions and the manual Retry control. Android then reported
+`Desktop receiver is not ready`, which the service uses for a retryable
+StreamStart rejection. The run is recorded as a fixture failure, not as evidence
+that manual retry resumed capture. The listener had consumed all 36 injected
+start rejections, but the captured output does not identify the later rejection
+reason; whether the listener accepted the retry and why it rejected StreamStart
+remain open. A follow-up attempt could not collect emulator logs because ADB
+shell requests timed out while the AVD remained listed as connected.
+On 2026-12-07, the recovery case was repeated after restarting the API 37 AVD,
+clearing logcat, and using a fresh listener on control port 47613 and media port
+39096 with a 3-second initial disconnect delay. Android again exhausted all 12
+automatic reconnect attempts and failed at manual Retry. Its fresh logcat shows
+a second supervisor completing TCP, pairing, and Hello, then receiving three
+`test-injected` StreamStart rejections. The listener log for that same process
+records sessions 1 through 13, consumes all 36 injected rejections in sessions
+2 through 13, and then remains at `READY` without recording a session 14. The
+listener source shares the rejection counter across sessions, so these two
+observations conflict; the failure remains unresolved and is not attributed to
+the Android service or output lifecycle. No code change was made from this
+inconsistent fixture evidence. The follow-up instrumentation logs each Android
+control socket's local and remote endpoint and each StreamStart media session
+and stream identity; the listener logs that same identity with its accepted TCP
+session number. This should distinguish a missing listener accept from a
+different listener process or session without changing retry behavior.
+On the repeated 2026-12-07 run with those correlation logs, listener session 13
+and Android supervisor `[1]` both used media session `91872ecbc0ef562a` for the
+last three injected rejections. Manual retry then opened a new Android TCP socket
+from `10.0.2.16:33406` to `10.0.2.2:47614` and supervisor `[2]` issued three
+rejections for that same media session ID, while the listener remained at
+`READY` after session 13 and recorded no session 14. The exact identity rules out
+a mismatch between the logged media-session IDs, but the source of those replies
+is still unknown. The instrumentation failure remains a fixture failure; no
+recovery behavior change is justified until the TCP endpoint handling the retry
+is identified. A subsequent monitoring attempt was invalid: the local command
+used to extract `INVITATION_HEX` skipped its first hex digit, so the activity
+kept its previously saved `47614` invitation while only port `47615` was
+forwarded. Android then reported connection refused before the recovery case
+started; that attempt provides no additional recovery evidence. With the
+extraction corrected, a further API 37 run on control port 47615 reproduced the
+same 12 reconnects and manual-retry failure. Host TCP sampling observed the
+listener PID owning the established sockets through the automatic sessions, but
+no accepted connection corresponding to Android supervisor `[2]`; Android
+logged a new local socket and received the same three injected rejections. This
+still does not identify which endpoint supplied those replies, so the recovery
+fixture remains unresolved.
+The paired listener now has a focused unit test for this injection schedule:
+the initial stream does not consume a rejection, twelve reconnect sessions
+consume exactly three each, and subsequent starts are no longer rejected by the
+injection. Successfully started streams also emit an explicit
+`StreamStart accepted session N injection_remaining M` line, making the next
+end-to-end rerun distinguish accepted starts from injected or output failures.
 On the same emulator, a later run stopped and restarted the test tone during
 reconnect, observed both signal transitions while the reconnect status remained
 visible, and then successfully retried after exhaustion. Separate normal-signal
 and reconnect tests passed as well.
+The corrected recovery run on 2026-12-07 reached listener session 14, which
+accepted `StreamStart` after all 36 injected rejections were exhausted and entered
+`MEDIA receiving`. The remaining assertion failure was in the Android fixture:
+projection consent moved `LabActivity` to the background, and its lifecycle
+stopped the test tone; the test then checked for resumed signal without starting a
+new source for the newly authorized capture. The recovery test now explicitly
+starts a fresh test tone after the manual retry capture is active before checking
+signal and sent packets. This validates media resumption with an active source;
+it does not claim audible playback or physical-device behavior.
+After installing the rebuilt APKs on `emulator-5580`, the corrected recovery
+test passed on 2026-12-07. The JUnit report was `OK (1 test)`; listener session 14
+accepted the manual `StreamStart`, received 203 packets, decoded 202 frames, and
+reported peak 0.096 with no media gaps, rejected packets, resynchronization drops,
+or decode errors. The Android runner still prints `INSTRUMENTATION_CODE: -1` for
+this successful run, so the JUnit result and listener evidence are the acceptance
+signals. This remains emulator-host loopback evidence, not physical WLAN,
+audible playback, or a production reconnect guarantee.
 
 To repeat the earlier reconnect-through-gate test, start these commands in
 separate terminals from the repository root (leave ADB reverse for port 47610
@@ -1428,15 +1555,62 @@ cargo build -p opus-codec-prototype --bin paired-audio-lab --features playback
 ~~~
 
 The listener process controller is shared in `tools/paired-lab-control`. Run its
-unit tests separately with `cargo +1.98.1 test --locked --manifest-path
+unit tests separately with `cargo +1.88.0 test --locked --manifest-path
 tools/paired-lab-control/Cargo.toml`; the output probe has its own test suite.
 The controller's ignored tests start the real listener on fixed lab ports, so
 run them one at a time after building the listener above.
 `real_listener_starts_and_stops` needs TCP 47612 and UDP 39094 free:
 
 ~~~powershell
-cargo +1.98.1 test --locked --offline --manifest-path tools/paired-lab-control/Cargo.toml real_listener_starts_and_stops -- --ignored
+cargo +1.88.0 test --locked --offline --manifest-path tools/paired-lab-control/Cargo.toml real_listener_starts_and_stops -- --ignored
 ~~~
+
+To verify conflict-free startup when fixed ports are occupied, set either lab
+port to `0`; the listener reports its assigned port and includes the media port
+in the generated invitation. `real_listener_reports_ephemeral_media_and_control_ports`
+checks both reported ports and stop cleanup. It uses the Windows default output
+and does not send media:
+
+~~~powershell
+cargo +1.88.0 test --locked --offline --manifest-path tools/paired-lab-control/Cargo.toml real_listener_reports_ephemeral_media_and_control_ports -- --ignored
+~~~
+
+On 2026-12-07, this test passed with both ports set to `0`; the listener
+published a ready invitation with nonzero assigned ports and cleared the active
+port fields on stop. This verifies the desktop lab process and snapshot path,
+not Android connectivity or audible playback.
+Also on 2026-12-07, an API 37 x86_64 emulator used a playback-enabled listener
+bound with `--control-port 0 --media-port 0`. The invitation reported TCP 4232
+and UDP 55965, and `PairedAudioInteropTest#pairs_starts_sends_opus_and_stops`
+completed with 100 authenticated packets and 100 decoded frames (peak 0.250).
+This verifies dynamic-port invitation and synthetic UDP delivery over the
+emulator-to-host route. A separate `PairedCaptureTest#captures_after_pasted_invitation`
+initially passed its Android UI/service assertions while the listener received no
+media in two attempts. On 2026-12-07, the debug and test APKs were rebuilt and
+reinstalled, then the same interactive test was repeated against a dynamic-port
+listener (TCP 13974, UDP 49388). It passed with the new assertion that the local
+sent-packet counter must advance; the listener accepted and decoded 154 frames
+(peak 0.890) on the first run and 157 (peak 0.097) on the second, with no rejects,
+late packets, or resynchronization drops. The earlier zero-packet result was not
+reproduced; its cause is undetermined. This remains emulator-host loopback
+evidence, not physical WLAN, human listening, or production pairing.
+On 2026-12-07, the same listener path also passed
+`PairedAudioInteropTest#resumes_after_media_pause`: the listener observed an
+intentional 4,004 ms media gap, resumed receiving, decoded all 100 packets, and
+reported six PLC decisions with no rejects, late packets, resynchronization drops,
+or decode errors. This exercises software pause/recovery behavior only; it does
+not establish physical-network recovery or audible continuity.
+The continuous-listener case also passed on the same date: one listener accepted
+two successive sessions, each with 100 authenticated and 100 decoded frames,
+without rejects, late packets, or resynchronization drops. This confirms repeated
+software session setup against one running lab process.
+After adding the sent-packet assertion to the shared Android capture flow,
+the complete instrumentation suite passed on the same AVD on 2026-12-07: the
+authoritative XML report contains 98 tests, zero failures, zero errors, and 26
+skipped cases. Gradle's terminal summary counts the skipped cases in its final
+124-case total. Listener-backed and soak cases requiring external arguments were
+not exercised by this unconfigured suite; the separate recovery run above covers
+the listener-backed manual-retry path.
 
 The probe first looks for `paired-audio-lab.exe` alongside its own executable.
 In debug builds it falls back to `target/debug/paired-audio-lab.exe` in this
@@ -1483,11 +1657,12 @@ with `adb reverse tcp:47610 tcp:47610`, build the playback listener above, then
 run:
 
 ~~~powershell
-cargo +1.98.1 test --locked --offline --manifest-path tools/paired-lab-control/Cargo.toml emulator_capture_updates_real_listener_snapshot -- --ignored
+cargo +1.88.0 test --locked --offline --manifest-path tools/paired-lab-control/Cargo.toml emulator_capture_updates_real_listener_snapshot -- --ignored
 ~~~
 
-The test addresses `emulator-5556`; set `SONIMESH_LAB_ADB_SERIAL` to use another
-emulator instance.
+The test defaults to `emulator-5556`; set `SONIMESH_LAB_ADB_SERIAL` to use
+another emulator instance. It selects the first available non-default CPAL
+output; set `SONIMESH_LAB_OUTPUT_ID` to select a specific non-default endpoint.
 On 2026-11-25 this test observed an active decoded signal and retained decoded
 frame counts after the Android test stopped. It covers the Windows listener,
 snapshot parser and emulator loopback, not the window interaction, audible
@@ -1496,6 +1671,130 @@ On 2026-12-05 it sent `buffer 80` while an API 37 x86_64 emulator session was
 decoding: the session stayed active and kept decoding, and the listener reported
 80 ms during and after the session. That run does not compare playout before and
 after the change or check audible output.
+On 2026-12-07, this integration test passed again on
+`Medium_Phone_API_37.0` using `emulator-5580`. It confirmed a live 80 ms buffer
+change while decoded audio continued, then retained the setting and final media
+observations after the capture ended. This remains emulator loopback evidence;
+it does not establish an audible improvement or physical-network behavior.
+The test now also requests a switch to a non-default output during the same
+decoded session and requires an `applied` acknowledgement followed by more
+decoded media. It starts playback muted at volume zero to avoid sending test
+audio to a physical output. On the 2026-12-07 run this output-switch assertion
+passed as part of the 18-second integration test; it verifies listener control
+and snapshot continuity, not audible output quality.
+The same test also passed on 2026-12-07 with `SONIMESH_LAB_OUTPUT_ID` set to a
+specific non-default Windows endpoint. This exercises the explicit endpoint
+selection path as well as automatic discovery; the listener still runs at
+volume zero and the result remains software decode evidence only.
+
+For a host-paced soak of the same path, use the same emulator setup and run:
+
+~~~powershell
+$env:SONIMESH_LAB_ADB_SERIAL = "emulator-5580"
+$env:SONIMESH_LAB_SOAK_SECONDS = "600"
+$env:SONIMESH_LAB_SOAK_REPORT = ".dev/paired-lab-soak-600s.md"
+cargo +1.88.0 test --locked --offline --manifest-path tools/paired-lab-control/Cargo.toml emulator_soak_reports_playout_drift -- --ignored --nocapture
+~~~
+
+`SONIMESH_LAB_SOAK_SECONDS` sets the capture duration from 10 to 86400 seconds
+(default 300). `SONIMESH_LAB_STARTUP_BUFFER_MS` (default 60) and
+`SONIMESH_LAB_ADAPTIVE=1` select the listener's playout settings, and
+`SONIMESH_LAB_SOAK_VOLUME` sets its starting receiver volume (default 0, so the
+host stays silent while decoding continues). `SONIMESH_LAB_SOAK_REPORT` writes
+the Markdown report to a file; the report is also printed. The harness uses TCP
+47610 and UDP 39094 like the capture test above and needs both free.
+[Testing and measurement](./testing-and-measurement.md) defines the procedure
+and how to read the drift estimate.
+On 2026-12-07, a 120-second fixed-playout run produced
+`.dev/paired-lab-soak-120s.md`: 5,992 Android sends, 5,956 accepted packets,
+5,941 decoded frames, no concealment/late/resynchronization events, and a
+later repeated fixed run replaced that file with a per-status-line occupancy
+table: 5,979 Android sends, 5,974 accepted packets, 5,970 decoded frames, no
+concealment/late/resynchronization events, and an inconclusive +0.27 frames/min
+trend. The earlier fixed result (+4.6 frames/min) and an otherwise similar
+adaptive result (+1.6 frames/min, about +526 ppm, in
+`.dev/paired-lab-soak-120s-adaptive.md`) was close to the prior adaptive run
+(+1.5 frames/min, about +502 ppm). The earlier fixed result (+4.6 frames/min)
+varies more than the repeated adaptive results and may reflect short-run host
+conditions. These samples are useful for exercising the report and controller
+path, but do not establish an adaptive benefit or qualify physical-device drift
+or the documented 8-hour/24-hour gates.
+The same fixed setup also completed a 480-second run in
+`.dev/paired-lab-soak-480s.md`: 23,977 Android sends, 23,983 accepted packets,
+23,971 decoded frames, three concealments, and two late packets. All five
+disturbances occurred during the first roughly 55 seconds; the following 430
+seconds had no new concealment, late, or resynchronization event, a 9–11 frame
+buffer, and an inconclusive +0.04 frames/min trend. This is the longest current
+software sample, still below the 8-hour/24-hour qualification gates.
+The 10-second minimum harness check on 2026-12-07 reported 454 Android sends,
+484 accepted packets, and 481 decoded frames with no PLC, late, or resync events.
+It produced no drift estimate because the clean observation interval was shorter
+than one minute; this validates the short loopback harness path only.
+An independent 60-second fixed-playout rerun on 2026-12-07 wrote
+`.dev/paired-lab-soak-60s-followup.md`: 2,971 Android packets sent, 2,980
+accepted, 2,972 decoded, with zero concealment, late packets, or resynchronization
+drops. The listener observed 62 seconds including startup and shutdown, and its
+buffer remained between 7 and 8 frames after capture began. No drift estimate was
+reported because the clean interval did not meet the 60-second estimator window;
+this confirms repeatable short soak behavior, not a long-run drift qualification.
+Also on 2026-12-07, a 60-second paired capture soak used an OS-assigned control
+port 5171 and media port 64993 through the emulator-host route. Android reported
+2,970 sent packets and a 96 kbps encoded-payload average; the listener accepted
+3,007 packets and decoded 3,006 frames with peak 0.095, zero rejects, zero media
+gaps, zero resynchronization drops, one late packet, and three PLC frames. The
+Android value is sampled by instrumentation while the listener value is its
+final post-drain count, so their observation windows differ. This is dynamic-port
+loopback evidence and remains below the long-run and physical-device gates.
+
+Also on 2026-12-07, `PairedCaptureTest#keeps_paired_capture_for_requested_soak_duration`
+held the interactive Android capture active for 60 seconds on the API 37 AVD.
+Instrumentation observed 2,967 sent packets and a 96 kbps encoded-payload
+average; the listener accepted and decoded 3,010 packets with zero rejects,
+media gaps, late packets, or resynchronization drops, and three PLC frames. The
+sender and listener counters cover slightly different startup/drain windows.
+This validates one-minute emulator capture liveness and stop cleanup, not physical
+device behavior, power, acoustic quality, or long-run drift.
+
+The main Tauri shell also exposes the existing paired lab listener in a separate
+controlled-network panel. It can start and stop `paired-audio-lab`, copy its
+invitation, and send listener-confirmed volume/mute commands for an active lab
+session. During active playback it can request one of the currently listed
+outputs or the system default; the panel follows the listener's pending and
+confirmed switch status. Each explicit endpoint request refreshes the CPAL
+inventory and rejects a device that has disappeared before forwarding the
+command; the system-default request remains available independently. If a
+switch is rejected, the panel keeps the listener's reason visible and refreshes
+the endpoint list so a removed output can be replaced without restarting the
+listener. Each listener start re-enumerates endpoints and uses the saved choice
+when available, falling back to the current system default or first endpoint if
+that choice disappeared; the saved preference remains available if the endpoint
+returns. This process remains a test fixture; production
+receiver, pairing, stream controls, and live diagnostics stay unavailable in the
+shell. The panel remembers its host, ports, startup buffer, playout mode, and
+initial volume in local browser storage so repeated experiments need less setup.
+The panel applies the listener's unicast IPv4 rule before starting: unspecified,
+multicast, and global-broadcast addresses are rejected immediately, while
+loopback remains valid for the ADB-reversed emulator workflow.
+The output-probe entry point applies the same rule to manual and window-open
+auto-start requests, so an invalid saved address cannot launch a listener before
+the operator sees the validation error.
+Malformed or out-of-range saved values fall back to defaults; invitation data is
+not part of these preferences. When a session has observations, the panel can
+copy, share, or download a bounded plain-text evidence file named
+`sonimesh-lab-session-evidence.txt`; the downloaded evidence excludes the lab
+invitation and keeps the same warning that software observations do not confirm
+audible playback.
+On 2026-12-07, the ignored Windows `real_listener_starts_and_stops` integration
+test passed with the playback-enabled listener and the host's default output. It
+verified invitation and selected-port publication, a control-client disconnect,
+listener-confirmed volume/mute/startup-buffer changes, stop cleanup, and a
+subsequent start against an unavailable output failing cleanly. The test sent no
+media packets, so it does not verify audible playback. The companion
+`real_listener_reports_control_port_conflict_and_retries` test also passed,
+confirming the listener reports an occupied control port and starts after that
+port is released. These are host process and output-backend checks, not a
+connected Android-to-Windows audio session.
+
 **Scan and start paired capture** applies a valid scanned invitation and then
 requests the usual recording permission and screen-capture consent. A cancelled
 scan or invalid invitation does not start capture. **Scan lab invitation**
@@ -1509,6 +1808,17 @@ and three PLC decisions. The `PairedCaptureTest#captures_after_scanned_invitatio
 instrumentation required `-e expectedMediaPort 39094` because the invitation,
 rather than the test's initial media-port field, sets the port. This did not
 test camera recognition, physical WLAN, or audible output.
+On 2026-12-07, `PairedCaptureTest#captures_after_scanned_invitation` passed on
+the API 37 x86_64 `Medium_Phone_API_37.0` AVD against `paired-audio-lab` using
+control port 47610 and invitation-selected UDP port 39093. The listener verified
+pairing and decoded 155 frames from 156 accepted packets, with peak 0.096, three
+PLC frames, one late packet, and no decode errors. The companion
+`PairedCaptureTest#captures_when_next_invitation_changes_during_consent` also
+passed: changing the next invitation while system consent was open did not
+replace the pending session; the listener verified the original invitation and
+decoded 155 frames from 155 accepted packets, with peak 0.335 and no late or
+decode-error frames. Both are software loopback results and do not establish
+camera QR recognition, physical WLAN, audible output, or latency.
 For a pasted or shared invitation, **Apply invitation and start paired capture**
 follows the same address option as scanning. By default, a non-loopback control
 address also becomes the UDP destination, while a loopback invitation retains
@@ -1630,17 +1940,27 @@ frames, truncated to 0.1%. Copied and shared evidence repeat the line. It counts
 frames the decoder produced without their packet and does not weigh loudness,
 so it is not a listening-quality measure.
 When observations are available, **Copy session evidence** copies a bounded text
-summary of the displayed status, counters, active-session signal interval, and latest listener lifecycle
-events without including the invitation or audio data. The listener retains the
+summary of the displayed status, confirmed listener control/media ports, counters,
+active-session signal interval, and latest listener lifecycle events without
+including the invitation or audio data. The listener retains the
 latest 32 transitions and bounds each stored event; copied events are shortened
 again to keep the operator report compact. If clipboard access is unavailable,
 the visible metrics and events remain available for manual selection.
 If a listener ends before producing metrics, the same action remains available
 when lifecycle events exist and copies status plus those events so an early
 startup or session failure can still be attached to a local report.
+The desktop shell lab panel also keeps the last reported counters and recent
+listener events visible after stopping, with the same copy action. These values
+may predate the listener's final output and are not described as a post-drain
+report. The panel can also share that bounded evidence through the system share
+API, falling back to copy when the API is missing or rejects the share; canceling
+a share leaves its notice unchanged. While the listener is running, the panel
+displays a QR code and Share invitation action only after it reports its selected
+UDP port; sharing follows the same fallback behavior. The QR and payload use the same
+`SONIMESH-LAB1:<media-port>:<invitation>` format accepted by the Android lab.
 **Share session evidence** sends the same bounded summary through the browser
-share API when the Tauri web view exposes it, and otherwise copies it to the
-clipboard. A cancelled share leaves the current notice unchanged; neither path
+share API when the Tauri web view exposes it, and copies it to the clipboard when
+the API is missing or rejects the request. A cancelled share leaves the current notice unchanged; neither path
 includes the invitation or audio data. When no lifecycle events have arrived,
 the evidence omits the empty event section.
 For adaptive playout the observations also show the current target and range,
