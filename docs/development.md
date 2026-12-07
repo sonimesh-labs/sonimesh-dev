@@ -1482,6 +1482,18 @@ when the platforms packages are present.
 
 ### Windows desktop output probe
 
+For a local controlled-network experiment using the main desktop window, run
+`tools/build-controlled-lab.ps1` from PowerShell on Windows. It builds the web
+assets, release desktop shell, playback-enabled release lab listener, and the
+Android lab debug APK; a new directory under `target/controlled-lab/` contains
+the two adjacent Windows executables, APK, and setup notes. It never publishes
+the files. Install the APK on the test device, start the desktop executable,
+and use the paired lab panel. The build needs the toolchains above, WebView2,
+installed desktop npm dependencies, and an Android SDK. CMake 4 requires the
+`CMAKE_POLICY_VERSION_MINIMUM=3.5` setting described above. This is not a
+signed installer or a public beta: the listener uses a public lab identity and
+the main production pairing and receiver are not connected.
+
 The isolated Tauri prototype displays the Windows output endpoints and default
 formats returned by the CPAL adapter, and can play a short test tone after the
 operator selects an endpoint. It can manage the separate lab listener but does

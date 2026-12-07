@@ -42,6 +42,10 @@ fixed lab invitation to production pairing.
 The experimental child-process controller is a separate tool library shared by
 desktop hosts. It manages only the lab listener and its status; it does not add
 Tauri or a production receiver to the shared core crates.
+The Windows controlled-lab build script may assemble the main desktop shell,
+playback-enabled listener, and Android debug lab APK in one local directory.
+This is a developer experiment with the public lab identity, not a signed
+installer, production receiver, or release artifact.
 
 The repository enforces the current direct Rust dependency graph with
 `tools/check_workspace_boundaries.py`, which reads `cargo metadata --no-deps`.
