@@ -588,6 +588,15 @@ const MEDIA_IDLE: Duration = Duration::from_secs(2);
 type Receiver = UdpReceiverPipeline<ObservedDecoder, JITTER_FRAMES, 1_148, SAMPLES>;
 type PreparedReceiver = (Receiver, RealtimePcmConsumer<SAMPLES>, Arc<StreamCounters>);
 
+fn take_injected_start_rejection(disconnect_injected: bool, rejected_starts: &mut u8) -> bool {
+    if disconnect_injected && *rejected_starts > 0 {
+        *rejected_starts -= 1;
+        true
+    } else {
+        false
+    }
+}
+
 fn start_prepared<T, E>(
     pending: &mut Option<(MediaStreamIdentity, T)>,
     identity: MediaStreamIdentity,
@@ -1587,11 +1596,12 @@ fn receive_audio<S: std::io::Read + std::io::Write>(
                 let reply = match action {
                     ControlStreamAction::Start { token, request } => {
                         lab_println!(
-                            "RESULT StreamStart session {session_number} injection_remaining {}",
+                            "RESULT StreamStart session {session_number} identity={:016x}/{} injection_remaining {}",
+                            request.identity.session_id,
+                            request.identity.stream_id,
                             *rejected_starts
                         );
-                        if *disconnect_injected && *rejected_starts > 0 {
-                            *rejected_starts -= 1;
+                        if take_injected_start_rejection(*disconnect_injected, rejected_starts) {
                             coordinator.abort_pending(token)?;
                             lab_println!(
                                 "RESULT injected start rejection remaining {rejected_starts}"
@@ -1728,6 +1738,10 @@ fn receive_audio<S: std::io::Read + std::io::Write>(
                                 .signal_status
                                 .then(|| Instant::now() + Duration::from_secs(1));
                             lab_println!("RESULT receiver started session {session_number}");
+                            lab_println!(
+                                "RESULT StreamStart accepted session {session_number} injection_remaining {}",
+                                *rejected_starts
+                            );
                             ControlReply::stream_status(
                                 request.identity,
                                 StreamState::Streaming,
@@ -1958,6 +1972,35 @@ mod tests {
         AudioOutput, OutputConfig, OutputDeviceId, OutputDeviceInfo, OutputError, OutputHealth,
         RenderSource, SampleFormat,
     };
+
+    #[test]
+    fn injected_start_rejections_exhaust_after_twelve_three_attempt_sessions() {
+        let mut remaining = 36;
+        let mut disconnect_injected = false;
+
+        assert!(!take_injected_start_rejection(
+            disconnect_injected,
+            &mut remaining,
+        ));
+        assert_eq!(remaining, 36);
+
+        disconnect_injected = true;
+        for _ in 0..12 {
+            for _ in 0..3 {
+                assert!(take_injected_start_rejection(
+                    disconnect_injected,
+                    &mut remaining,
+                ));
+            }
+        }
+
+        assert_eq!(remaining, 0);
+        assert!(!take_injected_start_rejection(
+            disconnect_injected,
+            &mut remaining,
+        ));
+        assert_eq!(remaining, 0);
+    }
 
     #[test]
     #[allow(clippy::too_many_lines)] // Runs control, protected UDP, native decoding, and stop in one fixture.
