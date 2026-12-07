@@ -97,6 +97,9 @@ For the controlled lab's reconnect loop, a session must stay established for ten
 seconds to clear the consecutive-failure count. A shorter session that ends
 unexpectedly counts as another failure, preventing rapid connection flapping
 from bypassing the twelve-failure limit. The delay remains bounded and cancellable.
+Each lab TCP connect attempt has a three-second timeout, separate from the
+existing pairing handshake read timeout. This bounds connection attempts to an
+unresponsive address but does not detect an established silent partition.
 On normal lab shutdown the UDP sender gets up to 2.5 seconds to drain and a
 further 0.5 seconds to exit after cancellation. StopStream is attempted only
 after it exits, with a 2-second reply timeout; the control socket close grace is

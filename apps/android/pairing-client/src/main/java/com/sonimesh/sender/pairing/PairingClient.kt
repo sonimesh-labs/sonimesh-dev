@@ -120,7 +120,11 @@ object PairingClient {
     fun connect(payload: ByteArray): PairedConnection = connect(payload, Socket())
 
     /** Takes ownership of [raw], which may be closed by the caller to cancel setup. */
-    fun connect(payload: ByteArray, raw: Socket): PairedConnection {
+    fun connect(payload: ByteArray, raw: Socket): PairedConnection =
+        connect(payload, raw, TIMEOUT_MS)
+
+    /** Uses a separate bounded TCP connect timeout; handshake reads retain their timeout. */
+    fun connect(payload: ByteArray, raw: Socket, connectTimeoutMs: Int): PairedConnection {
         val invitation = try {
             PairingQr.decode(payload)
         } catch (error: Throwable) {
@@ -131,7 +135,9 @@ object PairingClient {
             val context = SSLContext.getInstance("TLS", Conscrypt.newProvider()).apply {
                 init(null, arrayOf(ExactSpkiTrustManager(invitation.desktopTlsSpki)), null)
             }
-            raw.connect(InetSocketAddress(invitation.controlHost, invitation.controlPort), TIMEOUT_MS)
+            connectPairingSocket(
+                raw, InetSocketAddress(invitation.controlHost, invitation.controlPort), connectTimeoutMs,
+            )
             raw.soTimeout = TIMEOUT_MS
             val socket = context.socketFactory.createSocket(
                 raw, invitation.controlHost, invitation.controlPort, true,
@@ -197,6 +203,11 @@ object PairingClient {
     private const val EXPORTER_LABEL = "EXPORTER-SoniMesh Pairing v1"
     private val PROOF_LABEL = "sonimesh pairing proof v1".encodeToByteArray()
     private val ROOT_LABEL = "sonimesh pairing media root v1".encodeToByteArray()
+}
+
+internal fun connectPairingSocket(socket: Socket, address: InetSocketAddress, timeoutMs: Int) {
+    require(timeoutMs in 1..30_000) { "invalid TCP connect timeout" }
+    socket.connect(address, timeoutMs)
 }
 
 internal fun pairingDerive(prk: ByteArray, label: ByteArray, id: ByteArray, role: Byte?): ByteArray {

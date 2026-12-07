@@ -234,7 +234,7 @@ internal class PairedSessionSupervisor(
             Log.i(TAG, "paired[$traceId] control connection attempt $connectAttempt")
             val raw = java.net.Socket()
             check(setupSocket.track(raw)) { "capture stopped before pairing" }
-            PairingClient.connect(invitation, raw).also {
+            PairingClient.connect(invitation, raw, CONNECT_TIMEOUT_MS).also {
                 Log.i(TAG, "paired[$traceId] connected remote=${it.socket.remoteSocketAddress}")
             }
         }
@@ -295,6 +295,7 @@ internal class PairedSessionSupervisor(
         const val MAX_RECONNECT_ATTEMPTS = 12
         const val MAX_RECONNECT_DELAY_MS = 4_000L
         const val CONTROL_POLL_TIMEOUT_MS = 250
+        const val CONNECT_TIMEOUT_MS = 3_000
         const val SENDER_DRAIN_TIMEOUT_MS = 2_500L
         const val SENDER_EXIT_TIMEOUT_MS = 500L
         const val STOP_SOCKET_CLOSE_GRACE_MS = 6_000L

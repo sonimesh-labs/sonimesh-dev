@@ -125,6 +125,10 @@ port, or pin after importing an invitation selects the manual fixture for the ne
 capture. The lab displays that change when capture starts so the operator can
 identify the setup in use. Hexadecimal letter case alone does not change the pin
 or replace the imported invitation.
+The Android paired lab bounds each TCP connection attempt to three seconds so
+an unreachable desktop does not hold a reconnect attempt for the pairing
+client's longer handshake timeout. TLS and pairing reads retain their separate
+timeout; this does not detect a silently stalled established control channel.
 The paired lab starts its playout buffer only when a frame enters the jitter
 buffer; an authenticated frame that is late or otherwise not queued does not
 consume the startup wait for a later playable frame.
