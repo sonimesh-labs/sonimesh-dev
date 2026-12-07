@@ -197,6 +197,10 @@ payload can still be selected manually.
 The Android lab's **Paste lab invitation** button reads the current clipboard,
 rejects empty or oversized text, and fills the invitation field for review before
 the operator applies it.
+For a direct flow, **Paste invitation and start paired capture** validates the
+clipboard payload, applies its control settings and optional UDP address, then
+uses the same capture permission and start flow as the scan-and-start action.
+Invalid clipboard contents leave capture stopped.
 It also accepts a shared `text/plain` invitation from the Android share sheet and
 fills the same field without starting capture automatically. An edited or cleared
 invitation remains unchanged when the activity is recreated. Both paths reject

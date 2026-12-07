@@ -457,6 +457,10 @@ class LabActivity : Activity() {
             setOnClickListener { pasteInvitation() }
         })
         layout.addView(Button(this).apply {
+            text = "Paste invitation and start paired capture"
+            setOnClickListener { pasteInvitation(startAfterApply = true) }
+        })
+        layout.addView(Button(this).apply {
             text = "Apply invitation payload"
             setOnClickListener { applyInvitation() }
         })
@@ -761,13 +765,21 @@ class LabActivity : Activity() {
         startActivityForResult(options.createScanIntent(this), if (startAfterScan) 4 else 3)
     }
 
-    private fun pasteInvitation() {
+    private fun pasteInvitation(startAfterApply: Boolean = false) {
+        if (startAfterApply && !LabStatus.captureAdmission.canBegin()) {
+            showCaptureBusy()
+            return
+        }
         val text = getSystemService(ClipboardManager::class.java).primaryClip
             ?.takeIf { it.itemCount > 0 }
             ?.getItemAt(0)
             ?.coerceToText(this)
             ?.toString()
-        setInvitationText(text, "Invitation pasted. Apply it to continue.", "Copy the lab invitation first.")
+        if (setInvitationText(text, "Invitation pasted. Apply it to continue.", "Copy the lab invitation first.") && startAfterApply) {
+            if (applyInvitation(useAddressForUdp = invitationUsesUdpAddress.isChecked)) {
+                startCapture(true, paired = true)
+            }
+        }
     }
 
     private fun handleIncomingInvitation(source: Intent?) {
@@ -779,17 +791,22 @@ class LabActivity : Activity() {
         )
     }
 
-    private fun setInvitationText(value: String?, successMessage: String, emptyMessage: String) {
+    private fun setInvitationText(value: String?, successMessage: String, emptyMessage: String): Boolean {
         val text = value?.trim()
         when {
-            text.isNullOrEmpty() -> showSetupFeedback(emptyMessage)
+            text.isNullOrEmpty() -> {
+                showSetupFeedback(emptyMessage)
+                return false
+            }
             else -> {
                 try {
                     parseLabInvitationText(text).payload.fill(0)
                     invitation.setText(text)
                     showSetupFeedback(successMessage)
+                    return true
                 } catch (_: IllegalArgumentException) {
                     showSetupFeedback("Paste a valid lab invitation payload.")
+                    return false
                 }
             }
         }

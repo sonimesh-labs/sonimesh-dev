@@ -50,6 +50,33 @@ class LabPairingTest {
     }
 
     @Test
+    fun paste_and_start_applies_valid_invitation_and_rejects_invalid_clipboard() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val clipboard = instrumentation.targetContext.getSystemService(ClipboardManager::class.java)
+        try {
+            ActivityScenario.launch(LabActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    val root = activity.window.decorView
+                    clipboard.setPrimaryClip(ClipData.newPlainText("invitation", "not an invitation"))
+                    requireNotNull(findButton(root, "Paste invitation and start paired capture")).performClick()
+                    assertTrue(hasText(root, "Status: Paste a valid lab invitation payload."))
+                    assertTrue(LabStatus.captureAdmission.canBegin())
+
+                    val payload = labHex(labInvitation("AB".repeat(32), "192.168.1.7"))
+                    clipboard.setPrimaryClip(ClipData.newPlainText("invitation", payload))
+                    requireNotNull(findButton(root, "Paste invitation and start paired capture")).performClick()
+
+                    assertEquals("192.168.1.7", requireNotNull(findField(root, "Paired control IPv4 address")).text.toString())
+                    assertEquals("192.168.1.7", requireNotNull(findField(root, "Desktop IPv4 address for UDP")).text.toString())
+                    assertTrue(!LabStatus.captureAdmission.canBegin())
+                }
+            }
+        } finally {
+            instrumentation.runOnMainSync { LabStatus.captureAdmission.launchFailed() }
+        }
+    }
+
+    @Test
     fun edited_shared_invitation_survives_activity_recreation() {
         val payload = labHex(labInvitation("AB".repeat(32)))
         val replacement = labHex(labInvitation("CD".repeat(32)))
