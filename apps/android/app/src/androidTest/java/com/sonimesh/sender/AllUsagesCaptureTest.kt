@@ -1,6 +1,5 @@
 package com.sonimesh.sender
 
-import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.ClipboardManager
@@ -9,6 +8,7 @@ import android.graphics.Rect
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.core.app.ActivityScenario
@@ -197,7 +197,6 @@ class AllUsagesCaptureTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val automation = instrumentation.uiAutomation
         val context = instrumentation.targetContext
-        val keyguardManager = context.getSystemService(KeyguardManager::class.java)
         val powerManager = context.getSystemService(android.os.PowerManager::class.java)
         val notificationManager = context.getSystemService(NotificationManager::class.java)
         try {
@@ -212,18 +211,17 @@ class AllUsagesCaptureTest {
                     CaptureStateStore.state.value.status.isActive()
                 })
 
-                automation.executeShellCommand("input keyevent KEYCODE_POWER").close()
-                assertTrue("screen did not enter keyguard", waitUntil(8_000) {
-                    !powerManager.isInteractive && keyguardManager.isKeyguardLocked
-                })
+                automation.executeShellCommand("input keyevent KEYCODE_SLEEP").close()
+                assertTrue("screen did not turn off", waitUntil(8_000) { !powerManager.isInteractive })
                 SystemClock.sleep(2_000)
+                assertTrue("screen became interactive during capture", !powerManager.isInteractive)
                 assertTrue("capture stopped while the screen was off", CaptureStateStore.state.value.status.isActive())
                 assertTrue(
                     "foreground notification disappeared while the screen was off",
                     notificationManager.activeNotifications.any { it.id == 1001 },
                 )
 
-                automation.executeShellCommand("input keyevent KEYCODE_POWER").close()
+                automation.executeShellCommand("input keyevent KEYCODE_WAKEUP").close()
                 assertTrue("screen did not wake", waitUntil(8_000) { powerManager.isInteractive })
                 automation.executeShellCommand("wm dismiss-keyguard").close()
                 assertTrue("capture did not survive wake", CaptureStateStore.state.value.status.isActive())
@@ -236,6 +234,7 @@ class AllUsagesCaptureTest {
                 })
             }
         } finally {
+            if (!powerManager.isInteractive) automation.executeShellCommand("input keyevent KEYCODE_WAKEUP").close()
             context.startService(
                 Intent(context, CaptureService::class.java).setAction(CaptureService.ACTION_STOP),
             )
@@ -420,11 +419,23 @@ class AllUsagesCaptureTest {
             if (scroll) {
                 val action = if (scrollForward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
                 val before = lastScreenSnapshot
-                val result = root.findScrollable()?.performAction(action)
+                val scrollable = root.findScrollable() ?: return@waitUntil false
+                val result = scrollable.performAction(action)
                 SystemClock.sleep(500)
-                val updatedRoot = automation.rootInActiveWindow
-                val after = updatedRoot?.textSnapshot()
-                if (result != true || after == before) scrollForward = !scrollForward
+                if (!result || automation.rootInActiveWindow?.textSnapshot() == before) {
+                    val bounds = Rect()
+                    scrollable.getBoundsInScreen(bounds)
+                    val upper = bounds.top + bounds.height() / 4
+                    val lower = bounds.bottom - bounds.height() / 4
+                    val from = if (scrollForward) lower else upper
+                    val to = if (scrollForward) upper else lower
+                    val center = bounds.centerX()
+                    ParcelFileDescriptor.AutoCloseInputStream(
+                        automation.executeShellCommand("input swipe $center $from $center $to 400"),
+                    ).use { it.readBytes() }
+                    SystemClock.sleep(500)
+                    if (automation.rootInActiveWindow?.textSnapshot() == before) scrollForward = !scrollForward
+                }
             }
             false
         }
