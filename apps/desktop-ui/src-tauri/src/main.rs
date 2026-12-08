@@ -682,8 +682,20 @@ fn main() {
             desktop_lab_switch_output,
             desktop_lab_hosts
         ])
-        .run(tauri::generate_context!())
-        .expect("failed to run SoniMesh desktop shell");
+        .build(tauri::generate_context!())
+        .expect("failed to build SoniMesh desktop shell")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                use tauri::Manager;
+
+                // Tauri exits the process without dropping managed state.
+                if let Some(state) = app.try_state::<Mutex<ShellState>>() {
+                    if let Ok(mut state) = state.lock() {
+                        state.lab.stop();
+                    }
+                }
+            }
+        });
 }
 
 #[cfg(test)]
