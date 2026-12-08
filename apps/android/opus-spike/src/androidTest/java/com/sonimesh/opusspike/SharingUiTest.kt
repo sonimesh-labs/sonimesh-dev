@@ -13,7 +13,9 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
 import android.view.ViewGroup
+import android.view.inspector.WindowInspector
 import android.widget.Button
+import android.widget.Switch
 import android.widget.TextView
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
@@ -173,6 +175,40 @@ class SharingUiTest {
                 LabStatus.publish("Capture start cancelled.")
                 assertTrue(visibleText(activity, "Start sharing"))
                 assertTrue(LabStatus.captureAdmission.canBegin())
+            }
+        }
+    }
+
+    @Test fun openHelpTracksSessionChangesAndSavesPhonePlaybackOnlyWhenIdle() {
+        ActivityScenario.launch(SharingActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.applyScannedInvitation(invitation())
+                LabStatus.serviceStarted(LabCaptureUsage.All, OpusBitrate.STANDARD, LabTransport.PairedUdp, destination = "192.168.1.7")
+                LabStatus.publish("Capturing audio and sending to desktop.")
+                findButton(activity, activity.getString(R.string.help_action)).performClick()
+                val dialogRoot = WindowInspector.getGlobalWindowViews().first { root ->
+                    views(root).any { it is Switch && it.text.toString() == activity.getString(R.string.phone_audio) }
+                }
+                val toggle = views(dialogRoot).filterIsInstance<Switch>().first()
+                assertFalse(toggle.isEnabled)
+                assertFalse(toggle.isChecked)
+                LabStatus.serviceFinished()
+                LabStatus.publish("Capture stopped.")
+                assertTrue(toggle.isEnabled)
+                toggle.performClick()
+                assertTrue(toggle.isChecked)
+                assertTrue(activity.getSharedPreferences("SharingActivity", Context.MODE_PRIVATE).getBoolean("labPhoneAudio", false))
+                assertTrue(LabStatus.captureAdmission.canBegin())
+                assertNull(LabStatus.captureUsage)
+                assertTrue(LabStatus.captureAdmission.begin(needsPermission = false, needsNotification = false))
+                LabStatus.publish("Idle")
+                assertFalse(toggle.isEnabled)
+                assertTrue(toggle.isChecked)
+                LabStatus.captureAdmission.launchFailed()
+                LabStatus.publish("Capture start cancelled.")
+                assertTrue(toggle.isEnabled)
+                assertTrue(toggle.isChecked)
+                views(dialogRoot).filterIsInstance<Button>().first { it.text.toString() == activity.getString(R.string.close) }.performClick()
             }
         }
     }

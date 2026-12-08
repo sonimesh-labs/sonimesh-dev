@@ -435,6 +435,7 @@ open class LabActivity : Activity() {
             setOnCheckedChangeListener { _, checked ->
                 pendingPhoneAudio = checked
                 labPreferences.edit().putBoolean(PREF_PHONE_AUDIO, checked).apply()
+                renderSharing()
             }
         }
         layout.addView(phoneAudioSwitch)
@@ -591,7 +592,7 @@ open class LabActivity : Activity() {
                 onScan = { chooseComputer() },
                 onPaste = { pasteSharingInvitation() },
                 onTools = { showDeveloperTools(true) },
-                onPhoneAudio = { phoneAudioSwitch.isChecked = it },
+                onPhoneAudio = { if (LabStatus.captureAdmission.canBegin()) phoneAudioSwitch.isChecked = it },
                 onUnmute = {
                     startService(Intent(this, LabCaptureService::class.java)
                         .setAction(LabCaptureService.ACTION_SET_MUTED).putExtra(LabCaptureService.EXTRA_MUTED, false))

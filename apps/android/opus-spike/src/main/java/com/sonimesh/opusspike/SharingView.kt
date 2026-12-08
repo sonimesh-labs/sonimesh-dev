@@ -87,6 +87,8 @@ internal class SharingView(
     }
     private var phoneAudio = false
     private var active = false
+    private var helpPhoneAudio: Switch? = null
+    private var updatingPhoneAudio = false
     private var renderedPhase: SharingPhase? = null
 
     init {
@@ -149,6 +151,12 @@ internal class SharingView(
     fun render(phase: SharingPhase, hasInvitation: Boolean, address: String, rawMessage: String, busy: Boolean, mutedSending: Boolean, phonePlayback: Boolean) {
         active = busy
         phoneAudio = phonePlayback
+        helpPhoneAudio?.let { toggle ->
+            updatingPhoneAudio = true
+            toggle.isChecked = phoneAudio
+            toggle.isEnabled = !active
+            updatingPhoneAudio = false
+        }
         val texts = when (phase) {
             SharingPhase.Welcome -> R.string.welcome_title to R.string.welcome_detail
             SharingPhase.Ready -> R.string.ready_title to R.string.ready_detail
@@ -208,12 +216,18 @@ internal class SharingView(
             setPadding(dp(24), dp(10), dp(24), dp(16))
             addView(label(activity.getString(R.string.help_detail), 14, muted))
             addView(Switch(builder.context).apply {
+                helpPhoneAudio = this
                 setText(R.string.phone_audio)
                 setTextColor(ink)
                 minHeight = dp(56)
                 isChecked = phoneAudio
                 isEnabled = !active
-                setOnCheckedChangeListener { _, checked -> phoneAudio = checked; onPhoneAudio(checked) }
+                setOnCheckedChangeListener { _, checked ->
+                    if (!updatingPhoneAudio && !active) {
+                        phoneAudio = checked
+                        onPhoneAudio(checked)
+                    }
+                }
             }, full(16))
             addView(label(activity.getString(R.string.phone_audio_hint), 12, muted))
         }
@@ -221,6 +235,7 @@ internal class SharingView(
             .setView(ScrollView(builder.context).apply { addView(contents) })
             .setPositiveButton(R.string.close, null)
             .create()
+        dialog.setOnDismissListener { helpPhoneAudio = null }
         contents.addView(button(R.string.developer_tools, false) { dialog.dismiss(); onTools() }, full(16))
         dialog.show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(accent)
