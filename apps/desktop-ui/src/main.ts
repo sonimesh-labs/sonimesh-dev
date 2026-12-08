@@ -1,6 +1,10 @@
 import { createApp } from 'vue'
 
 import App from './App.vue'
-import './styles.css'
+import './receiver.css'
 
-createApp(App).mount('#app')
+if (new URLSearchParams(window.location.search).get('tools') === '1') {
+  void import('./DeveloperApp.vue').then(({ default: DeveloperApp }) => createApp(DeveloperApp).mount('#app'))
+} else {
+  createApp(App).mount('#app')
+}

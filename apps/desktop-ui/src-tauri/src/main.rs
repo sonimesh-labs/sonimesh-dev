@@ -355,7 +355,8 @@ fn desktop_lab_start(
         devices,
     )?;
     state.selected_output_id = selected_output_id;
-    let output_id = state.selected_output_id.clone();
+    // Preserve the Windows-default policy instead of pinning its current endpoint.
+    let output_id = preferred_output_id.and(state.selected_output_id.clone());
     state
         .lab
         .start(

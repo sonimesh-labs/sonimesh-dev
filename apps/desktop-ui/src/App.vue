@@ -1,107 +1,259 @@
 <script setup lang="ts">
-import { Activity, AudioLines, RefreshCw, SlidersHorizontal } from '@lucide/vue'
-
-import DiagnosticsPanel from './components/DiagnosticsPanel.vue'
-import LabPanel from './components/LabPanel.vue'
-import OutputPanel from './components/OutputPanel.vue'
-import PairingPanel from './components/PairingPanel.vue'
-import RepliesPanel from './components/RepliesPanel.vue'
-import SessionPanel from './components/SessionPanel.vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import QRCode from 'qrcode'
+import DeviceIcon from './components/DeviceIcon.vue'
 import { useDesktopState } from './useDesktopState'
+import { invitationPayload, receiverState } from './receiver-state'
+import { validateUnicastIpv4 } from './ipv4'
+import type { LabSnapshot } from './types'
 
-const { busy, createPairing, error, expirePairing, labControl, labHosts, labHostsBusy, labHostsError, labStart, labStop, labSwitchOutput, outputTestStatus, refresh, refreshLabHosts, refreshing, refreshOutputDevices, refreshingDevices, resetPreview, revokePairing, selectOutput, setGain, setJitterMode, setMuted, simulateCommandRejection, simulateConnectionLost, simulateMetricsBurst, simulateOutputLost, simulateOutputRestored, simulatePairingConsumed, simulateReconnected, simulateSessionExpired, snapshot, start, stop, testOutput, exportDiagnostics } = useDesktopState()
+const { snapshot, busy, snapshotError: error, controlError, outputInventoryError, refresh, refreshOutputDevices, selectOutput, testOutput, outputTestStatus,
+  labHosts, labHostsBusy, labHostsError, refreshLabHosts, labStart, labStop, labControl, labSwitchOutput } = useDesktopState()
+const host = ref('')
+const preparing = ref(false)
+const attempted = ref(false)
+const help = ref(false)
+const connectionOptions = ref(false)
+const copyMessage = ref('')
+const qr = ref<string | null>(null)
+const qrFailed = ref(false)
+const volumeDraft = ref<number | null>(null)
+const previewState = ref('waiting')
+const previewVolume = ref(60)
+const previewMuted = ref(false)
+const previewOutput = ref('')
+let disposed = false
+onBeforeUnmount(() => { disposed = true })
+const preview = computed(() => snapshot.value?.previewAdapter === true)
+const available = computed(() => preview.value || snapshot.value?.capabilities?.lab === true)
+const previewLab = computed<LabSnapshot>(() => ({
+  running: previewState.value !== 'stopped', status: 'Preview', invitation: null,
+  sessionActive: ['receiving', 'interrupted', 'output'].includes(previewState.value),
+  volume: previewVolume.value, muted: previewMuted.value, outputId: previewOutput.value || null,
+  metrics: { packets: '0', rejected: '0', decoded: '0', peak: '0', plc: '0', decodeErrors: '0', buffered: '0',
+    output: previewState.value === 'output' ? 'recovering' : 'active',
+    media: previewState.value === 'interrupted' ? 'interrupted' : previewState.value === 'receiving' ? 'receiving' : 'waiting' },
+}))
+const lab = computed(() => preview.value ? previewLab.value : snapshot.value?.lab ?? { running: false, status: 'Stopped', invitation: null })
+const state = computed(() => receiverState(lab.value, Boolean(error.value)))
+const working = computed(() => busy.value || preparing.value)
+const hostValid = computed(() => validateUnicastIpv4(host.value) === null && !host.value.startsWith('127.'))
+const payload = computed(() => error.value ? null : invitationPayload(lab.value))
+const volume = computed(() => volumeDraft.value ?? lab.value.volume ?? 60)
+const outputValue = computed(() => {
+  if (preview.value) return previewOutput.value
+  if (lab.value.running) return lab.value.outputId ?? ''
+  return snapshot.value?.output.followsSystemDefault ? '' : snapshot.value?.selectedOutputId ?? ''
+})
+const actualOutput = computed(() => {
+  const id = outputValue.value
+  const devices = snapshot.value?.outputDevices ?? []
+  if (lab.value.running && !id) return 'Following Windows default output'
+  return devices.find(device => device.id === (lab.value.running ? id : snapshot.value?.selectedOutputId))?.label
+    ?? (id ? 'Selected output unavailable' : 'No output connected')
+})
+const switchMessage = computed(() => {
+  const status = lab.value.outputSwitch?.status
+  if (status === 'pending') return 'Switching output…'
+  if (status === 'unavailable') return 'That output is unavailable. Your previous output is still selected.'
+  if (status === 'restored') return 'The previous output was restored.'
+  if (status === 'recovering') return 'Reconnecting the selected output…'
+  if (status && status !== 'applied') return 'Output change did not complete. Try again.'
+  return ''
+})
+
+watch(payload, async (value, _previous, onCleanup) => {
+  let cancelled = false
+  onCleanup(() => { cancelled = true })
+  qr.value = null
+  qrFailed.value = false
+  copyMessage.value = ''
+  if (!value) return
+  try {
+    const svg = await QRCode.toString(value.toUpperCase(), { type: 'svg', errorCorrectionLevel: 'M', margin: 4 })
+    if (!cancelled) qr.value = `data:image/svg+xml,${encodeURIComponent(svg)}`
+  } catch { if (!cancelled) qrFailed.value = true }
+}, { immediate: true })
+
+async function prepare() {
+  if (working.value || !available.value) return
+  if (preview.value) { previewState.value = 'waiting'; return }
+  preparing.value = true
+  try {
+    if (!host.value) {
+      await refreshLabHosts()
+      if (disposed) return
+      if (labHosts.value.length !== 1) { connectionOptions.value = true; return }
+      host.value = labHosts.value[0]!
+    }
+    if (!hostValid.value) { connectionOptions.value = true; return }
+    await labStart({ host: host.value, startupBufferMs: 60, adaptive: false, mediaPort: 0, controlPort: 0, initialVolume: 60 })
+    if (lab.value.running) connectionOptions.value = false
+  } finally { preparing.value = false }
+}
+
+watch(snapshot, (next) => {
+  if (!next || next.previewAdapter || attempted.value) return
+  attempted.value = true
+  if (next.capabilities?.lab && !next.lab?.running && (!next.lab || next.lab.status === 'Stopped') && next.outputDevices.length) void prepare()
+})
+
+async function disconnect() {
+  if (preview.value) { previewState.value = 'stopped'; return }
+  await labStop()
+}
+async function changeOutput(event: Event) {
+  const id = (event.target as HTMLSelectElement).value || null
+  if (preview.value) { previewOutput.value = id ?? ''; return }
+  if (lab.value.sessionActive) await labSwitchOutput(id)
+  else {
+    const restart = lab.value.running
+    if (restart) {
+      await labStop()
+      if (lab.value.running || controlError.value) return
+    }
+    await selectOutput(id)
+    if (restart && !controlError.value) await prepare()
+  }
+}
+async function changeAddress() {
+  if (lab.value.running) await labStop()
+  if (!lab.value.running) { connectionOptions.value = true; await refreshLabHosts() }
+}
+async function changeVolume(event: Event) {
+  const value = Number((event.target as HTMLInputElement).value)
+  volumeDraft.value = null
+  if (preview.value) { previewVolume.value = value; return }
+  await labControl(value, null)
+}
+async function toggleMute() {
+  if (preview.value) { previewMuted.value = !previewMuted.value; return }
+  await labControl(null, !lab.value.muted)
+}
+async function copyInvitation() {
+  if (!payload.value) return
+  try { await navigator.clipboard.writeText(payload.value); copyMessage.value = 'Invitation copied. Paste it in SoniMesh on your phone.' }
+  catch { copyMessage.value = 'Copy unavailable. Select the invitation below.' }
+}
 </script>
 
 <template>
-  <main class="app-shell">
-    <aside class="sidebar">
-      <div class="brand-block">
-        <span class="brand-mark"><AudioLines :size="20" aria-hidden="true" /></span>
-        <div>
-          <strong>SoniMesh</strong>
-          <span>Local audio bridge</span>
-        </div>
+  <main class="receiver-shell">
+    <header class="receiver-header">
+      <div class="receiver-brand"><span class="brand-symbol"><DeviceIcon name="headphones" :size="21" /></span><strong>SoniMesh</strong></div>
+      <span class="build-label">{{ preview ? 'Interface preview' : 'Experimental' }}</span>
+    </header>
+
+    <div v-if="preview" class="preview-banner">Interface preview · no audio is sent or played.</div>
+    <section v-if="!snapshot" class="receiver-card empty-state">
+      <h1>{{ error ? 'Could not open the receiver' : 'Getting ready…' }}</h1>
+      <p>{{ error ? 'Check the desktop app and try again.' : 'Finding your audio output.' }}</p>
+      <button v-if="error" class="button primary" @click="refreshOutputDevices">Try again</button>
+    </section>
+
+    <template v-else>
+      <div v-if="error" class="inline-alert" role="alert">
+        <strong>Something needs attention</strong><p>{{ error }}</p>
+        <button class="text-button" :disabled="working" @click="refresh()">Refresh connection</button>
       </div>
-
-      <nav aria-label="Application sections">
-        <p class="nav-label">Workspace</p>
-        <a class="nav-item nav-active" href="#session">
-          <SlidersHorizontal :size="18" aria-hidden="true" />
-          <span>Receiver</span>
-          <span class="nav-index">01</span>
-        </a>
-        <a v-if="snapshot?.capabilities?.diagnostics !== false" class="nav-item" href="#diagnostics">
-          <Activity :size="18" aria-hidden="true" />
-          <span>Diagnostics</span>
-          <span class="nav-index">02</span>
-        </a>
-      </nav>
-
-      <div class="sidebar-footer">
-        <span class="sidebar-signal" aria-hidden="true"><i></i></span>
-        <div>
-          <strong>{{ snapshot === null ? 'Connecting control service' : snapshot.previewAdapter ? 'Preview adapter active' : 'Control plane online' }}</strong>
-          <span>{{ snapshot === null ? 'State pending' : snapshot.previewAdapter ? 'Preview adapter' : 'Desktop bridge' }}</span>
-        </div>
+      <div v-if="controlError" class="inline-alert" role="alert">
+        <strong>The last action did not complete</strong><p>{{ controlError }}</p>
+        <button class="text-button" @click="controlError = null">Dismiss</button>
       </div>
-    </aside>
-
-    <div class="content-shell">
-      <header class="topbar">
-        <div class="title-block">
-          <p class="eyebrow">{{ snapshot === null ? 'Desktop control' : snapshot.capabilities?.receiver === false ? 'Desktop output setup' : snapshot.previewAdapter ? 'Desktop receiver preview' : 'Desktop receiver' }}</p>
-          <h1 v-if="snapshot === null">Connecting to desktop,<br /><span>control service.</span></h1>
-          <h1 v-else-if="snapshot.capabilities?.receiver === false">Choose an output,<br /><span>prepare the receiver.</span></h1>
-          <h1 v-else-if="snapshot.previewAdapter">Preview the receiver,<br /><span>without real audio.</span></h1>
-          <h1 v-else>Route your phone audio,<br /><span>without the cloud.</span></h1>
-          <p class="topbar-copy">{{ snapshot === null ? 'Waiting for authoritative desktop state.' : snapshot.capabilities?.receiver === false ? 'Live Windows output inventory. Receiver networking is not connected yet.' : snapshot.previewAdapter ? 'Preview adapter only — no audio is captured, transported, or played.' : 'A private, bounded listening session on the output device you choose.' }}</p>
+      <section class="receiver-card connection-card" :class="`tone-${state.tone}`">
+        <div class="connection-heading" aria-live="polite">
+          <span v-if="lab.sessionActive || !lab.running" class="connection-symbol"><DeviceIcon :name="lab.sessionActive ? 'phone' : 'computer'" :size="30" /></span>
+          <span class="status-caption"><i></i>{{ lab.sessionActive ? 'PHONE → THIS COMPUTER' : 'PHONE AUDIO, ON YOUR COMPUTER' }}</span>
+          <h1>{{ available ? state.title : 'Receiver unavailable' }}</h1>
+          <p>{{ available ? state.detail : 'Use the complete desktop package with its audio receiver included.' }}</p>
         </div>
-        <div class="topbar-actions">
-          <span v-if="snapshot" class="session-chip" :class="`chip-${snapshot.session}`" role="status" aria-live="polite">
-            <span class="chip-dot" aria-hidden="true"></span>{{ snapshot.previewAdapter ? 'Preview ' : '' }}{{ snapshot.session }}
-          </span>
-          <button class="icon-action refresh" title="Refresh state" aria-label="Refresh state" :disabled="busy || refreshing" @click="refresh">
-            <RefreshCw :size="18" :class="{ spinning: busy || refreshing }" aria-hidden="true" />
-          </button>
-          <button v-if="snapshot?.previewAdapter" class="preview-action" :disabled="busy" @click="resetPreview">
-            Reset preview
-          </button>
-        </div>
-      </header>
 
-      <p v-if="error" class="command-error" role="alert">{{ error }}</p>
-      <template v-if="snapshot">
-        <div id="session" class="control-grid">
-          <SessionPanel
-            :state="snapshot.session"
-            :pairing-state="snapshot.pairing.state"
-            :preview="snapshot.previewAdapter"
-            :available="snapshot.capabilities?.receiver !== false"
-            :busy="busy"
-            :reconnect-remaining-ms="snapshot.reconnectRemainingMs"
-            @start="start"
-            @stop="stop"
-            @simulate-connection-lost="simulateConnectionLost"
-            @simulate-reconnected="simulateReconnected"
-            @simulate-session-expired="simulateSessionExpired"
-            @simulate-output-lost="simulateOutputLost"
-            @simulate-output-restored="simulateOutputRestored"
-            @simulate-command-rejection="simulateCommandRejection"
-          />
-          <div class="secondary-stack">
-            <OutputPanel :devices="snapshot.outputDevices" :selected-id="snapshot.selectedOutputId" :output="snapshot.output" :gain="snapshot.gain" :muted="snapshot.muted" :busy="busy" :refreshing-devices="refreshingDevices" :preview="snapshot.previewAdapter" :receiver-available="snapshot.capabilities?.receiver !== false" :stream-controls-available="snapshot.capabilities?.streamControls !== false" :test-tone-available="snapshot.capabilities?.outputTest === true" :test-tone-status="outputTestStatus" @select="selectOutput" @refresh-devices="refreshOutputDevices" @gain="setGain" @mute="setMuted" @test-tone="testOutput" />
-            <LabPanel v-if="!snapshot.previewAdapter" :lab="snapshot.lab ?? { running: false, status: 'Stopped', invitation: null }" :devices="snapshot.outputDevices" :busy="busy" :available="Boolean(snapshot.capabilities?.lab)" :local-hosts="labHosts" :local-hosts-busy="labHostsBusy" :local-hosts-error="labHostsError" @start="labStart" @stop="labStop" @control="labControl" @switch-output="labSwitchOutput" @refresh-hosts="refreshLabHosts" />
-            <PairingPanel :pairing="snapshot.pairing" :busy="busy" :preview="snapshot.previewAdapter" :available="snapshot.capabilities?.pairing !== false" @create="createPairing" @expire="expirePairing" @refresh="refresh" @revoke="revokePairing" @simulate-pairing-consumed="simulatePairingConsumed" />
+        <template v-if="available && !error">
+          <div v-if="lab.running && !lab.sessionActive && (payload || preview)" class="connect-content">
+            <div v-if="preview" class="preview-code"><DeviceIcon name="phone" :size="44" /><span>Your connection code appears here</span></div>
+            <img v-else-if="qr" class="connection-qr" :src="qr" alt="Scan with SoniMesh on your phone to connect" />
+            <p v-else class="connection-progress" role="status">{{ qrFailed ? 'Could not display the code. Copy the invitation instead.' : 'Preparing your connection code…' }}</p>
+            <p class="connection-instruction">On your phone, choose <strong>Connect computer</strong>.</p>
+            <div class="invitation-actions">
+              <button v-if="payload" class="text-button" :disabled="working" @click="copyInvitation">Copy invitation instead</button>
+              <button v-if="!preview" class="text-button" :disabled="working" @click="changeAddress">Change network</button>
+            </div>
+            <p v-if="!preview && host" class="small-copy">Computer address: {{ host }}</p>
+            <p v-if="copyMessage" class="small-copy" role="status">{{ copyMessage }}</p>
+            <details v-if="payload && copyMessage.startsWith('Copy unavailable')" class="invitation-fallback">
+              <summary>Select invitation</summary><textarea readonly aria-label="Connection invitation" :value="payload" />
+            </details>
           </div>
+          <div v-else-if="lab.sessionActive" class="connected-content">
+            <p class="device-name">Connected Android phone</p>
+            <p class="small-copy">Control sharing from the SoniMesh app on your phone.</p>
+          </div>
+          <div v-else-if="!lab.running" class="connect-content">
+            <button class="button primary" :disabled="working || !snapshot.outputDevices.length" @click="prepare">{{ working ? 'Preparing connection…' : 'Connect phone' }}</button>
+            <p v-if="!snapshot.outputDevices.length" class="small-copy">Connect headphones or speakers, then refresh outputs below.</p>
+          </div>
+        </template>
+        <button v-if="lab.running" class="text-button disconnect" :disabled="working" @click="disconnect">{{ lab.sessionActive ? 'Disconnect phone' : 'Stop waiting' }}</button>
+      </section>
+
+      <section class="receiver-card output-card" aria-labelledby="output-title">
+        <div class="output-row"><span class="output-symbol"><DeviceIcon name="headphones" /></span><div><h2 id="output-title">Audio output</h2><p class="actual-output">{{ actualOutput }}</p></div></div>
+        <label class="sr-only" for="receiver-output">Audio output</label>
+        <select id="receiver-output" :value="outputValue" :disabled="working || Boolean(error) || lab.outputSwitch?.status === 'pending'" @change="changeOutput">
+          <option value="">Follow system default</option>
+          <option v-for="device in snapshot.outputDevices" :key="device.id" :value="device.id">{{ device.label }}</option>
+          <option v-if="outputValue && !snapshot.outputDevices.some(device => device.id === outputValue)" :value="outputValue">Selected output unavailable</option>
+        </select>
+        <p v-if="lab.running && !lab.sessionActive" class="small-copy">Changing the output creates a new connection code.</p>
+        <div v-if="outputInventoryError" role="alert"><p class="small-copy">{{ outputInventoryError }}</p><button class="text-button" :disabled="working" @click="refreshOutputDevices">Refresh outputs</button></div>
+        <p v-if="switchMessage" class="small-copy" role="status">{{ switchMessage }}</p>
+        <p v-if="!lab.running && snapshot.output.selectionFallback" class="small-copy">Your saved output is unavailable. Using {{ actualOutput }}.</p>
+
+        <div v-if="lab.sessionActive" class="phone-volume">
+          <div class="volume-title"><label for="phone-volume">Phone audio</label><output for="phone-volume">{{ volume }}%</output></div>
+          <div class="volume-controls">
+            <button class="sound-button" aria-label="Mute phone audio" :aria-pressed="Boolean(lab.muted)" :disabled="working || Boolean(error) || lab.muted == null" @click="toggleMute"><DeviceIcon :name="lab.muted ? 'muted' : 'volume'" /></button>
+            <input id="phone-volume" type="range" min="0" max="100" :value="volume" :disabled="working || Boolean(error) || lab.volume == null" @input="volumeDraft = Number(($event.target as HTMLInputElement).value)" @change="changeVolume" />
+          </div>
+          <p class="small-copy">{{ lab.muted ? 'Muted · unmute to hear phone audio.' : 'Only changes phone audio. Other computer sounds stay the same.' }}</p>
         </div>
-        <RepliesPanel :replies="snapshot.replies" :preview="snapshot.previewAdapter" />
-        <DiagnosticsPanel v-if="snapshot.capabilities?.diagnostics !== false" id="diagnostics" :metrics="snapshot.metrics" :diagnostic-exports="snapshot.diagnosticExports" :preview="snapshot.previewAdapter" :busy="busy" @set-jitter-mode="setJitterMode" @simulate-metrics-burst="simulateMetricsBurst" @export-diagnostics="exportDiagnostics" />
-      </template>
-      <div v-else class="loading-state">
-        <span v-if="!error" class="loading-orbit" aria-hidden="true"></span>
-        <p>{{ error ? 'Unable to load desktop state. Retry output devices or refresh state.' : 'Connecting to desktop control service' }}</p>
-        <button v-if="error" type="button" class="preview-action" :disabled="busy" @click="refreshOutputDevices">Retry output devices</button>
-      </div>
-    </div>
+      </section>
+
+      <footer class="receiver-footer">
+        <button class="text-button" :aria-expanded="help" aria-controls="connection-help" @click="help = !help">No sound? Get help</button>
+        <span>Local network</span>
+      </footer>
+      <section v-if="help" id="connection-help" class="receiver-card help-card">
+        <h2>Let’s get your audio connected</h2>
+        <ol><li>Keep both devices on the same local network.</li><li>On your phone, allow sharing and play audio in an app that supports capture.</li><li>Check phone audio mute, the selected output, and Windows volume.</li></ol>
+        <div class="help-actions">
+          <button class="button secondary" :disabled="working || preview" @click="refreshOutputDevices">Refresh outputs</button>
+          <button v-if="snapshot.capabilities?.outputTest" class="button secondary" :disabled="working || lab.running || !snapshot.selectedOutputId" @click="testOutput">Test output</button>
+        </div>
+        <p v-if="snapshot.capabilities?.outputTest && lab.running" class="small-copy">Disconnect before playing a test tone.</p>
+        <p v-if="outputTestStatus" class="small-copy" role="status">{{ outputTestStatus }}</p>
+        <p class="small-copy">Silence can have several causes. Some apps and protected content do not allow audio capture.</p>
+        <button v-if="!preview" class="text-button" :aria-expanded="connectionOptions" @click="connectionOptions = !connectionOptions">Connection address</button>
+        <p><a class="text-button" href="?tools=1">Developer tools</a></p>
+      </section>
+      <section v-if="connectionOptions && !preview" class="receiver-card help-card">
+        <h2>Choose your computer’s network</h2>
+        <p class="small-copy">Choose this computer’s address on the phone’s network. Changing it requires a new connection code.</p>
+        <label for="connection-address">Computer address</label>
+        <input id="connection-address" v-model.trim="host" :list="labHosts.length ? 'desktop-addresses' : undefined" inputmode="decimal" :disabled="lab.running || working" placeholder="192.168.1.10" />
+        <datalist id="desktop-addresses"><option v-for="address in labHosts" :key="address" :value="address" /></datalist>
+        <div class="help-actions"><button v-for="address in labHosts" :key="address" class="button secondary" :disabled="working || lab.running" @click="host = address">{{ address }}</button></div>
+        <p v-if="labHostsError" class="small-copy" role="status">{{ labHostsError }}</p>
+        <p v-if="host && !hostValid" class="small-copy">Use this computer’s local network IPv4 address. Loopback addresses cannot connect a phone.</p>
+        <button class="text-button" :disabled="working || labHostsBusy || lab.running" @click="refreshLabHosts">Find addresses</button>
+        <button v-if="!lab.running" class="button primary" :disabled="working || !hostValid || !snapshot.outputDevices.length" @click="prepare">Create connection code</button>
+      </section>
+      <details v-if="preview" class="preview-controls">
+        <summary>Preview states</summary>
+        <label for="preview-state">Screen state</label>
+        <select id="preview-state" v-model="previewState"><option value="waiting">Waiting for phone</option><option value="receiving">Receiving</option><option value="interrupted">Interrupted</option><option value="output">Output unavailable</option><option value="stopped">Stopped</option></select>
+      </details>
+    </template>
+    <p v-if="!preview" class="experiment-note">Experimental build · uses a public test identity. Connect only on a controlled test network.</p>
   </main>
 </template>

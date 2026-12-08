@@ -11,10 +11,10 @@
     "windows": [
       {
         "title": "SoniMesh",
-        "width": 1240,
-        "height": 860,
-        "minWidth": 920,
-        "minHeight": 680
+        "width": 520,
+        "height": 760,
+        "minWidth": 360,
+        "minHeight": 520
       }
     ],
     "security": {

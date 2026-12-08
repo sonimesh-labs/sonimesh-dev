@@ -11,8 +11,9 @@ export function useDesktopState() {
   const busy = ref(false)
   const refreshing = ref(false)
   const controlError = ref<string | null>(null)
+  const snapshotError = ref<string | null>(null)
   const outputInventoryError = ref<string | null>(null)
-  const error = computed(() => controlError.value ?? outputInventoryError.value)
+  const error = computed(() => snapshotError.value ?? controlError.value ?? outputInventoryError.value)
   const outputTestStatus = ref<string | null>(null)
   const refreshingDevices = ref(false)
   const labHosts = ref<string[]>([])
@@ -52,6 +53,7 @@ export function useDesktopState() {
       const nextSnapshot = await command()
       if (nextSnapshot !== undefined) {
         snapshot.value = nextSnapshot
+        snapshotError.value = null
       }
     } catch {
       if (onFailure) onFailure(failureMessage)
@@ -62,7 +64,7 @@ export function useDesktopState() {
     }
   }
 
-  async function refresh() {
+  async function refresh(clearCommandError = true) {
     if (busy.value || refreshing.value) return
 
     refreshing.value = true
@@ -71,11 +73,12 @@ export function useDesktopState() {
       const nextSnapshot = await desktopBridge.snapshot()
       if (nextSnapshot !== undefined && requestRevision === snapshotRevision) {
         snapshot.value = nextSnapshot
-        controlError.value = null
+        snapshotError.value = null
+        if (clearCommandError) controlError.value = null
       }
     } catch {
       if (requestRevision === snapshotRevision) {
-        controlError.value = 'The desktop control service did not accept this command.'
+        snapshotError.value = 'The desktop control service is unavailable. Try refreshing.'
       }
     } finally {
       refreshing.value = false
@@ -206,9 +209,9 @@ export function useDesktopState() {
   onMounted(() => {
     mounted = true
     window.addEventListener('focus', onWindowFocus)
-    void refresh()
+    void refresh(false)
     snapshotPollTimer = setInterval(() => {
-      void refresh()
+      void refresh(false)
     }, SNAPSHOT_POLL_INTERVAL_MS)
   })
 
@@ -230,6 +233,9 @@ export function useDesktopState() {
     busy,
     refreshing,
     error,
+    snapshotError,
+    controlError,
+    outputInventoryError,
     outputTestStatus,
     refresh,
     start,
