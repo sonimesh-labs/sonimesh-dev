@@ -1,5 +1,6 @@
 package com.sonimesh.opusspike
 
+import android.content.Context
 import android.media.AudioAttributes
 import android.graphics.Rect
 import android.view.View
@@ -10,6 +11,7 @@ import android.widget.Switch
 import android.widget.TextView
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
+import androidx.test.platform.app.InstrumentationRegistry
 import com.sonimesh.sender.encoder.OpusBitrate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -131,16 +133,27 @@ class LabCaptureUsageUiTest {
 
     @Test
     fun bitrateChoiceDefaultsTo96AndSurvivesActivityRecreation() {
-        ActivityScenario.launch(LabActivity::class.java).use { scenario ->
-            scenario.onActivity { activity ->
-                val spinner = findSpinner(activity.window.decorView, "Opus target bitrate for capture")
-                assertEquals("96 kbps", spinner.selectedItem)
-                spinner.setSelection(2)
+        val preferences = InstrumentationRegistry.getInstrumentation().targetContext
+            .getSharedPreferences(LabActivity::class.java.simpleName, Context.MODE_PRIVATE)
+        val bitrateKey = "labBitrate"
+        val previousBitrate = if (preferences.contains(bitrateKey)) preferences.getInt(bitrateKey, 0) else null
+        preferences.edit().remove(bitrateKey).commit()
+        try {
+            ActivityScenario.launch(LabActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    val spinner = findSpinner(activity.window.decorView, "Opus target bitrate for capture")
+                    assertEquals("96 kbps", spinner.selectedItem)
+                    spinner.setSelection(2)
+                }
+                scenario.recreate()
+                scenario.onActivity { activity ->
+                    assertEquals("128 kbps", findSpinner(activity.window.decorView, "Opus target bitrate for capture").selectedItem)
+                }
             }
-            scenario.recreate()
-            scenario.onActivity { activity ->
-                assertEquals("128 kbps", findSpinner(activity.window.decorView, "Opus target bitrate for capture").selectedItem)
-            }
+        } finally {
+            val edit = preferences.edit()
+            if (previousBitrate == null) edit.remove(bitrateKey) else edit.putInt(bitrateKey, previousBitrate)
+            edit.commit()
         }
     }
 
