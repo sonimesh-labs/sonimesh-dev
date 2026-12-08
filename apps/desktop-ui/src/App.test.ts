@@ -14,6 +14,7 @@ vi.mock('./bridge', async importOriginal => ({
 import { PreviewDesktopBridge } from './bridge'
 import App from './App.vue'
 enableAutoUnmount(afterEach)
+afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren() })
 
 let snapshot: DesktopSnapshot
 const stopped: LabSnapshot = { running: false, status: 'Stopped', invitation: null }
@@ -60,7 +61,8 @@ describe('receiver app', () => {
     await flushPromises()
     expect(bridge.labStart).not.toHaveBeenCalled()
     await wrapper.get('#connection-address').setValue('192.168.1.5')
-    await wrapper.findAll('button').find(button => button.text() === 'Create connection code')!.trigger('click')
+    expect(wrapper.get('.connection-card #connection-options').exists()).toBe(true)
+    await wrapper.get('#connection-options').trigger('submit')
     await flushPromises()
     expect(bridge.labStart).toHaveBeenCalledWith(expect.objectContaining({ host: '192.168.1.5' }))
     expect(wrapper.text()).toContain('Computer address: 192.168.1.5')
@@ -82,6 +84,158 @@ describe('receiver app', () => {
     await wrapper.get('#connection-address').setValue('127.0.0.1')
     expect(wrapper.findAll('button').find(button => button.text() === 'Create connection code')!.attributes('disabled')).toBeDefined()
     expect(bridge.labStart).not.toHaveBeenCalled()
+  })
+  it('keeps the current invitation when network editing is dismissed', async () => {
+    const wrapper = mount(App)
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'Change network')!.trigger('click')
+    await flushPromises()
+    expect(bridge.labStop).not.toHaveBeenCalled()
+    await wrapper.get('#connection-address').setValue('192.168.1.8')
+    await wrapper.get('#connection-options').findAll('button').find(button => button.text() === 'Dismiss')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('#connection-options').exists()).toBe(false)
+    expect(wrapper.text()).toContain('Computer address: 192.168.1.5')
+    expect(bridge.labStop).not.toHaveBeenCalled()
+    expect(bridge.labStart).toHaveBeenCalledOnce()
+  })
+  it('replaces the waiting invitation only after a valid network form submission', async () => {
+    const wrapper = mount(App)
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'Change network')!.trigger('click')
+    await flushPromises()
+    await wrapper.get('#connection-address').setValue('127.0.0.1')
+    await wrapper.get('#connection-options').trigger('submit')
+    await flushPromises()
+    expect(bridge.labStop).not.toHaveBeenCalled()
+    expect(wrapper.get('#connection-address').attributes('aria-invalid')).toBe('true')
+    await wrapper.get('#connection-address').setValue('192.168.1.8')
+    await wrapper.get('#connection-options').trigger('submit')
+    await flushPromises()
+    expect(bridge.labStop).toHaveBeenCalledOnce()
+    expect(bridge.labStart).toHaveBeenLastCalledWith(expect.objectContaining({ host: '192.168.1.8' }))
+  })
+  it('returns to the open network form without discarding the draft', async () => {
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'Change network')!.trigger('click')
+    await flushPromises()
+    await wrapper.get('#connection-address').setValue('192.168.1.8')
+    await wrapper.findAll('button').find(button => button.text() === 'No sound? Get help')!.trigger('click')
+    await wrapper.get('#connection-help').findAll('button').find(button => button.text() === 'Change network')!.trigger('click')
+    expect((wrapper.get('#connection-address').element as HTMLInputElement).value).toBe('192.168.1.8')
+    expect(document.activeElement).toBe(wrapper.get('#connection-address').element)
+    expect(bridge.labStop).not.toHaveBeenCalled()
+  })
+  it('shows connection failure instead of an unavailable network form after polling fails', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = mount(App, { attachTo: document.body })
+      await flushPromises()
+      await wrapper.findAll('button').find(button => button.text() === 'Change network')!.trigger('click')
+      await flushPromises()
+      wrapper.get<HTMLInputElement>('#connection-address').element.focus()
+      bridge.snapshot.mockRejectedValue(new Error('offline'))
+      await vi.advanceTimersByTimeAsync(1000)
+      await flushPromises()
+      expect(wrapper.find('#connection-options').exists()).toBe(false)
+      expect(wrapper.get('#connection-title').text()).toBe('Connection status unavailable')
+      expect(document.activeElement).toBe(wrapper.get('#connection-title').element)
+      const languageButton = wrapper.get<HTMLButtonElement>('[aria-controls="language-settings"]').element
+      languageButton.focus()
+      snapshot.lab = waiting
+      bridge.snapshot.mockResolvedValue(snapshot)
+      await vi.advanceTimersByTimeAsync(1000)
+      await flushPromises()
+      expect(wrapper.find('#connection-options').exists()).toBe(true)
+      expect(document.activeElement).toBe(languageButton)
+      wrapper.unmount()
+    } finally { vi.useRealTimers() }
+  })
+  it('shows output recovery without requiring the help panel when no devices exist', async () => {
+    snapshot.outputDevices = []
+    const wrapper = mount(App)
+    await flushPromises()
+    expect(bridge.labStart).not.toHaveBeenCalled()
+    expect(wrapper.get('.output-card').text()).toContain('Connect an output device, then refresh.')
+    expect(wrapper.get('.output-card').findAll('button').some(button => button.text() === 'Refresh outputs')).toBe(true)
+    expect(wrapper.find('#connection-help').exists()).toBe(false)
+  })
+  it.each(['network', 'language'])('discards a network draft on connection while preserving %s focus appropriately', async focusedControl => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = mount(App, { attachTo: document.body })
+      await flushPromises()
+      await wrapper.findAll('button').find(button => button.text() === 'Change network')!.trigger('click')
+      await flushPromises()
+      await wrapper.get('#connection-address').setValue('192.168.1.8')
+      const focusedElement = focusedControl === 'network'
+        ? wrapper.get<HTMLInputElement>('#connection-address').element
+        : wrapper.get<HTMLButtonElement>('[aria-controls="language-settings"]').element
+      focusedElement.focus()
+      snapshot.lab = receiving
+      await vi.advanceTimersByTimeAsync(1000)
+      await flushPromises()
+      expect(wrapper.find('#connection-options').exists()).toBe(false)
+      expect(document.activeElement).toBe(focusedControl === 'network' ? wrapper.get('#connection-title').element : focusedElement)
+      snapshot.lab = { ...waiting, status: 'Session ended; waiting for Android' }
+      await vi.advanceTimersByTimeAsync(1000)
+      await flushPromises()
+      expect(wrapper.text()).toContain('Computer address: 192.168.1.5')
+      expect(wrapper.text()).not.toContain('192.168.1.8')
+      bridge.selectOutput.mockResolvedValue({ ...snapshot, lab: stopped, selectedOutputId: 'usb' })
+      await wrapper.get('#receiver-output').setValue('usb')
+      await flushPromises()
+      expect(bridge.labStart).toHaveBeenLastCalledWith(expect.objectContaining({ host: '192.168.1.5' }))
+      wrapper.unmount()
+    } finally { vi.useRealTimers() }
+  })
+  it('preserves the slider draft until the receiver acknowledges the new volume', async () => {
+    snapshot.lab = receiving
+    let acknowledge!: (value: LabSnapshot) => void
+    bridge.labControl.mockImplementation(() => new Promise<LabSnapshot>(resolve => { acknowledge = resolve }))
+    const wrapper = mount(App)
+    await flushPromises()
+    await wrapper.get('#phone-volume').setValue('40')
+    expect((wrapper.get('#phone-volume').element as HTMLInputElement).value).toBe('40')
+    expect(wrapper.get('#phone-volume').attributes('aria-valuetext')).toBe('40%')
+    acknowledge({ ...receiving, volume: 40 })
+    await flushPromises()
+    expect((wrapper.get('#phone-volume').element as HTMLInputElement).value).toBe('40')
+  })
+  it('reveals selectable invitation text immediately after a clipboard failure', async () => {
+    vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) } } }))
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'Copy invitation instead')!.trigger('click')
+    await flushPromises()
+    const text = wrapper.get<HTMLTextAreaElement>('#invitation-text').element
+    expect(text.value).toBe(invitationPayload(waiting))
+    text.focus()
+    expect(text.selectionStart).toBe(0)
+    expect(text.selectionEnd).toBe(text.value.length)
+  })
+  it('ignores a clipboard result for an invitation that has been withdrawn', async () => {
+    let finishCopy!: () => void
+    vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText: vi.fn(() => new Promise<void>(resolve => { finishCopy = resolve })) } } }))
+    const wrapper = mount(App)
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'Copy invitation instead')!.trigger('click')
+    await wrapper.get('.disconnect').trigger('click')
+    await flushPromises()
+    finishCopy()
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Invitation copied.')
+  })
+  it('returns keyboard focus to help after dismissing it with Escape', async () => {
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+    const helpButton = wrapper.findAll('button').find(button => button.text() === 'No sound? Get help')!
+    await helpButton.trigger('click')
+    expect(document.activeElement).toBe(wrapper.get('#help-title').element)
+    await wrapper.get('#connection-help').trigger('keydown', { key: 'Escape' })
+    expect(wrapper.find('#connection-help').exists()).toBe(false)
+    expect(document.activeElement).toBe(helpButton.element)
   })
   it('allows retrying output selection after an earlier failure', async () => {
     bridge.labHosts.mockResolvedValue([])

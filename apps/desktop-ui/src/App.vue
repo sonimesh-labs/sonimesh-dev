@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { t, percent, userError } from './i18n'
 import LanguagePicker from './components/LanguagePicker.vue'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import QRCode from 'qrcode'
 import DeviceIcon from './components/DeviceIcon.vue'
 import { useDesktopState } from './useDesktopState'
@@ -12,12 +12,20 @@ import type { LabSnapshot } from './types'
 const { snapshot, busy, snapshotError: error, controlError, outputInventoryError, refresh, refreshOutputDevices, selectOutput, testOutput, outputTestStatus,
   labHosts, labHostsBusy, labHostsError, refreshLabHosts, labStart, labStop, labControl, labSwitchOutput } = useDesktopState()
 const host = ref('')
+const invitationHost = ref('')
 const preparing = ref(false)
 const attempted = ref(false)
 const help = ref(false)
+const languageOpen = ref(false)
+const helpButton = ref<HTMLButtonElement | null>(null)
+const languageButton = ref<HTMLButtonElement | null>(null)
+const helpHeading = ref<HTMLElement | null>(null)
+const addressInput = ref<HTMLInputElement | null>(null)
+const connectionHeading = ref<HTMLElement | null>(null)
 const connectionOptions = ref(false)
 const copyMessage = ref('')
 const copyFailed = ref(false)
+const copying = ref(false)
 const qr = ref<string | null>(null)
 const qrFailed = ref(false)
 const volumeDraft = ref<number | null>(null)
@@ -40,6 +48,7 @@ const previewLab = computed<LabSnapshot>(() => ({
 const lab = computed(() => preview.value ? previewLab.value : snapshot.value?.lab ?? { running: false, status: 'Stopped', invitation: null })
 const state = computed(() => receiverState(lab.value, Boolean(error.value)))
 const working = computed(() => busy.value || preparing.value)
+const choosingNetwork = computed(() => connectionOptions.value && available.value && !error.value && !lab.value.sessionActive && !preview.value)
 const hostValid = computed(() => validateUnicastIpv4(host.value) === null && !host.value.startsWith('127.'))
 const payload = computed(() => error.value ? null : invitationPayload(lab.value))
 const volume = computed(() => volumeDraft.value ?? lab.value.volume ?? 60)
@@ -65,6 +74,41 @@ const switchMessage = computed(() => {
   return ''
 })
 
+watch(choosingNetwork, async visible => {
+  const previousFocus = document.activeElement as HTMLElement | null
+  if (!visible && previousFocus?.closest('#connection-options') == null) return
+  await nextTick()
+  if (disposed) return
+  if (visible) {
+    if (!working.value && document.activeElement === document.body) addressInput.value?.focus()
+  } else if (!previousFocus?.isConnected && document.activeElement === document.body) {
+    connectionHeading.value?.focus()
+  }
+})
+
+watch(() => lab.value.sessionActive, active => {
+  volumeDraft.value = null
+  if (active) {
+    if (connectionOptions.value) host.value = invitationHost.value
+    connectionOptions.value = false
+  }
+})
+
+async function toggleHelp() {
+  help.value = !help.value
+  if (help.value) { await nextTick(); helpHeading.value?.focus() }
+}
+
+function closeHelp() { help.value = false; helpButton.value?.focus() }
+function closeLanguage() { languageOpen.value = false; languageButton.value?.focus() }
+
+async function dismissNetwork() {
+  if (lab.value.running) host.value = invitationHost.value
+  connectionOptions.value = false
+  await nextTick()
+  connectionHeading.value?.focus()
+}
+
 watch(payload, async (value, _previous, onCleanup) => {
   let cancelled = false
   onCleanup(() => { cancelled = true })
@@ -80,8 +124,10 @@ watch(payload, async (value, _previous, onCleanup) => {
 }, { immediate: true })
 
 async function prepare() {
-  if (working.value || !available.value) return
+  if (working.value || !available.value || lab.value.sessionActive || !snapshot.value?.outputDevices.length) return
   if (preview.value) { previewState.value = 'waiting'; return }
+  const previousFocus = document.activeElement as HTMLElement | null
+  const focusConnection = previousFocus?.closest('.connection-card') != null
   preparing.value = true
   try {
     if (!host.value) {
@@ -91,8 +137,17 @@ async function prepare() {
       host.value = labHosts.value[0]!
     }
     if (!hostValid.value) { connectionOptions.value = true; return }
+    if (lab.value.running) {
+      await labStop()
+      if (disposed || lab.value.running || controlError.value) return
+    }
     await labStart({ host: host.value, startupBufferMs: 60, adaptive: false, mediaPort: 0, controlPort: 0, initialVolume: 60 })
-    if (lab.value.running) connectionOptions.value = false
+    if (lab.value.running && !controlError.value) {
+      invitationHost.value = host.value
+      connectionOptions.value = false
+      await nextTick()
+      if (focusConnection && !previousFocus?.isConnected && document.activeElement === document.body) connectionHeading.value?.focus()
+    }
   } finally { preparing.value = false }
 }
 
@@ -121,24 +176,42 @@ async function changeOutput(event: Event) {
   }
 }
 async function changeAddress() {
-  if (lab.value.running) await labStop()
-  if (!lab.value.running) { connectionOptions.value = true; await refreshLabHosts() }
+  if (working.value || preview.value || !available.value || error.value || lab.value.sessionActive) return
+  if (choosingNetwork.value) { addressInput.value?.focus(); return }
+  if (lab.value.running) host.value = invitationHost.value
+  connectionOptions.value = true
+  await nextTick()
+  if (disposed) return
+  if (choosingNetwork.value) addressInput.value?.focus()
+  await refreshLabHosts()
 }
 async function changeVolume(event: Event) {
   const value = Number((event.target as HTMLInputElement).value)
-  volumeDraft.value = null
-  if (preview.value) { previewVolume.value = value; return }
-  await labControl(value, null)
+  volumeDraft.value = value
+  try {
+    if (preview.value) previewVolume.value = value
+    else await labControl(value, null)
+  } finally { volumeDraft.value = null }
 }
 async function toggleMute() {
   if (preview.value) { previewMuted.value = !previewMuted.value; return }
   await labControl(null, !lab.value.muted)
 }
 async function copyInvitation() {
-  if (!payload.value) return
+  const invitation = payload.value
+  if (!invitation || copying.value) return
+  copying.value = true
+  copyMessage.value = ''
   copyFailed.value = false
-  try { await navigator.clipboard.writeText(payload.value); copyMessage.value = 'Invitation copied. Paste it in SoniMesh on your phone.' }
-  catch { copyFailed.value = true; copyMessage.value = 'Copy unavailable. Select the invitation below.' }
+  try {
+    await navigator.clipboard.writeText(invitation)
+    if (!disposed && payload.value === invitation) copyMessage.value = 'Invitation copied. Paste it in SoniMesh on your phone.'
+  } catch {
+    if (!disposed && payload.value === invitation) {
+      copyFailed.value = true
+      copyMessage.value = 'Copy unavailable. Select the invitation below.'
+    }
+  } finally { copying.value = false }
 }
 </script>
 
@@ -146,15 +219,23 @@ async function copyInvitation() {
   <main class="receiver-shell">
     <header class="receiver-header">
       <div class="receiver-brand"><span class="brand-symbol"><DeviceIcon name="headphones" :size="21" /></span><strong>SoniMesh</strong></div>
-      <span class="build-label">{{ t(preview ? 'Interface preview' : 'Experimental') }}</span>
+      <div class="header-actions">
+        <span class="build-label">{{ t(preview ? 'Interface preview' : 'Experimental') }}</span>
+        <button ref="languageButton" class="text-button" :aria-expanded="languageOpen" aria-controls="language-settings" @click="languageOpen = !languageOpen">{{ t('Language') }}</button>
+      </div>
     </header>
+
+    <section v-if="languageOpen" id="language-settings" class="receiver-card language-settings" :aria-label="t('Language')" @keydown.esc.stop.prevent="closeLanguage">
+      <LanguagePicker />
+      <button class="text-button" @click="closeLanguage">{{ t('Dismiss') }}</button>
+    </section>
 
     <div v-if="preview" class="preview-banner">{{ t("Interface preview · no audio is sent or played.") }}</div>
     <section v-if="!snapshot" class="receiver-card empty-state">
-      <h1>{{ t(error ? 'Could not open the receiver' : 'Getting ready…') }}</h1>
+      <span v-if="!error" class="progress-ring" aria-hidden="true"></span>
+      <h1 role="status">{{ t(error ? 'Could not open the receiver' : 'Getting ready…') }}</h1>
       <p>{{ t(error ? 'Check the desktop app and try again.' : 'Finding your audio output.') }}</p>
       <button v-if="error" class="button primary" @click="refreshOutputDevices">{{ t("Try again") }}</button>
-      <LanguagePicker />
     </section>
 
     <template v-else>
@@ -166,29 +247,45 @@ async function copyInvitation() {
         <strong>{{ t("The last action did not complete") }}</strong><p>{{ userError(controlError) }}</p>
         <button class="text-button" @click="controlError = null">{{ t("Dismiss") }}</button>
       </div>
-      <section class="receiver-card connection-card" :class="`tone-${state.tone}`">
-        <div class="connection-heading" aria-live="polite">
+      <section class="receiver-card connection-card" :class="`tone-${state.tone}`" aria-labelledby="connection-title">
+        <div class="connection-heading" aria-live="polite" aria-atomic="true">
           <span v-if="lab.sessionActive || !lab.running" class="connection-symbol"><DeviceIcon :name="lab.sessionActive ? 'phone' : 'computer'" :size="30" /></span>
           <span class="status-caption"><i></i>{{ t(lab.sessionActive ? 'PHONE → THIS COMPUTER' : 'PHONE AUDIO, ON YOUR COMPUTER') }}</span>
-          <h1>{{ t(available ? state.title : 'Receiver unavailable') }}</h1>
-          <p>{{ t(available ? state.detail : 'Use the complete desktop package with its audio receiver included.') }}</p>
+          <h1 id="connection-title" ref="connectionHeading" tabindex="-1">{{ t(!available ? 'Receiver unavailable' : choosingNetwork ? 'Choose your computer’s network' : preparing ? 'Preparing connection…' : state.title) }}</h1>
+          <p>{{ t(!available ? 'Use the complete desktop package with its audio receiver included.' : choosingNetwork ? 'Choose this computer’s address on the phone’s network. Changing it requires a new connection code.' : state.detail) }}</p>
         </div>
 
         <template v-if="available && !error">
-          <div v-if="lab.running && !lab.sessionActive && (payload || preview)" class="connect-content">
-            <div v-if="preview" class="preview-code"><DeviceIcon name="phone" :size="44" /><span>{{ t("Your connection code appears here") }}</span></div>
-            <img v-else-if="qr" class="connection-qr" :src="qr" :alt="t('Scan with SoniMesh on your phone to connect')" />
-            <p v-else class="connection-progress" role="status">{{ t(qrFailed ? 'Could not display the code. Copy the invitation instead.' : 'Preparing your connection code…') }}</p>
+          <form v-if="choosingNetwork" id="connection-options" class="network-form" @submit.prevent="prepare">
+            <label for="connection-address">{{ t('Computer address') }}</label>
+            <input id="connection-address" ref="addressInput" v-model.trim="host" :list="labHosts.length ? 'desktop-addresses' : undefined" inputmode="decimal" autocomplete="off" spellcheck="false" :disabled="working" :aria-invalid="host ? !hostValid : undefined" :aria-describedby="host && !hostValid ? 'address-error' : undefined" placeholder="192.168.1.10" />
+            <datalist id="desktop-addresses"><option v-for="address in labHosts" :key="address" :value="address" /></datalist>
+            <div class="address-choices"><button v-for="address in labHosts" :key="address" type="button" class="button secondary" :aria-pressed="host === address" :disabled="working" @click="host = address">{{ address }}</button></div>
+            <p v-if="labHostsError" class="small-copy" role="status">{{ t(labHostsError) }}</p>
+            <p v-if="host && !hostValid" id="address-error" class="field-error">{{ t('Use this computer’s local network IPv4 address. Loopback addresses cannot connect a phone.') }}</p>
+            <div class="network-actions">
+              <button type="button" class="text-button" :disabled="working || labHostsBusy" @click="refreshLabHosts">{{ t('Find addresses') }}</button>
+              <button type="button" class="text-button" :disabled="working" @click="dismissNetwork">{{ t('Dismiss') }}</button>
+            </div>
+            <button type="submit" class="button primary" :disabled="working || !hostValid || !snapshot.outputDevices.length">{{ t(working ? 'Preparing connection…' : 'Create connection code') }}</button>
+            <p v-if="!snapshot.outputDevices.length" class="small-copy">{{ t('Connect headphones or speakers, then refresh outputs below.') }}</p>
+          </form>
+          <div v-else-if="lab.running && !lab.sessionActive && (payload || preview)" class="connect-content">
+            <div class="connection-code">
+              <div v-if="preview" class="preview-code"><DeviceIcon name="phone" :size="44" /><span>{{ t('Your connection code appears here') }}</span></div>
+              <img v-else-if="qr" class="connection-qr" :src="qr" :alt="t('Scan with SoniMesh on your phone to connect')" />
+              <div v-else class="connection-progress" role="status"><span v-if="!qrFailed" class="progress-ring" aria-hidden="true"></span><p>{{ t(qrFailed ? 'Could not display the code. Copy the invitation instead.' : 'Preparing your connection code…') }}</p></div>
+            </div>
             <p class="connection-instruction">{{ t('On your phone, choose “Connect computer”.') }}</p>
             <div class="invitation-actions">
-              <button v-if="payload" class="text-button" :disabled="working" @click="copyInvitation">{{ t("Copy invitation instead") }}</button>
+              <button v-if="payload" class="text-button" :disabled="working || copying" :aria-busy="copying" @click="copyInvitation"><span v-if="copying" class="progress-ring small" aria-hidden="true"></span>{{ t("Copy invitation instead") }}</button>
               <button v-if="!preview" class="text-button" :disabled="working" @click="changeAddress">{{ t("Change network") }}</button>
             </div>
-            <p v-if="!preview && host" class="small-copy">{{ t("Computer address: {p0}", { p0: host }) }}</p>
+            <p v-if="!preview && invitationHost" class="small-copy">{{ t("Computer address: {p0}", { p0: invitationHost }) }}</p>
             <p v-if="copyMessage" class="small-copy" role="status">{{ t(copyMessage) }}</p>
-            <details v-if="payload && copyFailed" class="invitation-fallback">
-              <summary>{{ t("Select invitation") }}</summary><textarea readonly :aria-label="t('Connection invitation')" :value="payload" />
-            </details>
+            <div v-if="payload && copyFailed" class="invitation-fallback">
+              <label for="invitation-text">{{ t('Select invitation') }}</label><textarea id="invitation-text" readonly spellcheck="false" :aria-label="t('Connection invitation')" :value="payload" @focus="($event.target as HTMLTextAreaElement).select()" />
+            </div>
           </div>
           <div v-else-if="lab.sessionActive" class="connected-content">
             <p class="device-name">{{ t("Connected Android phone") }}</p>
@@ -198,6 +295,7 @@ async function copyInvitation() {
             <button class="button primary" :disabled="working || !snapshot.outputDevices.length" @click="prepare">{{ t(working ? 'Preparing connection…' : 'Connect phone') }}</button>
             <p v-if="!snapshot.outputDevices.length" class="small-copy">{{ t("Connect headphones or speakers, then refresh outputs below.") }}</p>
           </div>
+          <div v-else class="connection-progress" role="status"><span class="progress-ring" aria-hidden="true"></span><span class="sr-only">{{ t(state.title) }}</span></div>
         </template>
         <button v-if="lab.running" class="text-button disconnect" :disabled="working" @click="disconnect">{{ t(lab.sessionActive ? 'Disconnect phone' : 'Stop waiting') }}</button>
       </section>
@@ -205,13 +303,13 @@ async function copyInvitation() {
       <section class="receiver-card output-card" aria-labelledby="output-title">
         <div class="output-row"><span class="output-symbol"><DeviceIcon name="headphones" /></span><div><h2 id="output-title">{{ t("Audio output") }}</h2><p class="actual-output">{{ actualOutput }}</p></div></div>
         <label class="sr-only" for="receiver-output">{{ t("Audio output") }}</label>
-        <select id="receiver-output" :value="outputValue" :disabled="working || Boolean(error) || lab.outputSwitch?.status === 'pending'" @change="changeOutput">
+        <select id="receiver-output" :value="outputValue" :disabled="working || (choosingNetwork && lab.running) || Boolean(error) || lab.outputSwitch?.status === 'pending'" @change="changeOutput">
           <option value="">{{ t("Follow system default") }}</option>
           <option v-for="device in snapshot.outputDevices" :key="device.id" :value="device.id">{{ device.label }}</option>
           <option v-if="outputValue && !snapshot.outputDevices.some(device => device.id === outputValue)" :value="outputValue">{{ t("Selected output unavailable") }}</option>
         </select>
         <p v-if="lab.running && !lab.sessionActive" class="small-copy">{{ t("Changing the output creates a new connection code.") }}</p>
-        <div v-if="outputInventoryError" role="alert"><p class="small-copy">{{ t(outputInventoryError) }}</p><button class="text-button" :disabled="working" @click="refreshOutputDevices">{{ t("Refresh outputs") }}</button></div>
+        <div v-if="outputInventoryError || !snapshot.outputDevices.length" :role="outputInventoryError ? 'alert' : 'status'"><p class="small-copy">{{ t(outputInventoryError || 'No output devices found. Connect an output device, then refresh.') }}</p><button class="text-button" :disabled="working || preview" @click="refreshOutputDevices">{{ t("Refresh outputs") }}</button></div>
         <p v-if="switchMessage" class="small-copy" role="status">{{ t(switchMessage) }}</p>
         <p v-if="!lab.running && snapshot.output.selectionFallback" class="small-copy">{{ t("Your saved output is unavailable. Using {p0}.", { p0: actualOutput }) }}</p>
 
@@ -219,18 +317,18 @@ async function copyInvitation() {
           <div class="volume-title"><label for="phone-volume">{{ t("Phone audio") }}</label><output for="phone-volume">{{ percent(volume) }}</output></div>
           <div class="volume-controls">
             <button class="sound-button" :aria-label="t('Mute phone audio')" :aria-pressed="Boolean(lab.muted)" :disabled="working || Boolean(error) || lab.muted == null" @click="toggleMute"><DeviceIcon :name="lab.muted ? 'muted' : 'volume'" /></button>
-            <input id="phone-volume" type="range" min="0" max="100" :value="volume" :disabled="working || Boolean(error) || lab.volume == null" @input="volumeDraft = Number(($event.target as HTMLInputElement).value)" @change="changeVolume" />
+            <input id="phone-volume" type="range" min="0" max="100" :value="volume" :aria-valuetext="percent(volume)" aria-describedby="volume-hint" :disabled="working || Boolean(error) || lab.volume == null" @input="volumeDraft = Number(($event.target as HTMLInputElement).value)" @change="changeVolume" />
           </div>
-          <p class="small-copy">{{ t(lab.muted ? 'Muted · unmute to hear phone audio.' : 'Only changes phone audio. Other computer sounds stay the same.') }}</p>
+          <p id="volume-hint" class="small-copy">{{ t(lab.muted ? 'Muted · unmute to hear phone audio.' : 'Only changes phone audio. Other computer sounds stay the same.') }}</p>
         </div>
       </section>
 
       <footer class="receiver-footer">
-        <button class="text-button" :aria-expanded="help" aria-controls="connection-help" @click="help = !help">{{ t("No sound? Get help") }}</button>
+        <button ref="helpButton" class="text-button" :aria-expanded="help" aria-controls="connection-help" @click="toggleHelp">{{ t("No sound? Get help") }}</button>
         <span>{{ t("Local network") }}</span>
       </footer>
-      <section v-if="help" id="connection-help" class="receiver-card help-card">
-        <h2>{{ t("Let’s get your audio connected") }}</h2>
+      <section v-if="help" id="connection-help" class="receiver-card help-card" aria-labelledby="help-title" @keydown.esc.stop.prevent="closeHelp">
+        <h2 id="help-title" ref="helpHeading" tabindex="-1">{{ t("Let’s get your audio connected") }}</h2>
         <ol><li>{{ t("Keep both devices on the same local network.") }}</li><li>{{ t("On your phone, allow sharing and play audio in an app that supports capture.") }}</li><li>{{ t("Check phone audio mute, the selected output, and Windows volume.") }}</li></ol>
         <div class="help-actions">
           <button class="button secondary" :disabled="working || preview" @click="refreshOutputDevices">{{ t("Refresh outputs") }}</button>
@@ -239,21 +337,9 @@ async function copyInvitation() {
         <p v-if="snapshot.capabilities?.outputTest && lab.running" class="small-copy">{{ t("Disconnect before playing a test tone.") }}</p>
         <p v-if="outputTestStatus" class="small-copy" role="status">{{ t(outputTestStatus) }}</p>
         <p class="small-copy">{{ t("Silence can have several causes. Some apps and protected content do not allow audio capture.") }}</p>
-        <button v-if="!preview" class="text-button" :aria-expanded="connectionOptions" @click="connectionOptions = !connectionOptions">{{ t("Connection address") }}</button>
+        <button v-if="available && !error && !preview && !lab.sessionActive" class="text-button" :disabled="working" aria-controls="connection-options" :aria-expanded="choosingNetwork" @click="changeAddress">{{ t("Change network") }}</button>
         <p><a class="text-button" href="?tools=1">{{ t("Developer tools") }}</a></p>
-        <LanguagePicker />
-      </section>
-      <section v-if="connectionOptions && !preview" class="receiver-card help-card">
-        <h2>{{ t("Choose your computer’s network") }}</h2>
-        <p class="small-copy">{{ t("Choose this computer’s address on the phone’s network. Changing it requires a new connection code.") }}</p>
-        <label for="connection-address">{{ t("Computer address") }}</label>
-        <input id="connection-address" v-model.trim="host" :list="labHosts.length ? 'desktop-addresses' : undefined" inputmode="decimal" :disabled="lab.running || working" placeholder="192.168.1.10" />
-        <datalist id="desktop-addresses"><option v-for="address in labHosts" :key="address" :value="address" /></datalist>
-        <div class="help-actions"><button v-for="address in labHosts" :key="address" class="button secondary" :disabled="working || lab.running" @click="host = address">{{ address }}</button></div>
-        <p v-if="labHostsError" class="small-copy" role="status">{{ t(labHostsError) }}</p>
-        <p v-if="host && !hostValid" class="small-copy">{{ t("Use this computer’s local network IPv4 address. Loopback addresses cannot connect a phone.") }}</p>
-        <button class="text-button" :disabled="working || labHostsBusy || lab.running" @click="refreshLabHosts">{{ t("Find addresses") }}</button>
-        <button v-if="!lab.running" class="button primary" :disabled="working || !hostValid || !snapshot.outputDevices.length" @click="prepare">{{ t("Create connection code") }}</button>
+        <button class="text-button" @click="closeHelp">{{ t('Dismiss') }}</button>
       </section>
       <details v-if="preview" class="preview-controls">
         <summary>{{ t("Preview states") }}</summary>
