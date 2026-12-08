@@ -1,5 +1,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod bluetooth_receiver;
+
+use bluetooth_receiver::BluetoothReceiver;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -341,6 +344,7 @@ async fn desktop_test_output(state: tauri::State<'_, Mutex<ShellState>>) -> Resu
 #[tauri::command]
 fn desktop_lab_start(
     state: tauri::State<'_, Mutex<ShellState>>,
+    bluetooth: tauri::State<'_, BluetoothReceiver>,
     host: String,
     startup_buffer_ms: u16,
     adaptive: bool,
@@ -348,6 +352,7 @@ fn desktop_lab_start(
     control_port: u16,
     initial_volume: u8,
 ) -> Result<LabSnapshot, String> {
+    let _bluetooth_idle = bluetooth.idle_guard()?;
     let mut state = state.lock().map_err(|_| "Desktop state is unavailable.")?;
     let devices = probe_output_devices(&state.output)?;
     let preferred_output_id = state.preferred_output_id.clone();
@@ -657,6 +662,7 @@ fn persist_output_preference(
 
 fn main() {
     tauri::Builder::default()
+        .manage(BluetoothReceiver::default())
         .setup(|app| {
             use tauri::Manager;
 
@@ -682,7 +688,13 @@ fn main() {
             desktop_lab_stop,
             desktop_lab_control,
             desktop_lab_switch_output,
-            desktop_lab_hosts
+            desktop_lab_hosts,
+            bluetooth_receiver::desktop_bluetooth_settings,
+            bluetooth_receiver::desktop_bluetooth_candidates,
+            bluetooth_receiver::desktop_bluetooth_connect,
+            bluetooth_receiver::desktop_bluetooth_status,
+            bluetooth_receiver::desktop_bluetooth_retry,
+            bluetooth_receiver::desktop_bluetooth_disconnect
         ])
         .build(tauri::generate_context!())
         .expect("failed to build SoniMesh desktop shell")
@@ -699,6 +711,7 @@ fn main() {
             if closing {
                 use tauri::Manager;
 
+                app.state::<BluetoothReceiver>().shutdown();
                 // Stop before WebView teardown; managed state is not dropped on exit.
                 if let Some(state) = app.try_state::<Mutex<ShellState>>() {
                     if let Ok(mut state) = state.lock() {

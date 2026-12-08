@@ -1,4 +1,5 @@
 import type {
+  BluetoothReceiver,
   DesktopBridge,
   DesktopBridgeInvoke,
 } from './bridge-contract'
@@ -13,6 +14,15 @@ import type { DesktopSnapshot, JitterMode, LabSnapshot } from './types'
  */
 export class TauriDesktopBridge implements DesktopBridge {
   constructor(private readonly invoke: DesktopBridgeInvoke) {}
+
+  readonly bluetooth: BluetoothReceiver = {
+    openSettings: () => this.invoke('desktop_bluetooth_settings'),
+    sources: () => this.invoke('desktop_bluetooth_candidates'),
+    connect: (generation, index) => this.invoke('desktop_bluetooth_connect', { generation, index }),
+    status: () => this.invoke('desktop_bluetooth_status'),
+    retry: () => this.invoke('desktop_bluetooth_retry'),
+    disconnect: () => this.invoke('desktop_bluetooth_disconnect'),
+  }
 
   snapshot(): Promise<DesktopSnapshot> {
     return this.call('desktop_snapshot')

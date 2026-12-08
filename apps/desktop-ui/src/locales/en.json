@@ -1,4 +1,10 @@
 {
+  "Bluetooth": "Bluetooth",
+  "Pair your phone in Windows Bluetooth settings. No phone app is needed.": "Pair your phone in Windows Bluetooth settings. No phone app is needed.",
+  "On your phone, connect to this computer in Bluetooth settings. If it keeps waiting, retry here.": "On your phone, connect to this computer in Bluetooth settings. If it keeps waiting, retry here.",
+  "Bluetooth connected. Play media on your phone and adjust the sound in Windows.": "Bluetooth connected. Play media on your phone and adjust the sound in Windows.",
+  "No paired Bluetooth sources found. Pair your phone in Windows, then refresh.": "No paired Bluetooth sources found. Pair your phone in Windows, then refresh.",
+  "Bluetooth status is unavailable. Check the connection or disconnect.": "Bluetooth status is unavailable. Check the connection or disconnect.",
   "A callback exceeded the preallocated safe output bound.": "A callback exceeded the preallocated safe output bound.",
   "A calm view of stream health": "A calm view of stream health",
   "A paired media session is active.": "A paired media session is active.",

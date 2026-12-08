@@ -43,8 +43,10 @@ generic owner type, or independently configurable subsystem for every step.
 
 ## Scope and implementation
 
-The first version uses one source, one output, one connection method based on
-an invitation, and one default audio profile. Multiple sources, Bluetooth,
+The local-network workflow uses one source, one output, one connection method
+based on an invitation, and one default audio profile. The desktop Bluetooth
+experiment delegates playback to Windows and does not feed the local-network
+audio pipeline. Multiple sources,
 automatic discovery, adaptive modes, and additional desktop platforms are
 optional future work with no delivery commitment.
 

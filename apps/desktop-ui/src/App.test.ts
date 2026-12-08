@@ -7,6 +7,7 @@ const bridge = vi.hoisted(() => ({
   snapshot: vi.fn(), labHosts: vi.fn(), labStart: vi.fn(), labStop: vi.fn(),
   labControl: vi.fn(), labSwitchOutput: vi.fn(), selectOutput: vi.fn(),
   refreshOutputDevices: vi.fn(), testOutput: vi.fn(),
+  bluetooth: { openSettings: vi.fn(), sources: vi.fn(), connect: vi.fn(), status: vi.fn(), retry: vi.fn(), disconnect: vi.fn() },
 }))
 vi.mock('./bridge', async importOriginal => ({
   ...await importOriginal<typeof import('./bridge')>(), desktopBridge: bridge,
@@ -31,9 +32,58 @@ beforeEach(async () => {
   bridge.labHosts.mockResolvedValue(['192.168.1.5'])
   bridge.labStart.mockResolvedValue(waiting)
   bridge.labStop.mockResolvedValue(stopped)
+  bridge.bluetooth.sources.mockResolvedValue({ generation: 4, names: ['Test phone'], ids: ['test-id'] })
+  bridge.bluetooth.status.mockResolvedValue('idle')
+  bridge.bluetooth.connect.mockResolvedValue('waiting')
+  bridge.bluetooth.retry.mockResolvedValue('open')
+  bridge.bluetooth.disconnect.mockResolvedValue(undefined)
 })
 
 describe('receiver app', () => {
+  it('stops a pending local-network invitation before enabling Bluetooth and releases Bluetooth before returning', async () => {
+    snapshot.lab = waiting
+    const wrapper = mount(App)
+    await flushPromises()
+    const button = (label: string) => wrapper.findAll('button').find(item => item.text() === label)!
+    await button('Bluetooth').trigger('click')
+    await flushPromises()
+
+    expect(bridge.labStop).toHaveBeenCalledOnce()
+    expect(bridge.bluetooth.sources).toHaveBeenCalledOnce()
+    expect(wrapper.find('.connection-qr').exists()).toBe(false)
+    await wrapper.get('form.network-form').trigger('submit')
+    await flushPromises()
+    expect(bridge.bluetooth.connect).toHaveBeenCalledExactlyOnceWith(4, 0)
+    expect(wrapper.text()).toContain('connect to this computer in Bluetooth settings')
+    await button('Retry Bluetooth connection').trigger('click')
+    await flushPromises()
+    expect(bridge.bluetooth.retry).toHaveBeenCalledOnce()
+    expect(wrapper.text()).toContain('Bluetooth connected.')
+
+    bridge.bluetooth.disconnect.mockRejectedValueOnce(new Error('offline'))
+    await button('Local network').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('#bluetooth-title').exists()).toBe(true)
+    expect(wrapper.find('[role=alert]').exists()).toBe(true)
+
+    await button('Local network').trigger('click')
+    await flushPromises()
+    expect(bridge.bluetooth.disconnect).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('#bluetooth-title').exists()).toBe(false)
+    expect(bridge.labStart).not.toHaveBeenCalled()
+  })
+
+  it('keeps Bluetooth unavailable until an active local-network session is stopped', async () => {
+    snapshot.lab = receiving
+    const wrapper = mount(App)
+    await flushPromises()
+    const bluetooth = wrapper.findAll('button').find(item => item.text() === 'Bluetooth')!
+    expect(bluetooth.attributes('disabled')).toBeDefined()
+    await bluetooth.trigger('click')
+    expect(bridge.labStop).not.toHaveBeenCalled()
+    expect(bridge.bluetooth.sources).not.toHaveBeenCalled()
+  })
+
   it('retries the initial snapshot without probing output devices and disables duplicate retries', async () => {
     bridge.snapshot.mockRejectedValueOnce(new Error('offline'))
     const wrapper = mount(App)

@@ -1,6 +1,24 @@
 import type { DesktopSnapshot, JitterMode, LabSnapshot } from './types'
 
+export type BluetoothPlaybackState = 'idle' | 'waiting' | 'open'
+
+export interface BluetoothSources {
+  generation: number
+  names: string[]
+  ids: string[]
+}
+
+export interface BluetoothReceiver {
+  openSettings(): Promise<void>
+  sources(): Promise<BluetoothSources>
+  connect(generation: number, index: number): Promise<BluetoothPlaybackState>
+  status(): Promise<BluetoothPlaybackState>
+  retry(): Promise<BluetoothPlaybackState>
+  disconnect(): Promise<void>
+}
+
 export interface DesktopBridge {
+  readonly bluetooth?: BluetoothReceiver
   snapshot(): Promise<DesktopSnapshot>
   startStream(): Promise<DesktopSnapshot>
   stopStream(): Promise<DesktopSnapshot>

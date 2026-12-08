@@ -41,6 +41,25 @@ Browser preview mode uses synthetic state and does not receive audio. Sending
 and receiving indicators describe activity at that end of the connection;
 they do not establish that sound is audible from the selected output.
 
+## Receive media over Bluetooth
+
+1. In the Windows desktop app, choose **Bluetooth**, then **Open Bluetooth settings**.
+   Finish any active local-network session before switching.
+2. Pair the phone in Windows **Bluetooth & devices**. The phone uses its built-in
+   Bluetooth media playback and does not need the Android APK or a connection code.
+3. Return to SoniMesh and choose **Refresh Bluetooth sources**. Select the phone
+   and choose **Connect or wait for phone**.
+4. If the app is waiting, connect to the PC from the phone's Bluetooth settings.
+   Choose **Retry Bluetooth connection** if it stays in the waiting state.
+   Play media on the phone and use Windows to select the playback device and adjust the volume.
+5. Choose **Disconnect Bluetooth** to stop. **Local network** closes the
+   Bluetooth connection and returns to the QR-based workflow.
+
+Windows must report the paired phone as a compatible Bluetooth media source.
+Bluetooth uses Windows system playback, so the app's local-network output and
+phone volume controls apply only to local-network sessions. An open Bluetooth
+connection does not establish audible playback.
+
 ## Language
 
 Both apps follow the system language by default and support English, Simplified
@@ -76,5 +95,4 @@ do not disable the firewall to troubleshoot.
   Silence does not identify the cause or prove that an app blocks capture.
 - The first-version target is one Android phone and one Windows 11 PC. Broader
   device compatibility and physical latency are not guaranteed.
-- Bluetooth tools in the repository are separate experiments.
 - The current lab is not a signed release or the final connection workflow.

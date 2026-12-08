@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { t, percent, userError } from './i18n'
+import BluetoothReceiver from './components/BluetoothReceiver.vue'
 import LanguagePicker from './components/LanguagePicker.vue'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import QRCode from 'qrcode'
@@ -8,6 +9,7 @@ import { useDesktopState } from './useDesktopState'
 import { invitationPayload, receiverState } from './receiver-state'
 import { validateUnicastIpv4 } from './ipv4'
 import type { LabSnapshot } from './types'
+import { desktopBridge } from './bridge'
 
 const { snapshot, busy, refreshing, snapshotError: error, controlError, outputInventoryError, refresh, refreshOutputDevices, selectOutput, testOutput, outputTestStatus,
   labHosts, labHostsBusy, labHostsError, refreshLabHosts, labStart, labStop, labControl, labSwitchOutput } = useDesktopState()
@@ -16,6 +18,9 @@ const invitationHost = ref('')
 const preparing = ref(false)
 const attempted = ref(false)
 const help = ref(false)
+const bluetooth = desktopBridge.bluetooth
+const bluetoothOpen = ref(false)
+const switchingBluetooth = ref(false)
 const languageOpen = ref(false)
 const helpButton = ref<HTMLButtonElement | null>(null)
 const languageButton = ref<HTMLButtonElement | null>(null)
@@ -48,7 +53,7 @@ const previewLab = computed<LabSnapshot>(() => ({
 }))
 const lab = computed(() => preview.value ? previewLab.value : snapshot.value?.lab ?? { running: false, status: 'Stopped', invitation: null })
 const state = computed(() => receiverState(lab.value, Boolean(error.value)))
-const working = computed(() => busy.value || preparing.value)
+const working = computed(() => busy.value || preparing.value || switchingBluetooth.value)
 const choosingNetwork = computed(() => connectionOptions.value && available.value && !error.value && !lab.value.sessionActive && !preview.value)
 const hostValid = computed(() => validateUnicastIpv4(host.value) === null && !host.value.startsWith('127.'))
 const payload = computed(() => error.value ? null : invitationPayload(lab.value))
@@ -114,6 +119,28 @@ async function toggleLanguage() {
 function closeHelp() { help.value = false; helpButton.value?.focus() }
 function closeLanguage() { languageOpen.value = false; languageButton.value?.focus() }
 
+async function openBluetooth() {
+  if (working.value || labHostsBusy.value || lab.value.sessionActive) return
+  switchingBluetooth.value = true
+  try {
+    if (lab.value.running) {
+      await labStop()
+      if (disposed || lab.value.running || controlError.value) return
+    }
+    help.value = false
+    connectionOptions.value = false
+    bluetoothOpen.value = true
+  } finally {
+    switchingBluetooth.value = false
+  }
+}
+
+async function closeBluetooth() {
+  bluetoothOpen.value = false
+  await nextTick()
+  connectionHeading.value?.focus()
+}
+
 async function dismissNetwork() {
   if (lab.value.running) host.value = invitationHost.value
   connectionOptions.value = false
@@ -174,7 +201,7 @@ async function prepare(restartHost = '') {
 }
 
 watch(snapshot, (next) => {
-  if (!next || next.previewAdapter || attempted.value) return
+  if (!next || next.previewAdapter || attempted.value || bluetoothOpen.value) return
   attempted.value = true
   if (next.capabilities?.lab && !next.lab?.running && (!next.lab || next.lab.status === 'Stopped') && next.outputDevices.length) void prepare()
 })
@@ -251,6 +278,7 @@ async function copyInvitation() {
       <div class="receiver-brand"><span class="brand-symbol"><DeviceIcon name="headphones" :size="21" /></span><strong>SoniMesh</strong></div>
       <div class="header-actions">
         <span class="build-label">{{ t(preview ? 'Interface preview' : 'Experimental') }}</span>
+        <button v-if="bluetooth && !preview && !bluetoothOpen" class="text-button" :disabled="working || labHostsBusy || lab.sessionActive" @click="openBluetooth">{{ t('Bluetooth') }}</button>
         <button ref="languageButton" class="text-button" :aria-expanded="languageOpen" aria-controls="language-settings" @click="toggleLanguage">{{ t('Language') }}</button>
       </div>
     </header>
@@ -261,7 +289,8 @@ async function copyInvitation() {
     </section>
 
     <div v-if="preview" class="preview-banner">{{ t("Interface preview · no audio is sent or played.") }}</div>
-    <section v-if="!snapshot" class="receiver-card empty-state">
+    <BluetoothReceiver v-if="bluetooth && bluetoothOpen" :receiver="bluetooth" @back="closeBluetooth" />
+    <section v-else-if="!snapshot" class="receiver-card empty-state">
       <span v-if="!error" class="progress-ring" aria-hidden="true"></span>
       <h1 role="status">{{ t(error ? 'Could not open the receiver' : 'Getting ready…') }}</h1>
       <p>{{ t(error ? 'Check the desktop app and try again.' : 'Finding your audio output.') }}</p>
@@ -377,6 +406,6 @@ async function copyInvitation() {
         <select id="preview-state" v-model="previewState"><option value="waiting">{{ t("Waiting for phone") }}</option><option value="receiving">{{ t("Receiving") }}</option><option value="interrupted">{{ t("Interrupted") }}</option><option value="output">{{ t("Output unavailable") }}</option><option value="stopped">{{ t("Stopped") }}</option></select>
       </details>
     </template>
-    <p v-if="!preview" class="experiment-note">{{ t("Experimental build · uses a public test identity. Connect only on a controlled test network.") }}</p>
+    <p v-if="!preview && !bluetoothOpen" class="experiment-note">{{ t("Experimental build · uses a public test identity. Connect only on a controlled test network.") }}</p>
   </main>
 </template>

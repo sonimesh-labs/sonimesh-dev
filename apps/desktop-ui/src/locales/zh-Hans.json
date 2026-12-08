@@ -1,4 +1,10 @@
 {
+  "Bluetooth": "蓝牙",
+  "Pair your phone in Windows Bluetooth settings. No phone app is needed.": "请在 Windows 蓝牙设置中与手机配对。手机无需安装应用。",
+  "On your phone, connect to this computer in Bluetooth settings. If it keeps waiting, retry here.": "请在手机的蓝牙设置中连接这台电脑。如果仍在等待，请在这里重试。",
+  "Bluetooth connected. Play media on your phone and adjust the sound in Windows.": "蓝牙已连接。在手机上播放媒体，并在 Windows 中调节声音。",
+  "No paired Bluetooth sources found. Pair your phone in Windows, then refresh.": "未找到已配对的蓝牙来源。请在 Windows 中与手机配对，然后刷新。",
+  "Bluetooth status is unavailable. Check the connection or disconnect.": "无法读取蓝牙状态。请检查连接，或断开蓝牙。",
   "A callback exceeded the preallocated safe output bound.": "回调超过预分配的安全输出上限。",
   "A calm view of stream health": "音频流运行状况",
   "A paired media session is active.": "配对媒体会话正在运行。",

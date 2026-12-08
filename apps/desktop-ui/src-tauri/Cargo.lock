@@ -3056,6 +3056,8 @@ name = "sonimesh-platform"
 version = "0.1.0"
 dependencies = [
  "cpal",
+ "serde",
+ "windows 0.62.2",
 ]
 
 [[package]]

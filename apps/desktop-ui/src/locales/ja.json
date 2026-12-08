@@ -1,4 +1,10 @@
 {
+  "Bluetooth": "Bluetooth",
+  "Pair your phone in Windows Bluetooth settings. No phone app is needed.": "Windows の Bluetooth 設定でスマートフォンをペアリングしてください。スマートフォンにアプリを入れる必要はありません。",
+  "On your phone, connect to this computer in Bluetooth settings. If it keeps waiting, retry here.": "スマートフォンの Bluetooth 設定でこの PC に接続してください。待機が続く場合は、ここで再試行してください。",
+  "Bluetooth connected. Play media on your phone and adjust the sound in Windows.": "Bluetooth に接続しました。スマートフォンでメディアを再生し、Windows で音量を調整してください。",
+  "No paired Bluetooth sources found. Pair your phone in Windows, then refresh.": "ペアリング済みの Bluetooth ソースが見つかりません。Windows でスマートフォンをペアリングしてから、一覧を更新してください。",
+  "Bluetooth status is unavailable. Check the connection or disconnect.": "Bluetooth の状態を確認できません。接続を確認するか、Bluetooth 接続を解除してください。",
   "A callback exceeded the preallocated safe output bound.": "コールバックが事前確保した安全な出力上限を超えました。",
   "A calm view of stream health": "ストリームの動作状況",
   "A paired media session is active.": "ペアリング済みメディアセッションが有効です。",

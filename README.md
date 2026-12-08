@@ -1,8 +1,7 @@
 # SoniMesh
 
-SoniMesh is a small local audio bridge for listening to Android playback through
-the headphones or speakers connected to a Windows PC. Audio stays on your local
-network.
+SoniMesh is a small local audio bridge for listening to phone media through
+the headphones or speakers connected to a Windows PC.
 
 The project is experimental. The current build provides a controlled audio lab;
 it is not ready for everyday use or public distribution.
@@ -13,10 +12,11 @@ it is not ready for everyday use or public distribution.
 - Playback audio that Android and the source application allow to be captured.
 - One computer output, with volume and mute controls for the received audio.
 - An explicit connection and start/stop workflow.
+- Experimental Bluetooth media reception through Windows for a paired phone.
+  This mode uses the phone's system Bluetooth settings and requires no phone app.
 
-The first version focuses on this single-device workflow. Bluetooth reception,
-multiple phone sources, cloud relays, and other desktop platforms are outside
-its scope. Some apps, protected media, and calls cannot be captured.
+The first version focuses on this single-device workflow. Some apps, protected
+media, and calls cannot be captured over the local network.
 
 ## Try the experimental build
 

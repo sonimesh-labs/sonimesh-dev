@@ -1,4 +1,10 @@
 {
+  "Bluetooth": "Bluetooth",
+  "Pair your phone in Windows Bluetooth settings. No phone app is needed.": "Emparelhe o celular nas configurações de Bluetooth do Windows. O celular dispensa a instalação de um aplicativo.",
+  "On your phone, connect to this computer in Bluetooth settings. If it keeps waiting, retry here.": "Conecte-se a este computador nas configurações de Bluetooth do celular. Se continuar aguardando, tente novamente aqui.",
+  "Bluetooth connected. Play media on your phone and adjust the sound in Windows.": "Bluetooth conectado. Reproduza mídia no celular e ajuste o som no Windows.",
+  "No paired Bluetooth sources found. Pair your phone in Windows, then refresh.": "Nenhuma fonte Bluetooth emparelhada foi encontrada. Emparelhe o celular no Windows e atualize a lista.",
+  "Bluetooth status is unavailable. Check the connection or disconnect.": "Não foi possível consultar o estado do Bluetooth. Verifique a conexão ou desconecte.",
   "A callback exceeded the preallocated safe output bound.": "Um callback excedeu o limite seguro de saída pré-alocado.",
   "A calm view of stream health": "Condição do fluxo de áudio",
   "A paired media session is active.": "Há uma sessão de mídia pareada ativa.",
