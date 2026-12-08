@@ -1,13 +1,21 @@
 package com.sonimesh.opusspike
 
+import android.Manifest
+import android.app.Activity
+import android.app.Instrumentation
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.os.PatternMatcher
+import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.TextView
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import com.sonimesh.sender.encoder.OpusBitrate
@@ -174,6 +182,68 @@ class SharingUiTest {
         assertNull(parseSharingInvitation(labHex(labInvitation("AB".repeat(32), "192.168.1.7"))))
         assertNull(parseSharingInvitation(invitation("127.0.0.1")))
         assertNull(parseSharingInvitation("SONIMESH-LAB1:0:00"))
+    }
+
+    @Test fun permissionFailureOffersSettingsWithoutStartingCapture() {
+        val filter = IntentFilter(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            addDataScheme("package")
+            addDataSchemeSpecificPart(instrumentation.targetContext.packageName, PatternMatcher.PATTERN_LITERAL)
+        }
+        val monitor = instrumentation.addMonitor(filter, Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null), true)
+        try {
+            ActivityScenario.launch(SharingActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.applyScannedInvitation(invitation())
+                    LabStatus.publish("Microphone permission is required for playback capture.")
+                    findButton(activity, activity.getString(R.string.open_app_settings)).performClick()
+                    assertEquals(1, monitor.hits)
+                    assertTrue(LabStatus.captureAdmission.canBegin())
+                    assertNull(LabStatus.captureUsage)
+                    assertTrue(visibleText(activity, activity.getString(R.string.start_sharing)))
+                    LabStatus.publish("Screen capture consent was not granted.")
+                    assertFalse(visibleText(activity, activity.getString(R.string.open_app_settings)))
+                }
+            }
+        } finally { instrumentation.removeMonitor(monitor) }
+    }
+
+    @Test fun settingsRecoveryDisappearsWhilePermissionAdmissionIsBusy() {
+        ActivityScenario.launch(SharingActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.applyScannedInvitation(invitation())
+                LabStatus.publish("Microphone permission is required for playback capture.")
+                assertTrue(visibleText(activity, activity.getString(R.string.open_app_settings)))
+                assertTrue(LabStatus.captureAdmission.begin(needsPermission = true, needsNotification = false))
+                LabStatus.publish("Microphone permission is required for playback capture.")
+                assertFalse(visibleText(activity, activity.getString(R.string.open_app_settings)))
+                assertTrue(visibleText(activity, activity.getString(R.string.cancel_sharing)))
+            }
+        }
+    }
+
+    @Test fun returningToSharingRechecksPermissionWithoutStartingCapture() {
+        val granted = instrumentation.targetContext.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        ActivityScenario.launch(SharingActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.applyScannedInvitation(invitation())
+                LabStatus.publish("Microphone permission is required for playback capture.")
+            }
+            scenario.moveToState(Lifecycle.State.CREATED)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            scenario.onActivity { activity ->
+                assertTrue(visibleText(activity, activity.getString(if (granted) R.string.ready_title else R.string.attention_title)))
+                assertEquals(!granted, visibleText(activity, activity.getString(R.string.open_app_settings)))
+                assertTrue(LabStatus.captureAdmission.canBegin())
+                assertNull(LabStatus.captureUsage)
+                LabStatus.publish("Desktop connection failed.")
+            }
+            scenario.moveToState(Lifecycle.State.CREATED)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            scenario.onActivity { activity ->
+                assertTrue(visibleText(activity, activity.getString(R.string.attention_title)))
+                assertFalse(visibleText(activity, activity.getString(R.string.open_app_settings)))
+            }
+        }
     }
 
     private fun visibleText(activity: SharingActivity, text: String) = views(activity.window.decorView).any {

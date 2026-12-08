@@ -13,10 +13,12 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.text.method.DigitsKeyListener
 import android.view.WindowInsets
 import android.widget.ArrayAdapter
@@ -596,6 +598,7 @@ open class LabActivity : Activity() {
                     if (sharingGain == 0) startService(Intent(this, LabCaptureService::class.java)
                         .setAction(LabCaptureService.ACTION_SET_GAIN).putExtra(LabCaptureService.EXTRA_GAIN, DEFAULT_SENDER_GAIN))
                 },
+                onSettings = { openSharingSettings() },
             )
             setContentView(FrameLayout(this).apply {
                 addView(developerView)
@@ -672,11 +675,21 @@ open class LabActivity : Activity() {
 
     private fun chooseComputer() {
         if (!LabStatus.captureAdmission.canBegin()) { showCaptureBusy(); return }
-        android.app.AlertDialog.Builder(this)
+        val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        android.app.AlertDialog.Builder(this, if (dark) android.R.style.Theme_Material_Dialog_Alert else android.R.style.Theme_Material_Light_Dialog_Alert)
             .setTitle(R.string.connect_computer)
             .setItems(arrayOf(getString(R.string.scan_code), getString(R.string.paste_invitation))) { _, which ->
                 if (which == 0) scanInvitation(false) else pasteSharingInvitation()
-            }.show()
+            }.setNegativeButton(android.R.string.cancel, null).show()
+    }
+
+    private fun openSharingSettings() {
+        if (!LabStatus.captureAdmission.canBegin()) { showCaptureBusy(); return }
+        try {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, R.string.app_settings_unavailable, Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun pasteSharingInvitation() {
@@ -717,6 +730,15 @@ open class LabActivity : Activity() {
         LabStatus.observeClippedFrames(clippingObserver)
         LabStatus.observeClippedInterval(clippingIntervalObserver)
         LabStatus.observePhoneAudio(phoneAudioObserver)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!everydayUi || !LabStatus.captureAdmission.canBegin()) return
+        val permission = sharingPermission(sharingMessage) ?: return
+        if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
+            LabStatus.publish(if (sharingInvitation != null) "Invitation ready. Tap Start sharing to connect." else "Idle")
+        }
     }
 
     override fun onStop() {

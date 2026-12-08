@@ -1,9 +1,19 @@
 package com.sonimesh.opusspike
 
+import android.Manifest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class SharingPresentationTest {
+    @Test fun settingsRecoveryOnlyAppliesToExplicitPermissionFailures() {
+        assertEquals(Manifest.permission.RECORD_AUDIO, sharingPermission("Microphone permission is required for playback capture."))
+        assertEquals(Manifest.permission.POST_NOTIFICATIONS, sharingPermission("Notification permission is required to show capture controls. Enable it in app settings and try again."))
+        assertEquals(Manifest.permission.CAMERA, sharingPermission("Camera permission was not granted. Allow camera access to scan an invitation, or paste it instead."))
+        assertNull(sharingPermission("Screen capture consent was not granted."))
+        assertNull(sharingPermission("Desktop connection failed."))
+    }
+
     @Test fun invitationDoesNotClaimAConnection() {
         assertEquals(SharingPhase.Welcome, phase("Idle", invited = false, busy = false))
         assertEquals(SharingPhase.Ready, phase("Invitation ready. Tap Start sharing to connect.", busy = false))

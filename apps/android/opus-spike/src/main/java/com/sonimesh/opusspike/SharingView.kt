@@ -30,6 +30,7 @@ internal class SharingView(
     private val onTools: () -> Unit,
     private val onPhoneAudio: (Boolean) -> Unit,
     private val onUnmute: () -> Unit,
+    private val onSettings: () -> Unit,
 ) {
     private val dark = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     private val ink = Color.parseColor(if (dark) "#E4EEEA" else "#182C29")
@@ -67,6 +68,7 @@ internal class SharingView(
     private val paste = button(R.string.paste_invitation, false, onPaste)
     private val change = button(R.string.change_computer, false, onScan)
     private val unmute = button(R.string.unmute_sender, false, onUnmute)
+    private val settings = button(R.string.open_app_settings, false, onSettings)
     private val destination = LinearLayout(activity)
     private val statusIcon = ImageView(activity).apply {
         setImageResource(R.drawable.ic_computer)
@@ -122,6 +124,7 @@ internal class SharingView(
         message.setPadding(dp(14), dp(12), dp(14), dp(12))
         hero.addView(message, full(16))
         hero.addView(primary, full(20))
+        hero.addView(settings, full(8))
         hero.addView(unmute, full(8))
         hero.addView(paste, full(8))
         hero.addView(change, full(8))
@@ -187,6 +190,7 @@ internal class SharingView(
         }))
         primary.isEnabled = phase != SharingPhase.Stopping && phase != SharingPhase.Cancelling
         primary.alpha = if (primary.isEnabled) 1f else .55f
+        settings.visibility = if (!busy && phase == SharingPhase.Attention && sharingPermission(rawMessage) != null) View.VISIBLE else View.GONE
         change.visibility = if (hasInvitation && !busy) View.VISIBLE else View.GONE
         paste.visibility = if (!busy && !hasInvitation) View.VISIBLE else View.GONE
         val canUnmute = phase == SharingPhase.Sharing || phase == SharingPhase.Silent || phase == SharingPhase.Reconnecting
@@ -238,6 +242,8 @@ internal class SharingView(
     private fun button(text: Int, filled: Boolean, click: () -> Unit) = Button(activity).apply {
         setText(text)
         isAllCaps = false
+        setSingleLine(false)
+        ellipsize = null
         textSize = 15f
         minHeight = dp(52)
         setTextColor(if (filled) onAccent else accent)

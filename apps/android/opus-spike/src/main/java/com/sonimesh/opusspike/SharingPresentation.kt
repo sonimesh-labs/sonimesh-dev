@@ -1,6 +1,15 @@
 package com.sonimesh.opusspike
 
+import android.Manifest
+
 internal enum class SharingPhase { Welcome, Ready, Authorizing, Cancelling, Cancelled, Connecting, Sharing, Silent, Reconnecting, Stopping, Ended, Attention }
+
+internal fun sharingPermission(message: String): String? = when (message) {
+    "Microphone permission is required for playback capture." -> Manifest.permission.RECORD_AUDIO
+    "Notification permission is required to show capture controls. Enable it in app settings and try again." -> Manifest.permission.POST_NOTIFICATIONS
+    "Camera permission was not granted. Allow camera access to scan an invitation, or paste it instead." -> Manifest.permission.CAMERA
+    else -> null
+}
 
 /** Translate the existing bounded service messages in one place; unknown states never claim playback. */
 internal fun sharingPhase(

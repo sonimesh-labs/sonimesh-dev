@@ -39,6 +39,8 @@
     <string name="stopping_action">Parando…</string>
     <string name="paste_invitation">Colar convite</string>
     <string name="change_computer">Alterar computador</string>
+    <string name="open_app_settings">Abrir configurações do app</string>
+    <string name="app_settings_unavailable">Abra as configurações do Android, selecione SoniMesh e confira as permissões.</string>
     <string name="target_caption">ENVIAR PARA</string>
     <string name="target_empty">Seu computador Windows</string>
     <string name="target_address">Computador · %1$s</string>

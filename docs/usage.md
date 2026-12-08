@@ -62,6 +62,11 @@ their original form. The steps above use the English button names.
 | The PC receives audio but you hear nothing | Selected output, receiver mute/volume, and Windows output volume |
 | Audio stops after an interruption | Stop and start the session again; grant fresh capture permission if requested |
 
+If a required permission was denied, **Open app settings** takes you to SoniMesh
+in Android settings. After granting it, return to the app to continue connecting
+or choose **Start sharing**. Returning from settings does not start capture
+automatically.
+
 Use firewall rules limited to the required application and network profile;
 do not disable the firewall to troubleshoot.
 

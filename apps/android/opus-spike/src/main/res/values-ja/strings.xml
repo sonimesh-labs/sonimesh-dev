@@ -39,6 +39,8 @@
     <string name="stopping_action">停止中…</string>
     <string name="paste_invitation">招待を貼り付けて接続</string>
     <string name="change_computer">パソコンを変更</string>
+    <string name="open_app_settings">アプリの設定を開く</string>
+    <string name="app_settings_unavailable">Android の設定で SoniMesh を選び、権限を確認してください。</string>
     <string name="target_caption">共有先</string>
     <string name="target_empty">Windows パソコン</string>
     <string name="target_address">パソコン · %1$s</string>

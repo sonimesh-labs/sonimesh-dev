@@ -39,6 +39,8 @@
     <string name="stopping_action">Deteniendo…</string>
     <string name="paste_invitation">Pegar invitación</string>
     <string name="change_computer">Cambiar equipo</string>
+    <string name="open_app_settings">Abrir ajustes de la aplicación</string>
+    <string name="app_settings_unavailable">Abre los ajustes de Android, selecciona SoniMesh y revisa sus permisos.</string>
     <string name="target_caption">ENVIAR A</string>
     <string name="target_empty">Tu equipo Windows</string>
     <string name="target_address">Equipo · %1$s</string>
