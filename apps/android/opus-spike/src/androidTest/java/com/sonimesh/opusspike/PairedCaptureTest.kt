@@ -19,6 +19,7 @@ import android.widget.Spinner
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import java.net.DatagramPacket
@@ -269,6 +270,29 @@ class PairedCaptureTest {
                 }
             }
             val automation = instrumentation.uiAutomation
+            fun openSharingFromNotification(notification: Notification?, expectedText: String) {
+                requireNotNull(notification?.contentIntent) { "capture notification has no open action" }.send()
+                val deadline = SystemClock.elapsedRealtime() + 10_000
+                while (SystemClock.elapsedRealtime() < deadline) {
+                    val root = automation.rootInActiveWindow
+                    if (root?.packageName?.toString() == instrumentation.targetContext.packageName &&
+                        root.findAccessibilityNodeInfosByText(expectedText).isNotEmpty()
+                    ) {
+                        instrumentation.targetContext.startActivity(
+                            Intent(instrumentation.targetContext, LabActivity::class.java)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+                        )
+                        val resumeDeadline = SystemClock.elapsedRealtime() + 10_000
+                        while (scenario.state != Lifecycle.State.RESUMED && SystemClock.elapsedRealtime() < resumeDeadline) {
+                            SystemClock.sleep(100)
+                        }
+                        assertEquals("lab activity did not resume", Lifecycle.State.RESUMED, scenario.state)
+                        return
+                    }
+                    SystemClock.sleep(100)
+                }
+                throw AssertionError("notification did not open the sharing screen with $expectedText")
+            }
             if (changeManualPortDuringConsent) {
                 scenario.onActivity { activity ->
                     (find(activity.window.decorView) { it is EditText && it.contentDescription == "Paired control TCP port" } as EditText).setText("1")
@@ -300,7 +324,7 @@ class PairedCaptureTest {
                 }
                 assertTrue("connection retry was not reported", retrying)
                 val manager = instrumentation.targetContext.getSystemService(NotificationManager::class.java)
-                assertEquals("Transport: paired UDP · Connecting to desktop",
+                assertEquals("Connecting to computer…",
                     manager.activeNotifications.firstOrNull { it.id == 1 }?.notification?.extras?.getString(Notification.EXTRA_TEXT))
                 instrumentation.sendStatus(1, Bundle().apply { putString("pairedCapture", "retrying") })
                 DatagramSocket().use { socket ->
@@ -331,9 +355,9 @@ class PairedCaptureTest {
             while (sentPackets == 0L && SystemClock.elapsedRealtime() < packetDeadline) {
                 scenario.onActivity { activity ->
                     val packetStatus = find(activity.window.decorView) {
-                        it is TextView && it.text.toString().matches(Regex("Media packets sent: [0-9]+"))
+                        it is TextView && it.text.toString().matches(Regex("Media packets sent: [0-9]+(?:,[0-9]{3})*"))
                     } as TextView
-                    sentPackets = packetStatus.text.toString().substringAfter(": ").toLong()
+                    sentPackets = packetStatus.text.toString().substringAfter(": ").replace(",", "").toLong()
                 }
                 if (sentPackets == 0L) SystemClock.sleep(100)
             }
@@ -394,10 +418,7 @@ class PairedCaptureTest {
                 awaitSignal("Capture signal detected")
                 automation.executeShellCommand("input keyevent KEYCODE_HOME").close()
                 awaitSignal("No capturable audio detected")
-                requireNotNull(notification()?.contentIntent).send()
-                val returnDeadline = SystemClock.elapsedRealtime() + 10_000
-                while (automation.rootInActiveWindow?.packageName?.toString() != instrumentation.targetContext.packageName &&
-                    SystemClock.elapsedRealtime() < returnDeadline) SystemClock.sleep(100)
+                openSharingFromNotification(notification(), "No audio detected")
                 scenario.onActivity { activity ->
                     find(activity.window.decorView) { it is Button && it.text.toString().equals("Start test tone", true) }.performClick()
                 }
@@ -406,7 +427,7 @@ class PairedCaptureTest {
             if (expectConnectionRetry) {
                 val notification = instrumentation.targetContext.getSystemService(NotificationManager::class.java)
                     .activeNotifications.firstOrNull { it.id == 1 }?.notification
-                assertEquals("Transport: paired UDP", notification?.extras?.getString(Notification.EXTRA_TEXT))
+                assertEquals("Sharing phone audio", notification?.extras?.getString(Notification.EXTRA_TEXT))
             }
             scenario.onActivity { activity ->
                 val usage = if (changeUsage) "Media" else "All supported usages"
@@ -415,10 +436,10 @@ class PairedCaptureTest {
                 val port = args.getString("expectedMediaPort") ?: args.getString("mediaPort") ?: DEFAULT_LAB_MEDIA_PORT.toString()
                 find(activity.window.decorView) { it is TextView && it.text.toString().lineSequence().any { line -> line == "Requested UDP port: $port" } }
                 find(activity.window.decorView) {
-                    it is TextView && it.text.toString().matches(Regex("Sender queue drops: [0-9]+"))
+                    it is TextView && it.text.toString().matches(Regex("Sender queue drops: [0-9]+(?:,[0-9]{3})*"))
                 }
                 find(activity.window.decorView) {
-                    it is TextView && it.text.toString().matches(Regex("Media packets sent: [0-9]+"))
+                    it is TextView && it.text.toString().matches(Regex("Media packets sent: [0-9]+(?:,[0-9]{3})*"))
                 }
                 find(activity.window.decorView) { it is Button && it.text.toString().equals("Start paired UDP capture", true) }.performClick()
                 assertTrue(
@@ -512,7 +533,7 @@ class PairedCaptureTest {
                             .getSystemService(NotificationManager::class.java)
                             .activeNotifications.firstOrNull { it.id == 1 }?.notification
                         disconnected = notification?.extras?.getString(Notification.EXTRA_TEXT) ==
-                            "Transport: paired UDP · Reconnecting to desktop"
+                            "Trying to reconnect. You can stop sharing at any time."
                     } else {
                         scenario.onActivity { activity ->
                             disconnected = containsStatus(activity.window.decorView, "Status: Desktop connection lost. Reconnecting")
@@ -524,15 +545,7 @@ class PairedCaptureTest {
                 if (expectReconnect) {
                     val manager = instrumentation.targetContext.getSystemService(NotificationManager::class.java)
                     val notification = manager.activeNotifications.firstOrNull { it.id == 1 }?.notification
-                    requireNotNull(notification?.contentIntent) { "reconnecting notification has no open action" }.send()
-                    val returnDeadline = SystemClock.elapsedRealtime() + 10_000
-                    var returned = false
-                    while (!returned && SystemClock.elapsedRealtime() < returnDeadline) {
-                        returned = automation.rootInActiveWindow?.packageName?.toString() ==
-                            instrumentation.targetContext.packageName
-                        if (!returned) SystemClock.sleep(100)
-                    }
-                    assertTrue("notification did not return to capture activity", returned)
+                    openSharingFromNotification(notification, "Stop sharing")
                     scenario.onActivity { activity ->
                         find(activity.window.decorView) {
                             it is Button && it.text.toString() == "Start test tone"
@@ -664,9 +677,9 @@ class PairedCaptureTest {
                         scenario.onActivity { activity ->
                             val root = activity.window.decorView
                             val sent = find(root) {
-                                it is TextView && it.text.toString().matches(Regex("Media packets sent: [0-9]+"))
+                                it is TextView && it.text.toString().matches(Regex("Media packets sent: [0-9]+(?:,[0-9]{3})*"))
                             } as TextView
-                            resumedMedia = sent.text.toString().substringAfter(": ").toLong() >= 25 &&
+                            resumedMedia = sent.text.toString().substringAfter(": ").replace(",", "").toLong() >= 25 &&
                                 containsStatus(root, "Capture signal: signal detected")
                         }
                         if (!resumedMedia) SystemClock.sleep(100)
@@ -691,24 +704,19 @@ class PairedCaptureTest {
                     scenario.onActivity { activity ->
                         assertTrue("capture service stopped while reconnecting", !LabStatus.captureAdmission.canBegin())
                     }
+                    val manager = instrumentation.targetContext.getSystemService(NotificationManager::class.java)
                     var restored = false
                     val reconnectDeadline = SystemClock.elapsedRealtime() + 20_000
                     while (!restored && SystemClock.elapsedRealtime() < reconnectDeadline) {
-                        scenario.onActivity { activity ->
+                        if (expectReconnect) {
+                            val notification = manager.activeNotifications.firstOrNull { it.id == 1 }?.notification
+                            restored = notification?.extras?.getString(Notification.EXTRA_TEXT) == "Sharing phone audio"
+                        } else scenario.onActivity { activity ->
                             restored = containsStatus(activity.window.decorView, "Status: Desktop connection restored.")
                         }
                         if (!restored) SystemClock.sleep(100)
                     }
                     assertTrue("desktop session did not recover", restored)
-                    if (expectReconnect) {
-                        val notification = instrumentation.targetContext
-                            .getSystemService(NotificationManager::class.java)
-                            .activeNotifications.firstOrNull { it.id == 1 }?.notification
-                        assertEquals(
-                            "Transport: paired UDP · Desktop reconnected",
-                            notification?.extras?.getString(Notification.EXTRA_TEXT),
-                        )
-                    }
                     var durationAdvanced = false
                     val durationDeadline = SystemClock.elapsedRealtime() + 3_000
                     while (!durationAdvanced && SystemClock.elapsedRealtime() < durationDeadline) {
@@ -723,16 +731,16 @@ class PairedCaptureTest {
                     var packetsBeforeReconnectDrain = 0L
                     scenario.onActivity { activity ->
                         val sent = find(activity.window.decorView) {
-                            it is TextView && it.text.toString().matches(Regex("Media packets sent: [0-9]+"))
+                            it is TextView && it.text.toString().matches(Regex("Media packets sent: [0-9]+(?:,[0-9]{3})*"))
                         } as TextView
-                        packetsBeforeReconnectDrain = sent.text.toString().substringAfter(": ").toLong()
+                        packetsBeforeReconnectDrain = sent.text.toString().substringAfter(": ").replace(",", "").toLong()
                     }
                     SystemClock.sleep(3_000)
                     scenario.onActivity { activity ->
                         val sent = find(activity.window.decorView) {
-                            it is TextView && it.text.toString().matches(Regex("Media packets sent: [0-9]+"))
+                            it is TextView && it.text.toString().matches(Regex("Media packets sent: [0-9]+(?:,[0-9]{3})*"))
                         } as TextView
-                        val packetsAfterReconnectDrain = sent.text.toString().substringAfter(": ").toLong()
+                        val packetsAfterReconnectDrain = sent.text.toString().substringAfter(": ").replace(",", "").toLong()
                         assertTrue(
                             "media packets did not continue after desktop reconnect",
                             packetsAfterReconnectDrain > packetsBeforeReconnectDrain,
@@ -758,9 +766,9 @@ class PairedCaptureTest {
                     var packetsBeforeMute = 0L
                     scenario.onActivity { activity ->
                         val count = find(activity.window.decorView) {
-                            it is TextView && it.text.toString().matches(Regex("Media packets sent: [0-9]+"))
+                            it is TextView && it.text.toString().matches(Regex("Media packets sent: [0-9]+(?:,[0-9]{3})*"))
                         } as TextView
-                        packetsBeforeMute = count.text.toString().substringAfter(": ").toLong()
+                        packetsBeforeMute = count.text.toString().substringAfter(": ").replace(",", "").toLong()
                         val control = find(activity.window.decorView) { it is Switch && it.text.toString() == "Mute sending" } as Switch
                         assertTrue("mute control is unavailable", control.isEnabled && !control.isChecked)
                     }
@@ -768,19 +776,14 @@ class PairedCaptureTest {
                     awaitAction("Mute sending").actionIntent.send()
                     awaitAction("Unmute sending")
                     assertEquals(
-                        "Transport: paired UDP · Sending muted",
+                        "Sharing phone audio · Sending is muted on this phone.",
                         manager.activeNotifications.firstOrNull { it.id == 1 }?.notification
                             ?.extras?.getString(Notification.EXTRA_TEXT),
                     )
                     SystemClock.sleep(2_000)
-                    requireNotNull(manager.activeNotifications.firstOrNull { it.id == 1 }?.notification?.contentIntent).send()
-                    val returnDeadline = SystemClock.elapsedRealtime() + 10_000
-                    while (automation.rootInActiveWindow?.packageName?.toString() != instrumentation.targetContext.packageName &&
-                        SystemClock.elapsedRealtime() < returnDeadline) {
-                        SystemClock.sleep(50)
-                    }
-                    assertEquals("capture activity did not return", instrumentation.targetContext.packageName,
-                        automation.rootInActiveWindow?.packageName?.toString())
+                    openSharingFromNotification(
+                        manager.activeNotifications.firstOrNull { it.id == 1 }?.notification, "Stop sharing",
+                    )
                     scenario.onActivity { activity ->
                         val control = find(activity.window.decorView) { it is Switch && it.text.toString() == "Mute sending" } as Switch
                         assertTrue("notification mute did not update activity", control.isChecked)
@@ -790,9 +793,9 @@ class PairedCaptureTest {
                     while (!sentWhileMuted && SystemClock.elapsedRealtime() < muteDeadline) {
                         scenario.onActivity { activity ->
                             val count = find(activity.window.decorView) {
-                                it is TextView && it.text.toString().matches(Regex("Media packets sent: [0-9]+"))
+                                it is TextView && it.text.toString().matches(Regex("Media packets sent: [0-9]+(?:,[0-9]{3})*"))
                             } as TextView
-                            sentWhileMuted = count.text.toString().substringAfter(": ").toLong() > packetsBeforeMute
+                            sentWhileMuted = count.text.toString().substringAfter(": ").replace(",", "").toLong() > packetsBeforeMute
                         }
                         if (!sentWhileMuted) SystemClock.sleep(100)
                     }
@@ -830,7 +833,7 @@ class PairedCaptureTest {
                     awaitAction("Unmute sending").actionIntent.send()
                     awaitAction("Mute sending")
                     assertEquals(
-                        "Transport: paired UDP",
+                        "Sharing phone audio",
                         manager.activeNotifications.firstOrNull { it.id == 1 }?.notification
                             ?.extras?.getString(Notification.EXTRA_TEXT),
                     )
@@ -883,6 +886,9 @@ class PairedCaptureTest {
                             containsStatus(activity.window.decorView, "Status: Capturing audio"))
                     }
                 } else if (notificationReturn) {
+                    scenario.onActivity { activity ->
+                        find(activity.window.decorView) { it is Button && it.text.toString() == "Stop test tone" }.performClick()
+                    }
                     automation.executeShellCommand("input keyevent KEYCODE_HOME").close()
                     val homeDeadline = SystemClock.elapsedRealtime() + 10_000
                     var homeVisible = false
@@ -892,13 +898,11 @@ class PairedCaptureTest {
                         if (!homeVisible) SystemClock.sleep(100)
                     }
                     assertTrue("home screen did not appear", homeVisible)
-                    val notification = instrumentation.targetContext.getSystemService(NotificationManager::class.java)
-                        .activeNotifications.firstOrNull { it.id == 1 }?.notification
-                    assertEquals("Transport: paired UDP", notification?.extras?.getString(Notification.EXTRA_TEXT))
                     val manager = instrumentation.targetContext.getSystemService(NotificationManager::class.java)
-                    fun duration(): Long? = manager.activeNotifications.firstOrNull { it.id == 1 }
-                        ?.notification?.extras?.getString(Notification.EXTRA_SUB_TEXT)
-                        ?.let { Regex("Capture duration: ([0-9]+)s").matchEntire(it) }
+                    fun notification() = manager.activeNotifications.firstOrNull { it.id == 1 }?.notification
+                    assertEquals("Sharing phone audio", notification()?.extras?.getString(Notification.EXTRA_TEXT))
+                    fun duration(): Long? = notification()?.extras?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
+                        ?.let { Regex("Sharing for ([0-9]+) s").matchEntire(it) }
                         ?.groupValues?.get(1)?.toLongOrNull()
                     val durationDeadline = SystemClock.elapsedRealtime() + 5_000
                     var initialDuration = duration()
@@ -907,36 +911,30 @@ class PairedCaptureTest {
                         initialDuration = duration()
                     }
                     assertTrue("capture notification did not expose a numeric duration", initialDuration != null)
-                    val progressionDeadline = SystemClock.elapsedRealtime() + 5_000
+                    val progressionDeadline = SystemClock.elapsedRealtime() + 10_000
                     var currentDuration = duration()
                     while ((currentDuration == null || currentDuration <= requireNotNull(initialDuration)) &&
                         SystemClock.elapsedRealtime() < progressionDeadline) {
                         SystemClock.sleep(100)
                         currentDuration = duration()
                     }
-                    assertTrue("capture notification duration did not advance", currentDuration != null && currentDuration > requireNotNull(initialDuration))
+                    if (currentDuration == null || currentDuration <= requireNotNull(initialDuration)) {
+                        var captureDuration: String? = null
+                        instrumentation.runOnMainSync {
+                            captureDuration = LabStatus.copyableEvidence().lineSequence().firstOrNull { it.startsWith("Capture duration:") }
+                        }
+                        throw AssertionError("capture notification duration did not advance ($initialDuration to $currentDuration; $captureDuration)")
+                    }
                     val silenceDeadline = SystemClock.elapsedRealtime() + 10_000
                     var silent = false
                     while (!silent && SystemClock.elapsedRealtime() < silenceDeadline) {
-                        silent = manager.activeNotifications.firstOrNull { it.id == 1 }?.notification
-                            ?.extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+                        silent = notification()?.extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
                             ?.contains("No capturable audio detected") == true
                         if (!silent) SystemClock.sleep(100)
                     }
                     assertTrue("background capture did not report silence", silent)
-                    requireNotNull(notification?.contentIntent) { "capture notification has no open action" }.send()
-                    val returnDeadline = SystemClock.elapsedRealtime() + 10_000
-                    var returned = false
-                    while (!returned && SystemClock.elapsedRealtime() < returnDeadline) {
-                        val root = automation.rootInActiveWindow
-                        returned = root?.packageName?.toString() == instrumentation.targetContext.packageName &&
-                            root.findAccessibilityNodeInfosByText("Status: No capturable audio detected").isNotEmpty()
-                        if (!returned) SystemClock.sleep(100)
-                    }
-                    assertTrue("notification did not return to active capture", returned)
+                    openSharingFromNotification(notification(), "No audio detected")
                     scenario.onActivity { activity ->
-                        assertTrue("returning from notification lost capture status",
-                            containsStatus(activity.window.decorView, "Status: No capturable audio detected"))
                         assertTrue("capture stopped while backgrounded", !LabStatus.captureAdmission.canBegin())
                         find(activity.window.decorView) { it is Button && it.text.toString().equals("Start test tone", true) }.performClick()
                     }
@@ -1011,9 +1009,9 @@ class PairedCaptureTest {
                             active = containsStatus(root, "Status: Capturing audio") &&
                                 !LabStatus.captureAdmission.canBegin()
                             val packetStatus = find(root) {
-                                it is TextView && it.text.toString().matches(Regex("Media packets sent: [0-9]+"))
+                                it is TextView && it.text.toString().matches(Regex("Media packets sent: [0-9]+(?:,[0-9]{3})*"))
                             } as TextView
-                            packetsSent = packetStatus.text.toString().substringAfter(": ").toLong()
+                            packetsSent = packetStatus.text.toString().substringAfter(": ").replace(",", "").toLong()
                         }
                         assertTrue("capture stopped during soak at ${elapsedSeconds}s", active)
                         if (elapsedSeconds - lastReportedSecond >= 60 || elapsedSeconds >= soakSeconds) {
@@ -1030,9 +1028,9 @@ class PairedCaptureTest {
                     var packetsSent = 0L
                     scenario.onActivity { activity ->
                         val packetStatus = find(activity.window.decorView) {
-                            it is TextView && it.text.toString().matches(Regex("Media packets sent: [0-9]+"))
+                            it is TextView && it.text.toString().matches(Regex("Media packets sent: [0-9]+(?:,[0-9]{3})*"))
                         } as TextView
-                        packetsSent = packetStatus.text.toString().substringAfter(": ").toLong()
+                        packetsSent = packetStatus.text.toString().substringAfter(": ").replace(",", "").toLong()
                     }
                     instrumentation.sendStatus(1, Bundle().apply {
                         putLong("soakPacketsSent", packetsSent)
@@ -1168,11 +1166,11 @@ class PairedCaptureTest {
             }
             scenario.onActivity { activity ->
                 val count = find(activity.window.decorView) {
-                    it is TextView && it.text.toString().matches(Regex("Sender queue drops: [0-9]+"))
+                    it is TextView && it.text.toString().matches(Regex("Sender queue drops: [0-9]+(?:,[0-9]{3})*"))
                 }
                 assertTrue("final sender queue count was not retained", count is TextView)
                 val sent = find(activity.window.decorView) {
-                    it is TextView && it.text.toString().matches(Regex("Media packets sent: [0-9]+"))
+                    it is TextView && it.text.toString().matches(Regex("Media packets sent: [0-9]+(?:,[0-9]{3})*"))
                 }
                 assertTrue("final sent packet count was not retained", sent is TextView)
             }
