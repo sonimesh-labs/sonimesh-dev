@@ -46,6 +46,16 @@ For the desktop UI, run `npm test` and `npm run build` in `apps/desktop-ui`.
 For Android, run `./gradlew lintDebug testDebugUnitTest assembleDebug` in
 `apps/android` (use `.\gradlew.bat` on Windows).
 
+For localization changes, also run `python tools/check_localization.py`.
+Desktop catalogs live in `apps/desktop-ui/src/locales/`: English messages are
+keys, and complete messages use named placeholders such as `{device}`. Android
+uses `res/values*/strings.xml` in each app, with positional placeholders such as
+`%1$s`. Edit these committed catalogs directly and keep placeholders consistent.
+The checks validate all six translations; desktop tests also check literal
+translation calls. Translate at the display boundary, preserving protocol states,
+device names, and exported evidence. Android's `LocalizedText.kt` maps existing
+canonical status messages to resources; extend it when adding a new status.
+
 The [CI workflow](../.github/workflows/ci.yml) defines the complete automated
 checks, including protocol vectors, Rust lint/tests, Android checks, UI checks,
 and finite fuzz runs. [Fuzz instructions](../fuzz/README.md) cover targeted local

@@ -38,6 +38,18 @@ Browser preview mode uses synthetic state and does not receive audio. Sending
 and receiving indicators describe activity at that end of the connection;
 they do not establish that sound is audible from the selected output.
 
+## Language
+
+Both apps follow the system language by default and support English, Simplified
+Chinese, Traditional Chinese, Japanese, Korean, Spanish, and Brazilian Portuguese.
+Choose **Language** in connection help to select a language explicitly or return
+to the system setting. Each device remembers its own choice. Android 13 and later
+also expose the app language in system settings.
+
+Finish the Android permission request or stop sharing before changing language
+inside the app. Device names, addresses, and copied diagnostic evidence keep
+their original form. The steps above use the English button names.
+
 ## If there is no sound
 
 | Observation | Check |
