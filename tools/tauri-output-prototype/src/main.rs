@@ -1,5 +1,5 @@
 use serde::Serialize;
-mod bluetooth;
+use sonimesh_platform::bluetooth;
 mod loopback;
 use sonimesh_paired_lab_control as lab;
 use std::sync::{

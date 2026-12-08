@@ -1,5 +1,8 @@
+//! Windows system-routed Bluetooth media playback.
+
 use serde::Serialize;
 
+/// Paired playback sources and the generation for selecting one.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Candidates {
@@ -9,20 +12,28 @@ pub struct Candidates {
     capability: PlaybackCapability,
 }
 
+/// How the host can receive Bluetooth audio.
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "PascalCase")]
 pub enum PlaybackCapability {
+    /// The application can receive decoded audio samples.
     ApplicationPcmSource,
+    /// The operating system owns audio playback.
     SystemRouted,
+    /// The platform does not support playback.
     Unsupported,
 }
 
+/// State of the selected playback connection.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PlaybackState {
+    /// No connection is enabled.
     Idle,
+    /// Windows is accepting a connection from the selected source.
     Waiting,
+    /// Windows reports an open connection.
     Open,
 }
 
@@ -88,9 +99,20 @@ mod platform {
         } else {
             "Windows could not open the playback connection. Check the source and try again."
         };
-        format!("{message} (Windows error 0x{:08X})", code as u32)
+        format!("{message} (Windows error 0x{code:08X})")
     }
 
+    fn open(connection: &AudioPlaybackConnection) -> Result<(), String> {
+        let result = connection.Open().map_err(|error| error.to_string())?;
+        let status = result.Status().map_err(|error| error.to_string())?;
+        if status != AudioPlaybackConnectionOpenResultStatus::Success {
+            let code = result.ExtendedError().map_err(|error| error.to_string())?.0;
+            return Err(open_error(status, code));
+        }
+        Ok(())
+    }
+
+    /// Owns one Windows Bluetooth playback connection.
     #[derive(Default)]
     pub struct Bluetooth {
         devices: Vec<DeviceInformation>,
@@ -100,6 +122,10 @@ mod platform {
     }
 
     impl Bluetooth {
+        /// Opens the Windows Bluetooth settings page.
+        ///
+        /// # Errors
+        /// Returns an error if Windows Settings cannot be launched.
         pub fn open_settings() -> Result<(), String> {
             std::process::Command::new("explorer.exe")
                 .arg("ms-settings:bluetooth")
@@ -108,6 +134,10 @@ mod platform {
                 .map_err(|error| error.to_string())
         }
 
+        /// Refreshes paired playback sources.
+        ///
+        /// # Errors
+        /// Returns an error if Windows cannot enumerate sources.
         pub fn refresh(&mut self) -> Result<Candidates, String> {
             let selector =
                 AudioPlaybackConnection::GetDeviceSelector().map_err(|e| e.to_string())?;
@@ -162,6 +192,10 @@ mod platform {
             Ok(connection)
         }
 
+        /// Allows the selected phone to initiate a connection.
+        ///
+        /// # Errors
+        /// Returns an error if the selection expired or Windows cannot start playback.
         pub fn prepare(&mut self, generation: u32, index: usize) -> Result<(), String> {
             let connection = self.start(generation, index)?;
             self.connection = Some(connection);
@@ -169,26 +203,40 @@ mod platform {
             Ok(())
         }
 
+        /// Starts and opens a playback connection to the selected phone.
+        ///
+        /// # Errors
+        /// Returns an error if the selection expired or Windows rejects the connection.
         pub fn connect(&mut self, generation: u32, index: usize) -> Result<(), String> {
             let connection = self.start(generation, index)?;
-            let result: Result<(), String> = (|| {
-                let result = connection.Open().map_err(|e| e.to_string())?;
-                let status = result.Status().map_err(|e| e.to_string())?;
-                if status != AudioPlaybackConnectionOpenResultStatus::Success {
-                    let code = result.ExtendedError().map_err(|e| e.to_string())?.0;
-                    return Err(open_error(status, code));
-                }
-                Ok(())
-            })();
-            if result.is_err() {
+            if let Err(error) = open(&connection) {
                 let _ = connection.Close();
+                return Err(error);
             }
-            result?;
             self.connection = Some(connection);
             self.opened = true;
             Ok(())
         }
 
+        /// Tries to open the current prepared connection again.
+        ///
+        /// # Errors
+        /// Returns an error if no connection is prepared or Windows rejects the connection.
+        pub fn retry(&mut self) -> Result<PlaybackState, String> {
+            let state = self.status()?;
+            if state == PlaybackState::Open {
+                return Ok(state);
+            }
+            let connection = self.connection.as_ref().ok_or("Select a listed source.")?;
+            open(connection)?;
+            self.opened = true;
+            Ok(PlaybackState::Open)
+        }
+
+        /// Reads the Windows connection state and releases a closed connection.
+        ///
+        /// # Errors
+        /// Returns an error if the state cannot be read or the closed connection cannot be released.
         pub fn status(&mut self) -> Result<PlaybackState, String> {
             let Some(connection) = &self.connection else {
                 return Ok(PlaybackState::Idle);
@@ -208,11 +256,16 @@ mod platform {
             Ok(PlaybackState::Idle)
         }
 
+        /// Closes the current Windows playback connection.
+        ///
+        /// # Errors
+        /// Returns an error if Windows cannot close the connection.
         pub fn disconnect(&mut self) -> Result<(), String> {
-            self.opened = false;
-            if let Some(connection) = self.connection.take() {
+            if let Some(connection) = &self.connection {
                 connection.Close().map_err(|e| e.to_string())?;
             }
+            self.connection = None;
+            self.opened = false;
             Ok(())
         }
     }
@@ -263,7 +316,7 @@ mod platform {
             assert!(
                 open_error(
                     AudioPlaybackConnectionOpenResultStatus::UnknownFailure,
-                    0x8007_001F_u32 as i32
+                    i32::from_be_bytes([0x80, 0x07, 0x00, 0x1F])
                 )
                 .contains("0x8007001F")
             );
@@ -274,6 +327,7 @@ mod platform {
             let mut bluetooth = Bluetooth::default();
             assert!(bluetooth.connect(1, 0).is_err());
             assert!(bluetooth.connect(0, 0).is_err());
+            assert!(bluetooth.retry().is_err());
             assert_eq!(bluetooth.status().unwrap(), PlaybackState::Idle);
             bluetooth.disconnect().unwrap();
         }
@@ -398,29 +452,62 @@ mod platform {
 #[cfg(not(windows))]
 mod platform {
     use super::{Candidates, PlaybackCapability, PlaybackState};
+    /// Stub for platforms without Windows system playback.
     #[derive(Default)]
     pub struct Bluetooth;
     impl Bluetooth {
+        /// Reports that Bluetooth Settings requires Windows.
+        ///
+        /// # Errors
+        /// Always returns an unsupported platform error.
         pub fn open_settings() -> Result<(), String> {
             Err("Bluetooth settings are available on Windows.".into())
         }
 
+        /// Returns an empty list on unsupported platforms.
+        ///
+        /// # Errors
+        /// This stub does not return errors.
         pub fn refresh(&mut self) -> Result<Candidates, String> {
             Ok(Candidates {
                 generation: 0,
                 names: Vec::new(),
+                ids: Vec::new(),
                 capability: PlaybackCapability::Unsupported,
             })
         }
+        /// Reports that opening a playback connection requires Windows.
+        ///
+        /// # Errors
+        /// Always returns an unsupported platform error.
         pub fn connect(&mut self, _: u32, _: usize) -> Result<(), String> {
             Err("Bluetooth playback experiment requires Windows.".into())
         }
+        /// Reports that allowing inbound playback requires Windows.
+        ///
+        /// # Errors
+        /// Always returns an unsupported platform error.
         pub fn prepare(&mut self, _: u32, _: usize) -> Result<(), String> {
             Err("Bluetooth playback experiment requires Windows.".into())
         }
+        /// Reports that retrying a playback connection requires Windows.
+        ///
+        /// # Errors
+        /// Always returns an unsupported platform error.
+        pub fn retry(&mut self) -> Result<PlaybackState, String> {
+            Err("Bluetooth playback experiment requires Windows.".into())
+        }
+        /// Returns the idle state.
+        ///
+        /// # Errors
+        /// This stub does not return errors.
         pub fn status(&mut self) -> Result<PlaybackState, String> {
             Ok(PlaybackState::Idle)
         }
+        /// Leaves the stub idle.
+        ///
+        /// # Errors
+        /// This stub does not return errors.
         pub fn disconnect(&mut self) -> Result<(), String> {
             Ok(())
         }

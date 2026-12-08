@@ -11,7 +11,7 @@ tauri-build = "=2.6.3"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-sonimesh-platform = { path = "../../crates/sonimesh-platform", features = ["cpal-output"] }
+sonimesh-platform = { path = "../../crates/sonimesh-platform", features = ["bluetooth-playback", "cpal-output"] }
 sonimesh-paired-lab-control = { path = "../paired-lab-control" }
 tauri = "=2.11.6"
 

@@ -1,5 +1,7 @@
 //! Platform adapter contracts kept independent of Tauri and web views.
 
+#[cfg(feature = "bluetooth-playback")]
+pub mod bluetooth;
 mod config;
 #[cfg(all(windows, feature = "cpal-output"))]
 mod cpal_callback;
