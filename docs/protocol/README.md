@@ -2,9 +2,8 @@
 
 These public vectors pin specific wire and cryptographic boundaries; they are
 test fixtures, not proof of a deployed transport or cross-platform pairing.
-See the [security model](../security-model.md), [ADR index](../adr/README.md),
-and [development checks](../development.md) for the governing decisions and
-verification commands.
+See the [security model](../security-model.md), [limits](limits.md), and
+[build checks](../build.md) for the governing contracts and verification.
 
 | Boundary | Vectors |
 | --- | --- |

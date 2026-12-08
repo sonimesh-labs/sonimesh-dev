@@ -1,4 +1,6 @@
 /target/
+/.dev/
+/AGENTS.md
 /tools/tauri-output-prototype/target/
 /tools/paired-lab-control/target/
 /tools/tauri-output-prototype/gen/

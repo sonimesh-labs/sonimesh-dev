@@ -2,7 +2,7 @@
 
 These vectors fix the version-one control frame length prefix and Protobuf field
 encoding for a Kotlin client. It is a wire-format contract only; control frames
-must still arrive through the future authenticated control channel.
+must arrive through an authenticated control channel.
 
 ## Envelope
 
@@ -45,7 +45,12 @@ as a command.
 
 `media_key_epoch` is a `uint32` on the Protobuf wire but must not exceed
 `65535`. Start and Stop commands bind this exact epoch to the media session and
-stream identity; see [ADR 0006](../adr/0006-media-key-epoch-control.md).
+stream identity. An identical completed Start is idempotent; conflicting
+parameters under the same identity are rejected. A higher epoch for the same
+session/stream explicitly rotates the media context and retires old replay,
+jitter, decoder, and queued PCM state before admission resumes. A stale Stop
+cannot stop a different active epoch. There is no old/new epoch overlap.
+Epochs cannot wrap: after `65535`, establish a fresh session and root secret.
 
 ## Epoch-bearing StopStream
 
@@ -131,7 +136,7 @@ rate window, the 1-8 channel window, the 10/20 ms frame duration, the 512-byte
 status/error detail bound, and the 16-bit media key epoch are all rejected,
 mirroring `src/control.rs`. The `tools/check_media_limits.py` verifier
 cross-checks the sample-rate and channel window and the detail bound
-(mvp-baseline capacities), the 16-bit epoch pin in this document,
+([protocol limits](limits.md)), the 16-bit epoch pin in this document,
 `src/control.rs`, and the `ControlFrame.kt` mirror, so any drift between the
 three sources fails CI.
 

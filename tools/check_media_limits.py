@@ -9,7 +9,7 @@ frame bound, the start-stream 8-192 kHz / 1-8 channel window, a 512-byte
 detail bound, and the 16-bit media key epoch. The Rust
 sources (crates/sonimesh-protocol/src/media_header.rs, media_crypto.rs,
 control.rs), the Android host-JVM mirrors (MediaHeader.kt, MediaCrypto.kt,
-ControlFrame.kt), and the `docs/mvp-baseline.md` capacities table all pin the
+ControlFrame.kt), and the `docs/protocol/limits.md` capacities table all pin the
 same contract. The app-domain allocator no-reuse record
 (crates/sonimesh-app/src/media_session_allocator.rs, ADR 0017) is pinned the
 same way as a 16-entry per-pairing bound. This script re-reads every pin with a
@@ -71,7 +71,7 @@ KOTLIN_DIR = (
 KOTLIN_MEDIA_HEADER_PATH = KOTLIN_DIR / "protocol" / "MediaHeader.kt"
 KOTLIN_MEDIA_CRYPTO_PATH = KOTLIN_DIR / "security" / "MediaCrypto.kt"
 KOTLIN_CONTROL_PATH = KOTLIN_DIR / "protocol" / "ControlFrame.kt"
-MVP_BASELINE_PATH = REPO_ROOT / "docs" / "mvp-baseline.md"
+MEDIA_LIMITS_PATH = REPO_ROOT / "docs" / "protocol" / "limits.md"
 CONTROL_FRAME_VECTORS_PATH = (
     REPO_ROOT / "docs" / "protocol" / "control-frame-vectors.md"
 )
@@ -450,36 +450,36 @@ def validate_media_limits() -> list[str]:
     if MAX_CONTROL_CHANNELS != 8:
         errors.append("start-stream channel bound is not 8")
 
-    capacities = parse_doc_capacities(MVP_BASELINE_PATH.read_text(encoding="utf-8"))
+    capacities = parse_doc_capacities(MEDIA_LIMITS_PATH.read_text(encoding="utf-8"))
     for boundary, name in DOC_BOUNDARIES:
         documented = capacities.get(boundary)
         if documented is None:
-            errors.append(f"mvp-baseline capacities table is missing {boundary}")
+            errors.append(f"protocol limits capacities table is missing {boundary}")
             continue
         expected = CONTRACTS[name]
         if documented != expected:
             errors.append(
-                f"mvp-baseline documents {boundary} as {documented}, "
+                f"protocol limits documents {boundary} as {documented}, "
                 f"expected {expected}"
             )
 
     start_stream = parse_doc_start_stream(
-        MVP_BASELINE_PATH.read_text(encoding="utf-8")
+        MEDIA_LIMITS_PATH.read_text(encoding="utf-8")
     )
     if start_stream is None:
-        errors.append("mvp-baseline capacities table is missing the start-stream row")
+        errors.append("protocol limits capacities table is missing the start-stream row")
     else:
         min_hz, max_hz, max_channels, durations = start_stream
         if min_hz != MIN_CONTROL_SAMPLE_RATE_HZ:
-            errors.append(f"mvp-baseline start-stream minimum is {min_hz} Hz")
+            errors.append(f"protocol limits start-stream minimum is {min_hz} Hz")
         if max_hz != MAX_CONTROL_SAMPLE_RATE_HZ:
-            errors.append(f"mvp-baseline start-stream maximum is {max_hz} Hz")
+            errors.append(f"protocol limits start-stream maximum is {max_hz} Hz")
         if max_channels != MAX_CONTROL_CHANNELS:
             errors.append(
-                f"mvp-baseline start-stream channel bound is {max_channels}"
+                f"protocol limits start-stream channel bound is {max_channels}"
             )
         if durations != (10, 20):
-            errors.append(f"mvp-baseline start-stream durations are {durations}")
+            errors.append(f"protocol limits start-stream durations are {durations}")
 
     epoch_pin = parse_control_epoch_pin(
         CONTROL_FRAME_VECTORS_PATH.read_text(encoding="utf-8")
@@ -612,12 +612,12 @@ class MediaLimitsTests(unittest.TestCase):
         self.assertEqual(kotlin["MAX_MEDIA_KEY_EPOCH"], 65_535)
 
     def test_doc_parser_reads_all_capacity_rows(self) -> None:
-        capacities = parse_doc_capacities(MVP_BASELINE_PATH.read_text(encoding="utf-8"))
+        capacities = parse_doc_capacities(MEDIA_LIMITS_PATH.read_text(encoding="utf-8"))
         for boundary, name in DOC_BOUNDARIES:
             self.assertEqual(capacities[boundary], CONTRACTS[name], boundary)
 
     def test_start_stream_doc_row_parses(self) -> None:
-        source = MVP_BASELINE_PATH.read_text(encoding="utf-8")
+        source = MEDIA_LIMITS_PATH.read_text(encoding="utf-8")
         self.assertEqual(parse_doc_start_stream(source), (8_000, 192_000, 8, (10, 20)))
 
     def test_epoch_doc_pin_parses(self) -> None:
@@ -632,15 +632,15 @@ class MediaLimitsTests(unittest.TestCase):
         self.assertEqual(kotlin["MAX_MEDIA_KEY_EPOCH"], 65_535)
 
     def test_doc_parser_detects_a_tampered_capacity(self) -> None:
-        source = MVP_BASELINE_PATH.read_text(encoding="utf-8")
+        source = MEDIA_LIMITS_PATH.read_text(encoding="utf-8")
         tampered = source.replace("| Media fixed header | 36 bytes |", "| Media fixed header | 40 bytes |")
         capacities = parse_doc_capacities(tampered)
         self.assertEqual(capacities["Media fixed header"], 40)
 
     def test_validation_reports_a_tampered_doc_capacity(self) -> None:
-        original = MVP_BASELINE_PATH.read_text(encoding="utf-8")
+        original = MEDIA_LIMITS_PATH.read_text(encoding="utf-8")
         try:
-            MVP_BASELINE_PATH.write_text(
+            MEDIA_LIMITS_PATH.write_text(
                 original.replace("| Media fixed header | 36 bytes |", "| Media fixed header | 40 bytes |"),
                 encoding="utf-8",
                 newline="\n",
@@ -648,10 +648,10 @@ class MediaLimitsTests(unittest.TestCase):
             errors = validate_media_limits()
             self.assertTrue(any("Media fixed header" in error for error in errors))
         finally:
-            MVP_BASELINE_PATH.write_text(original, encoding="utf-8", newline="\n")
+            MEDIA_LIMITS_PATH.write_text(original, encoding="utf-8", newline="\n")
 
     def test_allocator_capacity_doc_row_parses(self) -> None:
-        capacities = parse_doc_capacities(MVP_BASELINE_PATH.read_text(encoding="utf-8"))
+        capacities = parse_doc_capacities(MEDIA_LIMITS_PATH.read_text(encoding="utf-8"))
         self.assertEqual(capacities["Retained media identities per pairing"], 16)
 
     def test_allocator_rust_pin_resolves(self) -> None:
@@ -662,9 +662,9 @@ class MediaLimitsTests(unittest.TestCase):
         self.assertEqual(resolved["MAX_RETAINED_MEDIA_IDENTITIES"], 16)
 
     def test_validation_reports_a_tampered_allocator_capacity(self) -> None:
-        original = MVP_BASELINE_PATH.read_text(encoding="utf-8")
+        original = MEDIA_LIMITS_PATH.read_text(encoding="utf-8")
         try:
-            MVP_BASELINE_PATH.write_text(
+            MEDIA_LIMITS_PATH.write_text(
                 original.replace(
                     "| Retained media identities per pairing | 16 entries |",
                     "| Retained media identities per pairing | 32 entries |",
@@ -677,7 +677,7 @@ class MediaLimitsTests(unittest.TestCase):
                 any("Retained media identities" in error for error in errors)
             )
         finally:
-            MVP_BASELINE_PATH.write_text(original, encoding="utf-8", newline="\n")
+            MEDIA_LIMITS_PATH.write_text(original, encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":

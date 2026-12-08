@@ -1,7 +1,7 @@
 # Pairing QR Payload Test Vector
 
-This vector fixes the binary layout of the version-one pairing QR payload from
-[ADR 0008](../adr/0008-first-pairing-and-identity.md) and pins one encoded
+This vector fixes the binary layout of the version-one pairing QR payload in
+the [connection design](../security-model.md#connection-design) and pins one encoded
 example. It contains intentionally public test values only. The pairing secret
 here is not a production secret; a real invitation must draw its ID and secret
 from a cryptographically secure random source and never reuse them.

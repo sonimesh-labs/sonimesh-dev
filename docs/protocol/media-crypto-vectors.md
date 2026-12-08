@@ -6,10 +6,25 @@ cross-language assertion. Each vector uses an intentionally public test secret
 only. They are not pairing transcripts, production keys, or evidence of Android
 support.
 
-HKDF uses the salt and info label defined by
-[ADR 0005](../adr/0005-udp-media-protection.md). The resulting 96-bit nonce and
-the fixed 36-byte header, which is the AEAD associated data, are listed for each
-vector below.
+## Key and nonce contract
+
+The existing version-one HKDF-SHA256 derivation is:
+
+```text
+root = HKDF-Extract("sonimesh media root v1", authenticated control-session secret)
+info = "sonimesh media stream key v1"
+       || protocol_version_u8 || session_id_be_u64 || stream_id_be_u32
+       || key_epoch_be_u16 || direction_u8
+key = HKDF-Expand(root, info, 32)
+nonce = key_epoch_be_u16 || direction_u8 || 0x00 || stream_id_be_u32 || sequence_be_u32
+```
+
+Direction is `0` for Android-to-desktop and `1` for desktop-to-Android.
+ChaCha20-Poly1305 authenticates the entire encoded header, including validated
+extensions. The examples below use the fixed 36-byte header as associated data.
+The sender may use `u32::MAX` once and then must install a fresh key context;
+it cannot wrap the sequence. Authentication precedes replay-window admission.
+See [Security](../security-model.md) for peer authentication and session cleanup.
 
 ## Vector 1: documented pairing-style constants
 
@@ -131,5 +146,4 @@ and oversized plaintext or caller-owned output is rejected before decode.
 
 The Kotlin test runs as a host JVM unit test with the configured JDK security
 provider. It does not prove Android runtime provider behavior, device support,
-ABI packaging, production key handling, or an authenticated pairing source. The
-Android production source set remains capture-only.
+ABI packaging, production key handling, or an authenticated pairing source.

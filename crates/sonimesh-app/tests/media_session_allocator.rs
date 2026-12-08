@@ -1,7 +1,6 @@
 //! Integration tests for the media-session allocator feeding the receiver pipeline.
 //!
-//! These tests prove the acknowledged reconnection gap from
-//! docs/mvp-baseline.md: an authenticated control-plane reconnection supplies
+//! These tests verify that an authenticated control-plane reconnection supplies
 //! a fresh media session (new media-session identity and key context) through
 //! `MediaSessionAllocator`, and `ReceiverStreamPipeline::install_fresh_session`
 //! replaces the ingress and replay state so packets sealed under the retired

@@ -2,7 +2,7 @@
 
 This vector fixes the inputs and byte layout that transform a successful pinned
 TLS 1.3 handshake into role-separated pairing proofs and the 32-byte media root
-consumed by ADR 0005. It contains intentionally public test values only. It is
+consumed by [media protection](media-crypto-vectors.md). It contains intentionally public test values only. It is
 not a QR payload, certificate, production pairing secret, live TLS transcript,
 or evidence that an Android or Windows TLS provider supports exporters.
 
@@ -75,7 +75,7 @@ endpoint's local role and derive the opposite expected role internally; a
 pairing owner must not select an arbitrary expected peer role at the verification
 call site. Reflection of a client proof as a server proof must fail.
 `media_root` must remain in zeroizing secret storage and becomes the existing
-`SessionSecret` input for ADR 0005; it is not transmitted in the control
+`SessionSecret` input for media key derivation; it is not transmitted in the control
 protocol.
 
 ## Expected outputs

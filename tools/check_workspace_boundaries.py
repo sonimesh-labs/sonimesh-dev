@@ -34,10 +34,8 @@ FOUNDATION_DEPENDENCIES: dict[str, frozenset[str]] = {
     ),
 }
 
-# Packages documented as standard-library-only. Any direct, dev, or build
-# dependency violates the published contract: sonimesh-diagnostics is
-# "standard library only" in docs/development.md, and tools/latency-measurement
-# is "intentionally dependency-free (standard library only)" in its README.
+# These utilities remain standard-library-only. Direct, dev, and build
+# dependencies are all checked so dependency creep is visible in review.
 ZERO_DEPENDENCY_PACKAGES = frozenset(
     {
         "sonimesh-diagnostics",

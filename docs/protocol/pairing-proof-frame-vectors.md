@@ -55,7 +55,8 @@ handshake; the receiver parses it, checks that the carried pairing ID matches
 the scanned invitation, and feeds the proof into the existing pure
 `PairingBinding` verification for its local role. The frame adds no trust by
 itself: reflection protection, constant-time verification, attempt charging,
-and media-root derivation remain owned by the ADR 0008 boundaries.
+and media-root derivation follow the [security model](../security-model.md) and
+[TLS binding contract](pairing-tls-binding-vectors.md).
 
 - The Rust `matches_published_pairing_proof_frame_vector` and
   `decode_round_trips_the_published_vector` tests pin the client frame above,

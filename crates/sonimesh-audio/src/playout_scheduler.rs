@@ -8,8 +8,7 @@
 //! stall stays bounded. It is a scheduling-domain primitive: callers must
 //! never run it from an output callback, and it observes only the
 //! encoded-frame water level and the in-flight signal, never PCM queue
-//! occupancy ([ADR 0007](../../docs/adr/0007-drift-control-decision.md) keeps
-//! that signal with the drift controller).
+//! occupancy, which remains the drift controller's signal.
 
 use core::fmt;
 

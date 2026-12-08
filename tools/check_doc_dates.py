@@ -29,6 +29,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 SKIP_DIRECTORIES = frozenset(
     {
         ".agents",
+        ".dev",
         ".git",
         ".gradle-sandbox",
         ".playwright-cli",
@@ -62,6 +63,7 @@ def document_files(root: Path) -> list[Path]:
     return sorted(
         path
         for path in root.rglob("*.md")
+        if path.relative_to(root).as_posix() != "AGENTS.md"
         if not any(part in SKIP_DIRECTORIES for part in path.relative_to(root).parts)
     )
 
@@ -288,6 +290,18 @@ class DocDateTests(unittest.TestCase):
     def test_leap_day_is_accepted(self) -> None:
         self.commit("docs/a.md", "# A\n\n> Updated: 2024-02-29\n\nprose\n", "2024-02-29")
         self.assertEqual(validate_workspace(self.repo), [])
+
+
+class LocalDocumentTests(unittest.TestCase):
+    def test_local_agent_notes_are_outside_public_date_checks(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ".dev").mkdir()
+            (root / ".dev" / "old.md").write_text("> Updated: not-a-date\n", encoding="utf-8")
+            (root / "AGENTS.md").write_text("> Updated: not-a-date\n", encoding="utf-8")
+            public = root / "README.md"
+            public.write_text("Public documentation\n", encoding="utf-8")
+            self.assertEqual(document_files(root), [public])
 
 
 if __name__ == "__main__":

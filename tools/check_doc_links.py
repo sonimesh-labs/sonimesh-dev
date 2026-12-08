@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """Keep relative Markdown links pointing at files that exist.
 
-The project documentation is the source of truth for architecture, security,
-and measurement evidence, so a link that points at a missing or renamed file
-silently loses that evidence. This script walks every Markdown file the
-repository owns (excluding generated and vendored directories) and fails on any
-relative link whose target does not resolve. External URLs, in-page anchors,
+This script checks public Markdown, excluding local notes, generated files, and
+vendored directories. Public links must resolve without a developer's ignored
+working files. External URLs, in-page anchors,
 and links inside fenced code blocks are not validated because they are not
 repository-relative evidence.
 """
@@ -46,6 +44,7 @@ def document_files(root: Path) -> list[Path]:
     return sorted(
         path
         for path in root.rglob("*.md")
+        if path.relative_to(root).as_posix() != "AGENTS.md"
         if not any(part in SKIP_DIRECTORIES for part in path.relative_to(root).parts)
     )
 
@@ -105,7 +104,10 @@ def validate_documents(root: Path) -> list[str]:
             path_part = target.split("#", 1)[0]
             if not path_part:
                 continue
-            if not (document.parent / path_part).resolve().exists():
+            resolved = (document.parent / path_part).resolve()
+            if resolved == root.resolve() / "AGENTS.md" or resolved.is_relative_to(root.resolve() / ".dev"):
+                errors.append(f"{relative} links local-only file: {target}")
+            elif not resolved.exists():
                 errors.append(f"{relative} links missing file: {target}")
     return errors
 
@@ -180,6 +182,27 @@ class DocLinkTests(unittest.TestCase):
             )
             (root / "b.md").write_text("b", encoding="utf-8")
             self.assertEqual(validate_documents(root), [])
+
+    def test_ignores_local_agent_instructions(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "AGENTS.md").write_text("[local](.dev/plan.md)", encoding="utf-8")
+            (root / "README.md").write_text("Public documentation", encoding="utf-8")
+            self.assertEqual(validate_documents(root), [])
+
+    def test_rejects_public_links_to_existing_local_files(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ".dev").mkdir()
+            (root / ".dev" / "plan.md").write_text("Local plan", encoding="utf-8")
+            (root / "AGENTS.md").write_text("Local instructions", encoding="utf-8")
+            (root / "README.md").write_text(
+                "[plan](.dev/plan.md) [agents](AGENTS.md)", encoding="utf-8"
+            )
+            self.assertEqual(validate_documents(root), [
+                "README.md links local-only file: .dev/plan.md",
+                "README.md links local-only file: AGENTS.md",
+            ])
 
 
 if __name__ == "__main__":
