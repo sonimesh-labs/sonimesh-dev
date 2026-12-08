@@ -685,10 +685,19 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("failed to build SoniMesh desktop shell")
         .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
+            let closing = match event {
+                tauri::RunEvent::WindowEvent {
+                    label,
+                    event: tauri::WindowEvent::CloseRequested { .. },
+                    ..
+                } => label == "main",
+                tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => true,
+                _ => false,
+            };
+            if closing {
                 use tauri::Manager;
 
-                // Tauri exits the process without dropping managed state.
+                // Stop before WebView teardown; managed state is not dropped on exit.
                 if let Some(state) = app.try_state::<Mutex<ShellState>>() {
                     if let Ok(mut state) = state.lock() {
                         state.lab.stop();
