@@ -38,6 +38,7 @@ import com.sonimesh.sender.capture.isAwaitingAuthorization
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
+    override fun attachBaseContext(base: android.content.Context) { super.attachBaseContext(AppLanguage.wrap(base)) }
     private var pendingCaptureSource = CaptureSource.Media
     private val testTone = CaptureTestTone()
     private var testTonePlaying by mutableStateOf(false)
@@ -88,8 +89,9 @@ class MainActivity : ComponentActivity() {
                         testTonePlaying = testTonePlaying,
                         onToggleTestTone = ::toggleTestTone,
                         usageCheckRunning = usageCheckRunning,
-                        usageCheckSummary = usageCheckSummary,
+                        usageCheckSummary = localizedUsageSummary(usageCheckSummary),
                         onRunUsageCheck = ::runUsageCheck,
+                        onLanguage = { AppLanguage.choose(this, state.status.canStart()) },
                     )
                 }
             }
@@ -101,7 +103,7 @@ class MainActivity : ComponentActivity() {
         outState.putString(STATE_USAGE_CHECK_EVIDENCE_SUMMARY, usageCheckEvidenceSummary)
         outState.putString(
             STATE_USAGE_CHECK_SUMMARY,
-            if (usageCheckRunning) getString(R.string.capture_usage_check_stopped)
+            if (usageCheckRunning) englishString(R.string.capture_usage_check_stopped)
             else usageCheckSummary,
         )
         super.onSaveInstanceState(outState)
@@ -140,7 +142,7 @@ class MainActivity : ComponentActivity() {
         usageCheckResults.clear()
         usageCheckEvidenceSummary = ""
         usageCheckSources = listOf(CaptureSource.Media, CaptureSource.Game, CaptureSource.Unknown)
-        usageCheckSummary = getString(R.string.capture_usage_check_running)
+        usageCheckSummary = englishString(R.string.capture_usage_check_running)
         usageCheckRunning = true
         awaitQuietForUsageCheck()
     }
@@ -172,7 +174,7 @@ class MainActivity : ComponentActivity() {
                     usageCheckRunnable = null
                     usageCheckSources = emptyList()
                     usageCheckRunning = false
-                    usageCheckSummary = getString(R.string.capture_usage_check_background_audio)
+                    usageCheckSummary = englishString(R.string.capture_usage_check_background_audio)
                 } else {
                     usageCheckHandler.postDelayed(this, USAGE_CHECK_POLL_MILLIS)
                 }
@@ -186,7 +188,7 @@ class MainActivity : ComponentActivity() {
         val source = usageCheckSources.firstOrNull()
         if (source == null) {
             usageCheckRunning = false
-            usageCheckSummary = getString(
+            usageCheckSummary = englishString(
                 R.string.capture_usage_check_summary,
                 usageCheckResults.joinToString("; "),
             )
@@ -201,8 +203,8 @@ class MainActivity : ComponentActivity() {
 
         val beforeFrames = nonSilentFrames()
         if (!testTone.start(source)) {
-            usageCheckResults += getString(R.string.capture_usage_check_tone_unavailable, source.displayName)
-            usageCheckSummary = getString(
+            usageCheckResults += englishString(R.string.capture_usage_check_tone_unavailable, source.displayName)
+            usageCheckSummary = englishString(
                 R.string.capture_usage_check_summary,
                 usageCheckResults.joinToString("; "),
             )
@@ -223,12 +225,12 @@ class MainActivity : ComponentActivity() {
                 val requiredFrames = (format?.sampleRateHz ?: 8_000) / 50
                 val detected = nonSilentFrames() - beforeFrames >= requiredFrames
                 stopTestTone()
-                usageCheckResults += getString(
+                usageCheckResults += englishString(
                     if (detected) R.string.capture_usage_check_detected
                     else R.string.capture_usage_check_not_detected,
                     source.displayName,
                 )
-                usageCheckSummary = getString(
+                usageCheckSummary = englishString(
                     R.string.capture_usage_check_summary,
                     usageCheckResults.joinToString("; "),
                 )
@@ -260,7 +262,7 @@ class MainActivity : ComponentActivity() {
         usageCheckSources = emptyList()
         usageCheckRunning = false
         stopTestTone()
-        usageCheckSummary = getString(R.string.capture_usage_check_stopped)
+        usageCheckSummary = englishString(R.string.capture_usage_check_stopped)
     }
 
     private fun nonSilentFrames(): Long {

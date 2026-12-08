@@ -75,6 +75,7 @@ internal fun CaptureScreen(
     usageCheckRunning: Boolean,
     usageCheckSummary: String,
     onRunUsageCheck: () -> Unit,
+    onLanguage: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -87,6 +88,7 @@ internal fun CaptureScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         CaptureHeader()
+        OutlinedButton(onClick = onLanguage) { Text(stringResource(R.string.language)) }
         CaptureStatusCard(status = state.status, evidence = state.evidence)
         CaptureActionCard(
             active = state.status.isActive(),
@@ -129,13 +131,13 @@ private fun CaptureHeader() {
             )
         }
         Text(
-            "Capture phone audio",
+            stringResource(R.string.text_capture_phone_audio_fd696),
             color = MaterialTheme.colorScheme.onSurface,
             fontWeight = FontWeight.SemiBold,
             style = MaterialTheme.typography.headlineMedium,
         )
         Text(
-            "Private, on-device control for bounded playback-capture checks.",
+            stringResource(R.string.text_private_on_device_control_for_bounded_playback_789f9),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodyMedium,
         )
@@ -201,7 +203,7 @@ private fun CaptureStatusCard(status: CaptureStatus, evidence: CaptureEvidenceSn
                 style = MaterialTheme.typography.headlineSmall,
             )
             Text(
-                text = status.description(),
+                text = status.localizedDescription(),
                 color = StatusMutedText,
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -212,6 +214,8 @@ private fun CaptureStatusCard(status: CaptureStatus, evidence: CaptureEvidenceSn
 
 @Composable
 private fun RecentPeakLevel(status: CaptureStatus, evidence: CaptureEvidenceSnapshot) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val localizedPeak = { value: Int -> context.localizedPeak(value) }
     val magnitude = evidence.recentPeakSampleMagnitude?.takeIf { status.isActive() }?.coerceIn(0, 32_768)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -225,7 +229,7 @@ private fun RecentPeakLevel(status: CaptureStatus, evidence: CaptureEvidenceSnap
                 style = MaterialTheme.typography.labelMedium,
             )
             Text(
-                text = magnitude?.let(::formatCapturePeak)
+                text = magnitude?.let(localizedPeak)
                     ?: stringResource(R.string.capture_evidence_unavailable),
                 color = StatusText,
                 style = MaterialTheme.typography.labelMedium,
@@ -258,31 +262,31 @@ private fun CaptureSummaryCard(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             SectionHeader(
-                eyebrow = "SESSION",
-                title = "Session signal",
-                supporting = "A compact readout of the current capture run.",
+                eyebrow = stringResource(R.string.text_session_c1085),
+                title = stringResource(R.string.text_session_signal_b9cb8),
+                supporting = stringResource(R.string.text_a_compact_readout_of_the_current_capture_ebf40),
             )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SummaryMetric(
                     modifier = Modifier.weight(1f),
-                    label = "State",
+                    label = stringResource(R.string.capture_state),
                     value = status.metricLabel(),
                 )
                 SummaryMetric(
                     modifier = Modifier.weight(1f),
-                    label = "Signal",
-                    value = status.signalLabel(evidence),
+                    label = stringResource(R.string.capture_signal),
+                    value = localizedCaptureText(status.signalLabel(evidence)),
                 )
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SummaryMetric(
                     modifier = Modifier.weight(1f),
-                    label = "Duration",
-                    value = formatDuration(evidence.captureDurationMillis),
+                    label = stringResource(R.string.capture_duration),
+                    value = displayDuration(evidence.captureDurationMillis),
                 )
                 SummaryMetric(
                     modifier = Modifier.weight(1f),
-                    label = "Read errors",
+                    label = stringResource(R.string.text_read_errors_48d49),
                     value = formatCount(evidence.readErrors),
                 )
             }
@@ -296,6 +300,8 @@ private fun CaptureEvidenceCard(
     onCopyEvidence: () -> Unit,
     onShareEvidence: () -> Unit,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val localizedPeak = { value: Int -> context.localizedPeak(value) }
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -306,36 +312,36 @@ private fun CaptureEvidenceCard(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             SectionHeader(
-                eyebrow = "EVIDENCE",
-                title = "Local observations",
-                supporting = "Capture counters stay on this device and summarize the latest run.",
+                eyebrow = stringResource(R.string.text_evidence_c4418),
+                title = stringResource(R.string.text_local_observations_49801),
+                supporting = stringResource(R.string.text_capture_counters_stay_on_this_device_and_1cf6d),
             )
             evidence.captureFormat?.let { format ->
-                EvidenceItem(stringResource(R.string.capture_evidence_format), format.description())
+                EvidenceItem(stringResource(R.string.capture_evidence_format), format.localizedDescription())
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                EvidenceItem("Frames", formatCount(evidence.capturedFrames), Modifier.weight(1f))
-                EvidenceItem("Silent frames", formatCount(evidence.silentFrames), Modifier.weight(1f))
+                EvidenceItem(stringResource(R.string.capture_frames), formatCount(evidence.capturedFrames), Modifier.weight(1f))
+                EvidenceItem(stringResource(R.string.text_silent_frames_109f8), formatCount(evidence.silentFrames), Modifier.weight(1f))
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                EvidenceItem("Silent reads", formatCount(evidence.silentReads), Modifier.weight(1f))
-                EvidenceItem("Read errors", formatCount(evidence.readErrors), Modifier.weight(1f))
+                EvidenceItem(stringResource(R.string.text_silent_reads_7d874), formatCount(evidence.silentReads), Modifier.weight(1f))
+                EvidenceItem(stringResource(R.string.text_read_errors_48d49), formatCount(evidence.readErrors), Modifier.weight(1f))
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 EvidenceItem(
-                    "Requested usage",
-                    evidence.captureSource?.label() ?: "Unavailable",
+                    stringResource(R.string.text_requested_usage_37d90),
+                    evidence.captureSource?.label() ?: stringResource(R.string.capture_evidence_unavailable),
                     Modifier.weight(1f),
                 )
                 EvidenceItem(
-                    "Latest read",
-                    evidence.lastReadCompletionOffsetMillis?.let { "+${formatDuration(it)}" } ?: "Unavailable",
+                    stringResource(R.string.text_latest_read_cb2a5),
+                    evidence.lastReadCompletionOffsetMillis?.let { "+${displayDuration(it)}" } ?: stringResource(R.string.capture_evidence_unavailable),
                     Modifier.weight(1f),
                 )
             }
             EvidenceItem(
                 stringResource(R.string.capture_evidence_peak),
-                evidence.peakSampleMagnitude?.let(::formatCapturePeak) ?: stringResource(R.string.capture_evidence_unavailable),
+                evidence.peakSampleMagnitude?.let(localizedPeak) ?: stringResource(R.string.capture_evidence_unavailable),
                 Modifier.fillMaxWidth(),
             )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -386,16 +392,16 @@ private fun CaptureActionCard(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             SectionHeader(
-                eyebrow = "CONTROL",
+                eyebrow = stringResource(R.string.text_control_50978),
                 title = when {
-                    active -> "Capture is running"
-                    starting -> "Waiting for authorization"
-                    else -> "Ready to start"
+                    active -> stringResource(R.string.text_capture_is_running_379d6)
+                    starting -> stringResource(R.string.text_waiting_for_authorization_33fbb)
+                    else -> stringResource(R.string.text_ready_to_start_7196e)
                 },
                 supporting = when {
-                    active -> "Stopping ends the current bounded run and leaves the latest evidence on screen."
-                    starting -> "Complete or dismiss the system permission request before starting another run."
-                    else -> "Starting asks for permission and a fresh projection consent before capture begins."
+                    active -> stringResource(R.string.text_stopping_ends_the_current_bounded_run_and_04280)
+                    starting -> stringResource(R.string.text_complete_or_dismiss_the_system_permission_request_62534)
+                    else -> stringResource(R.string.text_starting_asks_for_permission_and_a_fresh_db71d)
                 },
             )
             if (active) {
@@ -407,7 +413,7 @@ private fun CaptureActionCard(
                     shape = TileShape,
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 ) {
-                    Text("Stop capture", fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.stop_capture), fontWeight = FontWeight.SemiBold)
                 }
                 Text(
                     text = stringResource(R.string.capture_test_tone_hint),
@@ -470,7 +476,7 @@ private fun CaptureActionCard(
                     ),
                 ) {
                     Text(
-                        if (starting) "Waiting for system consent" else "Start capture",
+                        if (starting) stringResource(R.string.text_waiting_for_system_consent_bd2c2) else stringResource(R.string.text_start_capture_8f8bb),
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
@@ -533,13 +539,13 @@ private fun CaptureBoundaryCard() {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                "Capture-only boundary",
+                stringResource(R.string.text_capture_only_boundary_dc831),
                 color = MaterialTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.SemiBold,
                 style = MaterialTheme.typography.titleSmall,
             )
             Text(
-                "Audio samples are discarded locally. This screen reports observations without attributing policy limits to a specific source app.",
+                stringResource(R.string.text_audio_samples_are_discarded_locally_this_screen_184d1),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -690,37 +696,31 @@ private fun CaptureStatus.palette(): StatusPalette = when (this) {
     is CaptureStatus.Stopped, is CaptureStatus.Failed -> StatusPalette(indicator = Color(0xFFE66F7F))
 }
 
+@Composable
 private fun CaptureStatus.label(): String = when (this) {
-    CaptureStatus.Idle -> "READY"
-    CaptureStatus.AwaitingPermission -> "PERMISSION"
-    CaptureStatus.AwaitingNotificationPermission -> "NOTIFICATIONS"
-    CaptureStatus.AwaitingProjectionConsent -> "CONSENT"
-    is CaptureStatus.Capturing -> "ACTIVE"
-    is CaptureStatus.NoCapturableAudio -> "NO SIGNAL"
-    is CaptureStatus.Stopped -> "STOPPED"
-    is CaptureStatus.Failed -> "ATTENTION"
+    CaptureStatus.Idle -> stringResource(R.string.text_ready_fc554)
+    CaptureStatus.AwaitingPermission -> stringResource(R.string.text_permission_ffd7c)
+    CaptureStatus.AwaitingNotificationPermission -> stringResource(R.string.text_notifications_a62a2)
+    CaptureStatus.AwaitingProjectionConsent -> stringResource(R.string.text_consent_b6768)
+    is CaptureStatus.Capturing -> stringResource(R.string.text_active_c7263)
+    is CaptureStatus.NoCapturableAudio -> stringResource(R.string.text_no_signal_b1069)
+    is CaptureStatus.Stopped -> stringResource(R.string.text_stopped_a59e3)
+    is CaptureStatus.Failed -> stringResource(R.string.text_attention_2e344)
 }
 
-private fun CaptureStatus.metricLabel(): String = when (this) {
-    CaptureStatus.Idle -> "Idle"
-    CaptureStatus.AwaitingPermission -> "Permission"
-    CaptureStatus.AwaitingNotificationPermission -> "Notifications"
-    CaptureStatus.AwaitingProjectionConsent -> "Consent"
-    is CaptureStatus.Capturing -> "Capturing"
-    is CaptureStatus.NoCapturableAudio -> "No signal"
-    is CaptureStatus.Stopped -> "Stopped"
-    is CaptureStatus.Failed -> "Attention"
-}
+@Composable
+private fun CaptureStatus.metricLabel(): String = label()
 
+@Composable
 private fun CaptureStatus.headline(): String = when (this) {
-    CaptureStatus.Idle -> "Ready for a fresh capture session"
-    CaptureStatus.AwaitingPermission -> "Waiting for microphone permission"
-    CaptureStatus.AwaitingNotificationPermission -> "Waiting for notification permission"
-    CaptureStatus.AwaitingProjectionConsent -> "Waiting for screen-capture consent"
-    is CaptureStatus.Capturing -> "Capture is active"
-    is CaptureStatus.NoCapturableAudio -> "No capturable audio detected"
-    is CaptureStatus.Stopped -> "Capture has stopped"
-    is CaptureStatus.Failed -> "Capture needs attention"
+    CaptureStatus.Idle -> stringResource(R.string.text_ready_for_a_fresh_capture_session_87fe0)
+    CaptureStatus.AwaitingPermission -> stringResource(R.string.text_waiting_for_microphone_permission_fd909)
+    CaptureStatus.AwaitingNotificationPermission -> stringResource(R.string.text_waiting_for_notification_permission_8e12c)
+    CaptureStatus.AwaitingProjectionConsent -> stringResource(R.string.text_waiting_for_screen_capture_consent_8ae0f)
+    is CaptureStatus.Capturing -> stringResource(R.string.text_capture_is_active_c4bac)
+    is CaptureStatus.NoCapturableAudio -> stringResource(R.string.capture_notification_no_signal)
+    is CaptureStatus.Stopped -> stringResource(R.string.text_capture_has_stopped_e503b)
+    is CaptureStatus.Failed -> stringResource(R.string.text_capture_needs_attention_3af58)
 }
 
 internal fun CaptureStatus.signalLabel(evidence: CaptureEvidenceSnapshot): String = when (this) {
@@ -737,4 +737,8 @@ private fun CaptureSource.label(): String = when (this) {
     CaptureSource.AllSupported -> stringResource(R.string.capture_source_all_supported)
 }
 
-private fun formatCount(value: Long): String = String.format(Locale.US, "%,d", value)
+@Composable
+private fun formatCount(value: Long): String = androidx.compose.ui.platform.LocalContext.current.localizedNumber(value)
+
+@Composable
+private fun displayDuration(value: Long): String = stringResource(R.string.seconds_value, androidx.compose.ui.platform.LocalContext.current.localizedNumber(value / 1000.0, 1))

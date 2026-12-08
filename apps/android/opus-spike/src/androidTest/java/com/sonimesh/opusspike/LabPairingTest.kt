@@ -155,7 +155,7 @@ class LabPairingTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val result = Intent().putExtra("SCAN_RESULT", labHex(labInvitation("AB".repeat(32), "192.168.1.7")).uppercase())
         val monitor = instrumentation.addMonitor(
-            "com.journeyapps.barcodescanner.CaptureActivity",
+            InvitationScannerActivity::class.java.name,
             Instrumentation.ActivityResult(Activity.RESULT_OK, result),
             true,
         )

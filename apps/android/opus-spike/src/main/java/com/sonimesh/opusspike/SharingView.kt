@@ -146,7 +146,7 @@ internal class SharingView(
         val canUnmute = phase == SharingPhase.Sharing || phase == SharingPhase.Silent || phase == SharingPhase.Reconnecting
         unmute.visibility = if (canUnmute && mutedSending) View.VISIBLE else View.GONE
         message.visibility = if (phase == SharingPhase.Attention || mutedSending) View.VISIBLE else View.GONE
-        message.text = if (phase == SharingPhase.Attention) rawMessage else if (mutedSending) activity.getString(R.string.sender_muted) else ""
+        message.text = if (phase == SharingPhase.Attention) activity.sharingError(rawMessage) else if (mutedSending) activity.getString(R.string.sender_muted) else ""
     }
 
     private fun showHelp() {
@@ -163,6 +163,7 @@ internal class SharingView(
                 setOnCheckedChangeListener { _, checked -> phoneAudio = checked; onPhoneAudio(checked) }
             }, full(16))
             addView(label(activity.getString(R.string.phone_audio_hint), 12, muted))
+            addView(button(R.string.language, false) { AppLanguage.choose(activity, !active) }, full(12))
         }
         val dialog = AlertDialog.Builder(activity).setTitle(R.string.help_title)
             .setView(ScrollView(activity).apply { addView(contents) })

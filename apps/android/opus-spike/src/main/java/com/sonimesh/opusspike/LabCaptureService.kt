@@ -50,6 +50,25 @@ internal fun foregroundNotificationText(status: String, mutedText: String?, sign
 private enum class ForegroundConnectionStatus { Connecting, Reconnecting, Restored }
 
 class LabCaptureService : Service() {
+    override fun attachBaseContext(base: android.content.Context) { super.attachBaseContext(AppLanguage.wrap(base)) }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val builder = foregroundNotificationBuilder ?: return
+        val manager = foregroundNotificationManager ?: return
+        manager.createNotificationChannel(NotificationChannel("lab", getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW))
+        stopAction = stopAction?.let { Notification.Action.Builder(null, getString(R.string.stop_sharing), it.actionIntent).build() }
+        muteAction = muteAction?.let { Notification.Action.Builder(null, getString(R.string.mute_sender), it.actionIntent).build() }
+        unmuteAction = unmuteAction?.let { Notification.Action.Builder(null, getString(R.string.unmute_sender), it.actionIntent).build() }
+        builder.setContentTitle(getString(R.string.notification_title))
+        builder.setSubText(getString(R.string.sharing_duration, notificationSeconds))
+        if (running.get()) builder.setActions(stopAction, if (senderMuted.get()) unmuteAction else muteAction)
+        else builder.setActions()
+        updateForegroundContentText(builder)
+        manager.notify(1, builder.build())
+    }
+
+    private var notificationSeconds = 0L
     private val running = AtomicBoolean(false)
     private val senderMuted = AtomicBoolean(false)
     private val senderGain = AtomicInteger(DEFAULT_SENDER_GAIN)
@@ -630,6 +649,7 @@ class LabCaptureService : Service() {
     }
 
     private fun updateForegroundDuration(seconds: Long) {
+        notificationSeconds = seconds.coerceAtLeast(0)
         val builder = foregroundNotificationBuilder ?: return
         val manager = foregroundNotificationManager ?: return
         builder.setSubText(getString(R.string.sharing_duration, seconds.coerceAtLeast(0)))
@@ -685,7 +705,7 @@ class LabCaptureService : Service() {
             else -> R.string.sharing_title
         }
         val (content, expanded) = foregroundNotificationText(
-            getString(status), if (senderMuted.get()) getString(R.string.sender_muted) else null, foregroundSignalLabel,
+            getString(status), if (senderMuted.get()) getString(R.string.sender_muted) else null, labText(foregroundSignalLabel),
         )
         builder.setContentText(content)
         builder.setStyle(Notification.BigTextStyle().bigText(expanded))

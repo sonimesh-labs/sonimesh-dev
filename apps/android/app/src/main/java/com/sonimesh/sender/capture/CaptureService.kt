@@ -27,6 +27,20 @@ import com.sonimesh.sender.R
 import com.sonimesh.sender.MainActivity
 
 class CaptureService : Service() {
+    override fun attachBaseContext(base: android.content.Context) {
+        super.attachBaseContext(com.sonimesh.sender.AppLanguage.wrap(base))
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        createNotificationChannel()
+        notificationBuilder?.apply {
+            setContentTitle(getString(R.string.capture_notification_title))
+            clearActions()
+            addAction(0, getString(R.string.stop_capture), stopPendingIntent())
+        }
+        updateForegroundNotification()
+    }
     private val mainHandler = Handler(Looper.getMainLooper())
     private val teardownGate = CaptureTeardownGate()
     private var notificationManager: NotificationManager? = null

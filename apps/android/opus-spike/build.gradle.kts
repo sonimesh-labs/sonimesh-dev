@@ -23,6 +23,8 @@ dependencies {
     implementation(project(":audio-encoder"))
     implementation(project(":pairing-client"))
     implementation(project(":pairing-protocol"))
+    // ZXing's camera permission helpers require Core at runtime.
+    implementation("androidx.core:core:1.13.1")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:runner:1.6.2")

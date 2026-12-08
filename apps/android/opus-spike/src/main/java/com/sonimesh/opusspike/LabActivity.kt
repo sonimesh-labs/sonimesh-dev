@@ -40,6 +40,7 @@ import com.journeyapps.barcodescanner.ScanOptions
 
 @Suppress("DEPRECATION")
 open class LabActivity : Activity() {
+    override fun attachBaseContext(base: android.content.Context) { super.attachBaseContext(AppLanguage.wrap(base)) }
     protected open val everydayUi = false
     private lateinit var sharingView: SharingView
     private lateinit var developerView: ScrollView
@@ -87,6 +88,7 @@ open class LabActivity : Activity() {
     private lateinit var controlPort: EditText
     private lateinit var status: TextView
     private lateinit var setupFeedback: TextView
+    private var setupMessage = ""
     private lateinit var signal: TextView
     private lateinit var duration: TextView
     private lateinit var senderQueueDrops: TextView
@@ -124,67 +126,64 @@ open class LabActivity : Activity() {
         sharingGain = gain
         gainSlider.isEnabled = gain != null
         resetGainButton.isEnabled = gain != null
-        if (!adjustingGain || gain == null) gainLabel.text = "Sender gain: ${gain?.let { "$it%" } ?: "—"}"
+        if (!adjustingGain || gain == null) gainLabel.text = getString(R.string.sender_gain_value, gain?.let { localizedPercent(it) } ?: "—")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && (!adjustingGain || gain == null)) {
-            gainSlider.stateDescription = gain?.let { "$it percent" } ?: "Unavailable"
+            gainSlider.stateDescription = gain?.let { localizedPercent(it) } ?: getString(R.string.status_unavailable)
         }
         if (gain != null && !adjustingGain) gainSlider.progress = gain / 5
         renderSharing()
     }
     private val clippingObserver: (Long?) -> Unit = { count ->
         clipping.text = when (count) {
-            null -> "Frames clipped by sender gain: —"
-            0L -> "Frames clipped by sender gain: 0"
-            else -> "Frames clipped by sender gain: $count. Lower sender gain if distortion is audible."
+            null -> getString(R.string.text_frames_clipped_by_sender_gain_25b74)
+            0L -> getString(R.string.text_frames_clipped_by_sender_gain_0_c60b3)
+            else -> getString(R.string.clipped_frames, localizedNumber(count))
         }
     }
     private val clippingIntervalObserver: (ClippingInterval?) -> Unit = { interval ->
-        clippingInterval.text = "Clipped frames in last completed interval: ${interval?.let { "${it.clipped} of ${it.accepted}" } ?: "—"}"
+        clippingInterval.text = getString(R.string.clipped_interval, interval?.let { localizedNumber(it.clipped) } ?: "—", interval?.let { localizedNumber(it.accepted) } ?: "—")
     }
     private val phoneAudioObserver: (LabPhoneAudioStatus?) -> Unit = { status ->
-        phoneAudioStatus.text = describePhoneAudio(status)
+        phoneAudioStatus.text = phoneAudioText(status)
     }
     private val statusObserver: (String) -> Unit = {
         val capturing = LabStatus.captureUsage != null
         if (observedCapture && !capturing) {
             stopTone()
             stopLatencyProbe()
-            toneButton.text = "Start test tone"
+            toneButton.text = getString(R.string.text_start_test_tone_2a9bc)
         }
         observedCapture = capturing
-        status.text = "Status: $it"
+        status.text = getString(R.string.lab_status, labText(it))
         sharingMessage = it
         if (LabStatus.captureAdmission.canBegin()) stoppingSharing = false
         updateRetryButton()
         renderSharing()
     }
     private val signalObserver: (LabSignalState?) -> Unit = { state ->
-        signal.text = "Capture signal: ${state?.label ?: "—"}"
+        signal.text = getString(R.string.capture_signal_value, state?.let { labText(it.label) } ?: "—")
         sharingSignal = state
         renderSharing()
     }
     private val durationObserver: (Long?) -> Unit = { seconds ->
-        duration.text = "Capture duration: ${seconds?.let { "${it}s" } ?: "—"}"
+        duration.text = getString(R.string.capture_duration_value, seconds?.let { getString(R.string.seconds_value, localizedNumber(it)) } ?: "—")
     }
     private val dropsObserver: (Long?) -> Unit = { count ->
-        senderQueueDrops.text = if (count == null) "Sender queue drops: —" else "Sender queue drops: $count"
+        senderQueueDrops.text = if (count == null) getString(R.string.text_sender_queue_drops_bc7f8) else getString(R.string.sender_queue_drops_value, localizedNumber(count))
     }
     private val rateObserver: (Long?) -> Unit = { rate ->
-        encoderRate.text = if (rate == null) "Encoded payload average: —" else "Encoded payload average: $rate kbps"
+        encoderRate.text = if (rate == null) getString(R.string.text_encoded_payload_average_70cfb) else getString(R.string.encoder_rate_value, localizedNumber(rate))
     }
     private val sentPacketsObserver: (Long?) -> Unit = { count ->
-        sentPackets.text = if (count == null) "Media packets sent: —" else "Media packets sent: $count"
+        sentPackets.text = if (count == null) getString(R.string.text_media_packets_sent_cf2c0) else getString(R.string.sent_packets_value, localizedNumber(count))
     }
     private val senderIntervalObserver: (SenderInterval?) -> Unit = { interval ->
-        senderInterval.text = "Last local send interval: " +
-            (interval?.let { "${it.packets} packets in ${it.millis} ms" } ?: "—")
+        senderInterval.text = getString(R.string.sender_interval_value, interval?.let { localizedNumber(it.packets) } ?: "—", interval?.let { localizedNumber(it.millis) } ?: "—")
     }
     private val sessionObserver: (LabSessionConfig?) -> Unit = { config ->
         activeDestination = config?.destination
-        sessionConfig.text = if (config == null) "Session request: —" else
-            "Session request: ${config.usage.label}, ${config.bitrate.bitsPerSecond / 1_000} kbps target\nTransport: ${config.transport.label}" +
-                (config.udpPort?.let { "\nRequested UDP port: $it" } ?: "") +
-                "\nPhone audio requested: ${if (config.phoneAudio) "keep playing on this phone" else "off"}"
+        sessionConfig.text = if (config == null) getString(R.string.text_session_request_54049) else
+            getString(R.string.session_config_value, labText(config.usage.label), localizedNumber(config.bitrate.bitsPerSecond / 1_000), labText(config.transport.label), config.udpPort?.toString() ?: "—", labText(if (config.phoneAudio) "keep playing on this phone" else "off"))
         renderSharing()
     }
     private val labPreferences by lazy { getPreferences(MODE_PRIVATE) }
@@ -242,21 +241,26 @@ open class LabActivity : Activity() {
             }
         }
         layout.addView(TextView(this).apply {
-            text = "Audio lab: start the desktop listener first. Capture can be silent if the source disallows it."
+            text = getString(R.string.text_audio_lab_start_the_desktop_listener_first_23383)
         })
         status = TextView(this).apply { accessibilityLiveRegion = android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        layout.addView(Button(this).apply {
+            setText(R.string.language)
+            setOnClickListener { AppLanguage.choose(this@LabActivity, LabStatus.captureAdmission.canBegin()) }
+        })
         layout.addView(status)
         setupFeedback = TextView(this).apply {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            text = savedInstanceState?.getString("setupFeedback") ?: ""
+            setupMessage = savedInstanceState?.getString("setupMessage").orEmpty()
+            text = if (setupMessage.isEmpty()) "" else getString(R.string.lab_next_setup, labText(setupMessage))
         }
         layout.addView(setupFeedback)
         layout.addView(Button(this).apply {
-            text = "Start paired UDP capture"
+            text = getString(R.string.text_start_paired_udp_capture_66f01)
             setOnClickListener { startCapture(true, paired = true) }
         })
         layout.addView(Button(this).apply {
-            text = "Stop capture"
+            text = getString(R.string.text_stop_capture_ec1b8)
             setOnClickListener {
                 if (LabStatus.captureAdmission.cancelPending()) {
                     clearPendingInvitation()
@@ -269,7 +273,7 @@ open class LabActivity : Activity() {
             }
         })
         muteSwitch = Switch(this).apply {
-            text = "Mute sending"
+            text = getString(R.string.mute_sender)
             isEnabled = false
             isSaveEnabled = false
             setOnCheckedChangeListener { _, checked ->
@@ -282,21 +286,21 @@ open class LabActivity : Activity() {
         }
         layout.addView(muteSwitch)
         layout.addView(TextView(this).apply {
-            text = "Already buffered audio may continue briefly after muting."
+            text = getString(R.string.text_already_buffered_audio_may_continue_briefly_after_a424c)
         })
         gainLabel = TextView(this)
         layout.addView(gainLabel)
         gainSlider = SeekBar(this).apply {
-            contentDescription = "Sender gain"
+            contentDescription = getString(R.string.text_sender_gain_112b1)
             max = MAX_SENDER_GAIN / 5
             isEnabled = false
             isSaveEnabled = false
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
                     if (fromUser) {
-                        gainLabel.text = "Sender gain: ${progress * 5}%"
+                        gainLabel.text = getString(R.string.sender_gain_value, localizedPercent(progress * 5))
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                            gainSlider.stateDescription = "${progress * 5} percent"
+                            gainSlider.stateDescription = localizedPercent(progress * 5)
                         }
                         startService(Intent(this@LabActivity, LabCaptureService::class.java)
                             .setAction(LabCaptureService.ACTION_SET_GAIN)
@@ -309,7 +313,7 @@ open class LabActivity : Activity() {
         }
         layout.addView(gainSlider)
         resetGainButton = Button(this).apply {
-            text = "Reset sender gain to 100%"
+            text = getString(R.string.text_reset_sender_gain_to_100_b3272)
             isEnabled = false
             setOnClickListener {
                 startService(Intent(this@LabActivity, LabCaptureService::class.java)
@@ -319,27 +323,27 @@ open class LabActivity : Activity() {
         }
         layout.addView(resetGainButton)
         layout.addView(TextView(this).apply {
-            text = "Boosting above 100% may cause clipping. Buffered audio may continue briefly."
+            text = getString(R.string.text_boosting_above_100_may_cause_clipping_buffered_90cf5)
         })
         clipping = TextView(this)
         layout.addView(clipping)
         clippingInterval = TextView(this)
         layout.addView(clippingInterval)
         toneButton = Button(this).apply {
-            text = if (tone == null) "Start test tone" else "Stop test tone"
+            text = if (tone == null) getString(R.string.text_start_test_tone_2a9bc) else getString(R.string.text_stop_test_tone_f70a9)
             setOnClickListener {
                 toggleTone()
-                text = if (tone == null) "Start test tone" else "Stop test tone"
+                text = if (tone == null) getString(R.string.text_start_test_tone_2a9bc) else getString(R.string.text_stop_test_tone_f70a9)
             }
         }
         layout.addView(toneButton)
         probeButton = Button(this).apply {
-            text = "Play latency probe"
+            text = getString(R.string.text_play_latency_probe_06f7f)
             setOnClickListener { toggleLatencyProbe() }
         }
         layout.addView(probeButton)
         retryButton = Button(this).apply {
-            text = "Retry capture with current setup"
+            text = getString(R.string.text_retry_capture_with_current_setup_557aa)
             visibility = View.GONE
             setOnClickListener {
                 when (LabStatus.retryTransport) {
@@ -365,26 +369,26 @@ open class LabActivity : Activity() {
         layout.addView(sentPackets)
         senderInterval = TextView(this)
         layout.addView(senderInterval)
-        layout.addView(TextView(this).apply { text = "Local sends do not confirm desktop receipt." })
+        layout.addView(TextView(this).apply { text = getString(R.string.text_local_sends_do_not_confirm_desktop_receipt_4e106) })
         encoderRate = TextView(this)
         layout.addView(encoderRate)
         sessionConfig = TextView(this)
         layout.addView(sessionConfig)
         layout.addView(Button(this).apply {
-            text = "Copy lab evidence"
+            text = getString(R.string.text_copy_lab_evidence_26f4a)
             setOnClickListener { copyLabEvidence() }
         })
         layout.addView(Button(this).apply {
-            text = "Share lab evidence"
+            text = getString(R.string.text_share_lab_evidence_56645)
             setOnClickListener { shareLabEvidence() }
         })
-        layout.addView(TextView(this).apply { text = "Playback usage for the next capture" })
+        layout.addView(TextView(this).apply { text = getString(R.string.text_playback_usage_for_the_next_capture_6452c) })
         usage = Spinner(this).apply {
-            contentDescription = "Playback usage for capture"
+            contentDescription = getString(R.string.text_playback_usage_for_capture_16c1f)
             adapter = ArrayAdapter(
                 this@LabActivity,
                 android.R.layout.simple_spinner_dropdown_item,
-                LabCaptureUsage.entries.map { it.label },
+                LabCaptureUsage.entries.map { labText(it.label) },
             )
             val selected = LabCaptureUsage.fromValue(
                 savedInstanceState?.getString("selectedUsage") ?: labPreferences.getString(PREF_USAGE, null),
@@ -399,9 +403,9 @@ open class LabActivity : Activity() {
             }
         }
         layout.addView(usage)
-        layout.addView(TextView(this).apply { text = "Opus target bitrate for the next capture" })
+        layout.addView(TextView(this).apply { text = getString(R.string.text_opus_target_bitrate_for_the_next_capture_597b4) })
         bitrate = Spinner(this).apply {
-            contentDescription = "Opus target bitrate for capture"
+            contentDescription = getString(R.string.text_opus_target_bitrate_for_capture_a26bd)
             adapter = ArrayAdapter(
                 this@LabActivity,
                 android.R.layout.simple_spinner_dropdown_item,
@@ -422,8 +426,8 @@ open class LabActivity : Activity() {
         }
         layout.addView(bitrate)
         phoneAudioSwitch = Switch(this).apply {
-            text = "Keep audio playing on this phone"
-            contentDescription = "Phone audio playback for capture"
+            text = getString(R.string.text_keep_audio_playing_on_this_phone_37d9a)
+            contentDescription = getString(R.string.text_phone_audio_playback_for_capture_eec42)
             isSaveEnabled = false
             isChecked = pendingPhoneAudio
             setOnCheckedChangeListener { _, checked ->
@@ -433,25 +437,25 @@ open class LabActivity : Activity() {
         }
         layout.addView(phoneAudioSwitch)
         layout.addView(TextView(this).apply {
-            text = "Captured audio is silent on this phone unless this is on. It then also plays here, slightly delayed. Sender mute and gain apply only to the desktop stream."
+            text = getString(R.string.text_captured_audio_is_silent_on_this_phone_62ad6)
         })
         layout.addView(Button(this).apply {
-            text = "Start ADB capture"
+            text = getString(R.string.text_start_adb_capture_a926d)
             setOnClickListener { startCapture(false) }
         })
-        layout.addView(TextView(this).apply { text = "Desktop IPv4 for UDP (emulator: 10.0.2.2)" })
+        layout.addView(TextView(this).apply { text = getString(R.string.text_desktop_ipv4_for_udp_emulator_10_0_8fae6) })
         address = EditText(this).apply {
-            hint = "Desktop IPv4 address (10.0.2.2 for emulator)"
-            contentDescription = "Desktop IPv4 address for UDP"
+            hint = getString(R.string.text_desktop_ipv4_address_10_0_2_2_0d01b)
+            contentDescription = getString(R.string.text_desktop_ipv4_address_for_udp_cc51b)
             keyListener = DigitsKeyListener.getInstance("0123456789.")
             setSingleLine(true)
             setText(savedInstanceState?.getString("address")
                 ?: getPreferences(MODE_PRIVATE).getString("desktopAddress", DEFAULT_LAB_ADDRESS))
         }
         layout.addView(address)
-        layout.addView(TextView(this).apply { text = "Desktop UDP port" })
+        layout.addView(TextView(this).apply { text = getString(R.string.text_desktop_udp_port_25f63) })
         mediaPort = EditText(this).apply {
-            contentDescription = "Desktop UDP port"
+            contentDescription = getString(R.string.text_desktop_udp_port_25f63)
             keyListener = DigitsKeyListener.getInstance("0123456789")
             setSingleLine(true)
             setText(savedInstanceState?.getString("mediaPort")
@@ -459,17 +463,17 @@ open class LabActivity : Activity() {
         }
         layout.addView(mediaPort)
         layout.addView(TextView(this).apply {
-            text = "Lab invitation (optional; from the desktop listener)"
+            text = getString(R.string.text_lab_invitation_optional_from_the_desktop_listener_35392)
         })
         invitation = EditText(this).apply {
-            hint = "Paste lab invitation"
-            contentDescription = "Lab invitation payload"
+            hint = getString(R.string.text_paste_lab_invitation_7108f)
+            contentDescription = getString(R.string.text_lab_invitation_payload_4a24f)
             setSingleLine(true)
             setText(savedInstanceState?.getString("invitation") ?: "")
         }
         layout.addView(invitation)
         invitationUsesUdpAddress = Switch(this).apply {
-            text = "Use invitation address for UDP when scanning or starting"
+            text = getString(R.string.text_use_invitation_address_for_udp_when_scanning_aa516)
             isSaveEnabled = false
             isChecked = savedInstanceState?.getBoolean("scanUsesInvitationAddress", true)
                 ?: labPreferences.getBoolean(PREF_INVITATION_USES_UDP_ADDRESS, true)
@@ -479,31 +483,31 @@ open class LabActivity : Activity() {
         }
         layout.addView(invitationUsesUdpAddress)
         layout.addView(Button(this).apply {
-            text = "Scan lab invitation"
+            text = getString(R.string.text_scan_lab_invitation_61546)
             setOnClickListener { scanInvitation(startAfterScan = false) }
         })
         layout.addView(Button(this).apply {
-            text = "Scan and start paired capture"
+            text = getString(R.string.text_scan_and_start_paired_capture_f9f65)
             setOnClickListener { scanInvitation(startAfterScan = true) }
         })
         layout.addView(Button(this).apply {
-            text = "Paste lab invitation"
+            text = getString(R.string.text_paste_lab_invitation_7108f)
             setOnClickListener { pasteInvitation() }
         })
         layout.addView(Button(this).apply {
-            text = "Paste invitation and start paired capture"
+            text = getString(R.string.text_paste_invitation_and_start_paired_capture_ecccd)
             setOnClickListener { pasteInvitation(startAfterApply = true) }
         })
         layout.addView(Button(this).apply {
-            text = "Apply invitation payload"
+            text = getString(R.string.text_apply_invitation_payload_a90c3)
             setOnClickListener { applyInvitation() }
         })
         layout.addView(Button(this).apply {
-            text = "Apply invitation and use address for UDP"
+            text = getString(R.string.text_apply_invitation_and_use_address_for_udp_bb24a)
             setOnClickListener { applyInvitation(useAddressForUdp = true) }
         })
         layout.addView(Button(this).apply {
-            text = "Apply invitation and start paired capture"
+            text = getString(R.string.text_apply_invitation_and_start_paired_capture_03594)
             setOnClickListener {
                 if (!LabStatus.captureAdmission.canBegin()) {
                     showCaptureBusy()
@@ -513,44 +517,44 @@ open class LabActivity : Activity() {
             }
         })
         layout.addView(Button(this).apply {
-            text = "Clear saved lab setup"
+            text = getString(R.string.text_clear_saved_lab_setup_e728e)
             setOnClickListener { clearSavedLabSetup() }
         })
         layout.addView(Button(this).apply {
-            text = "Start UDP capture"
+            text = getString(R.string.text_start_udp_capture_0212b)
             setOnClickListener { startCapture(true) }
         })
-        layout.addView(TextView(this).apply { text = "Paired lab desktop SPKI_HEX (from the listener)" })
+        layout.addView(TextView(this).apply { text = getString(R.string.text_paired_lab_desktop_spki_hex_from_the_8645d) })
         pin = EditText(this).apply {
-            hint = "Paste desktop SPKI_HEX"
-            contentDescription = "Paired lab desktop SPKI"
+            hint = getString(R.string.text_paste_desktop_spki_hex_be891)
+            contentDescription = getString(R.string.text_paired_lab_desktop_spki_d2f40)
             setSingleLine(true)
             setText(savedInstanceState?.getString("pin") ?: labPreferences.getString(PREF_PIN, ""))
         }
         layout.addView(pin)
         layout.addView(Button(this).apply {
-            text = "Paste desktop SPKI"
+            text = getString(R.string.text_paste_desktop_spki_37ff1)
             setOnClickListener { pasteDesktopSpki() }
         })
-        layout.addView(TextView(this).apply { text = "Paired control IPv4 (ADB reverse: 127.0.0.1)" })
+        layout.addView(TextView(this).apply { text = getString(R.string.text_paired_control_ipv4_adb_reverse_127_0_3d5ad) })
         host = EditText(this).apply {
-            hint = "Desktop control IPv4 address"
-            contentDescription = "Paired control IPv4 address"
+            hint = getString(R.string.text_desktop_control_ipv4_address_bb07a)
+            contentDescription = getString(R.string.text_paired_control_ipv4_address_702b4)
             keyListener = DigitsKeyListener.getInstance("0123456789.")
             setSingleLine(true)
             setText(savedInstanceState?.getString("host") ?: labPreferences.getString(PREF_HOST, "127.0.0.1"))
         }
         layout.addView(host)
-        layout.addView(TextView(this).apply { text = "Paired control TCP port" })
+        layout.addView(TextView(this).apply { text = getString(R.string.text_paired_control_tcp_port_0b562) })
         controlPort = EditText(this).apply {
-            contentDescription = "Paired control TCP port"
+            contentDescription = getString(R.string.text_paired_control_tcp_port_0b562)
             keyListener = DigitsKeyListener.getInstance("0123456789")
             setSingleLine(true)
             setText(savedInstanceState?.getString("controlPort") ?: labPreferences.getInt(PREF_CONTROL_PORT, DEFAULT_LAB_CONTROL_PORT).toString())
         }
         layout.addView(controlPort)
         layout.addView(Button(this).apply {
-            text = "Use UDP address for control"
+            text = getString(R.string.text_use_udp_address_for_control_96005)
             setOnClickListener {
                 val parsed = parseLabAddress(address.text.toString())
                 if (parsed == null) {
@@ -561,7 +565,7 @@ open class LabActivity : Activity() {
             }
         })
         layout.addView(Button(this).apply {
-            text = "Use control address for UDP"
+            text = getString(R.string.text_use_control_address_for_udp_0b7bb)
             setOnClickListener {
                 val parsed = parseLabAddress(host.text.toString())
                 if (parsed == null) {
@@ -572,7 +576,7 @@ open class LabActivity : Activity() {
             }
         })
         layout.addView(TextView(this).apply {
-            text = "New test tones use the current capture usage, or the selection when capture is stopped. Restart a playing tone to apply changes."
+            text = getString(R.string.text_new_test_tones_use_the_current_capture_75a50)
         })
         developerView = ScrollView(this).apply { addView(layout) }
         if (everydayUi) {
@@ -688,14 +692,14 @@ open class LabActivity : Activity() {
         }
         val target = text?.let { parseSharingInvitation(it) }
         if (target == null) {
-            LabStatus.publish(getString(if (text.isNullOrBlank()) R.string.invitation_empty else R.string.invalid_invitation))
+            LabStatus.publish(if (text.isNullOrBlank()) "Copy the connection invitation from your computer first." else "This invitation could not be read. Scan the current code on your computer.")
             return
         }
         invitation.setText(target.text)
         if (!applyInvitation(useAddressForUdp = true)) return
         sharingInvitation = target
         labPreferences.edit().putString("sharingInvitation", target.text).apply()
-        LabStatus.publish(getString(R.string.invitation_ready))
+        LabStatus.publish("Invitation ready. Tap Start sharing to connect.")
     }
 
     override fun onStart() {
@@ -719,7 +723,7 @@ open class LabActivity : Activity() {
         stopLatencyProbe()
         if (!isChangingConfigurations) {
             stopTone()
-            toneButton.text = "Start test tone"
+            toneButton.text = getString(R.string.text_start_test_tone_2a9bc)
         }
         LabStatus.remove(statusObserver)
         LabStatus.removeSignal(signalObserver)
@@ -758,7 +762,7 @@ open class LabActivity : Activity() {
         outState.putString("mediaPort", mediaPort.text.toString())
         outState.putString("invitation", invitation.text.toString())
         outState.putBoolean("scanUsesInvitationAddress", invitationUsesUdpAddress.isChecked)
-        outState.putString("setupFeedback", setupFeedback.text.toString())
+        outState.putString("setupMessage", setupMessage)
         outState.putString("pin", pin.text.toString())
         outState.putString("host", host.text.toString())
         outState.putString("controlPort", controlPort.text.toString())
@@ -832,9 +836,10 @@ open class LabActivity : Activity() {
         }
         clearPendingInvitation()
         pendingInvitation = if (paired) importedInvitation?.copyOf() else null
-        setupFeedback.text = if (replacedInvitation) {
+        setupMessage = if (replacedInvitation) {
             "Connection settings changed; using the manual lab setup instead of the imported invitation."
         } else ""
+        setupFeedback.text = labText(setupMessage)
         retryButton.visibility = View.GONE
         retryHint.visibility = View.GONE
         stoppingSharing = false
@@ -857,7 +862,7 @@ open class LabActivity : Activity() {
         OpusBitrate.entries.getOrElse(bitrate.selectedItemPosition) { OpusBitrate.STANDARD }
 
     private fun showCaptureBusy() {
-        Toast.makeText(this, "Capture is already starting, running, or stopping.", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, getString(R.string.text_capture_is_already_starting_running_or_stopping_f05e6), Toast.LENGTH_SHORT).show()
     }
 
     private fun clearPendingInvitation() {
@@ -867,10 +872,12 @@ open class LabActivity : Activity() {
 
     private fun showSetupFeedback(message: String) {
         if (LabStatus.captureAdmission.canBegin()) {
+            setupMessage = ""
             setupFeedback.text = ""
             LabStatus.publish(message)
         } else {
-            setupFeedback.text = "Next setup: $message"
+            setupMessage = message
+            setupFeedback.text = getString(R.string.lab_next_setup, labText(message))
         }
     }
 
@@ -880,14 +887,14 @@ open class LabActivity : Activity() {
         val retryable = LabStatus.captureAdmission.canBegin() && transport != null
         retryButton.visibility = if (retryable) View.VISIBLE else View.GONE
         retryHint.visibility = retryButton.visibility
-        retryHint.text = if (retryable) "Retry transport: ${transport?.label}. Current settings will be used." else ""
+        retryHint.text = if (retryable) getString(R.string.retry_transport_value, labText(transport!!.label)) else ""
     }
 
     private fun copyLabEvidence() {
         getSystemService(ClipboardManager::class.java).setPrimaryClip(
-            ClipData.newPlainText("SoniMesh lab evidence", LabStatus.copyableEvidence()),
+            ClipData.newPlainText(getString(R.string.text_sonimesh_lab_evidence_f94e2), LabStatus.copyableEvidence()),
         )
-        Toast.makeText(this, "Lab evidence copied.", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, getString(R.string.text_lab_evidence_copied_f4b42), Toast.LENGTH_SHORT).show()
     }
 
     private fun shareLabEvidence() {
@@ -895,11 +902,11 @@ open class LabActivity : Activity() {
             startActivity(
                 Intent.createChooser(
                     buildLabEvidenceShareIntent(LabStatus.copyableEvidence()),
-                    "Share lab evidence",
+                    getString(R.string.text_share_lab_evidence_56645),
                 ),
             )
         } catch (_: ActivityNotFoundException) {
-            Toast.makeText(this, "No app is available to share lab evidence.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.text_no_app_is_available_to_share_lab_a31db), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -909,6 +916,8 @@ open class LabActivity : Activity() {
             return
         }
         val options = ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+            .setCaptureActivity(InvitationScannerActivity::class.java)
+            .addExtra(com.google.zxing.client.android.Intents.Scan.SHOW_MISSING_CAMERA_PERMISSION_DIALOG, false)
             .setPrompt(getString(R.string.scan_prompt))
             .setBeepEnabled(false)
         startActivityForResult(options.createScanIntent(this), if (startAfterScan) 4 else 3)
@@ -1140,6 +1149,10 @@ open class LabActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 3 || requestCode == 4) {
+            if (data?.getBooleanExtra(com.google.zxing.client.android.Intents.Scan.MISSING_CAMERA_PERMISSION, false) == true) {
+                showSetupFeedback("Camera permission was not granted. Allow camera access to scan an invitation, or paste it instead.")
+                return
+            }
             onScannerResult(resultCode, data?.getStringExtra("SCAN_RESULT"), startAfterScan = requestCode == 4)
             return
         }
@@ -1221,11 +1234,11 @@ open class LabActivity : Activity() {
         }
         val captureUsage = LabStatus.captureUsage
         if (captureUsage == null) {
-            Toast.makeText(this, "Start capture before playing the latency probe.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.text_start_capture_before_playing_the_latency_probe_aad85), Toast.LENGTH_SHORT).show()
             return
         }
         stopTone()
-        toneButton.text = "Start test tone"
+        toneButton.text = getString(R.string.text_start_test_tone_2a9bc)
         val samples = latencyProbeSamples()
         var track: AudioTrack? = null
         try {
@@ -1247,13 +1260,13 @@ open class LabActivity : Activity() {
             track.play()
             check(track.playState == AudioTrack.PLAYSTATE_PLAYING)
             latencyProbe = track
-            probeButton.text = "Stop latency probe"
+            probeButton.text = getString(R.string.text_stop_latency_probe_95a38)
             val timeout = Runnable { stopLatencyProbe() }
             probeTimeout = timeout
             probeHandler.postDelayed(timeout, 6_000)
         } catch (_: RuntimeException) {
             track?.release()
-            Toast.makeText(this, "Unable to play the 48 kHz latency probe on this device.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.text_unable_to_play_the_48_khz_latency_fa910), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1264,7 +1277,7 @@ open class LabActivity : Activity() {
             latencyProbe = null
             try { it.stop() } finally { it.release() }
         }
-        if (::probeButton.isInitialized) probeButton.text = "Play latency probe"
+        if (::probeButton.isInitialized) probeButton.text = getString(R.string.text_play_latency_probe_06f7f)
     }
 
     private fun stopTone() {
