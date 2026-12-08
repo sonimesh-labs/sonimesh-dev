@@ -8,7 +8,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
-import android.text.Layout
+import android.graphics.text.LineBreaker
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
@@ -247,7 +247,7 @@ internal class SharingView(
         setTextColor(color)
         if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         setLineSpacing(dp(3).toFloat(), 1f)
-        breakStrategy = Layout.BREAK_STRATEGY_HIGH_QUALITY
+        breakStrategy = LineBreaker.BREAK_STRATEGY_HIGH_QUALITY
     }
 
     private fun updateText(view: TextView, text: String) {
