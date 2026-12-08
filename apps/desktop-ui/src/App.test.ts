@@ -106,7 +106,7 @@ describe('receiver app', () => {
     await flushPromises()
     expect(bridge.labStart).not.toHaveBeenCalled()
     await wrapper.get('#connection-address').setValue('192.168.1.5')
-    expect(wrapper.get('.connection-card #connection-options').exists()).toBe(true)
+    expect(wrapper.find('.connection-card #connection-options').exists()).toBe(true)
     await wrapper.get('#connection-options').trigger('submit')
     await flushPromises()
     expect(bridge.labStart).toHaveBeenCalledWith(expect.objectContaining({ host: '192.168.1.5' }))
@@ -275,12 +275,12 @@ describe('receiver app', () => {
         ? wrapper.get<HTMLInputElement>('#connection-address').element
         : wrapper.get<HTMLButtonElement>('[aria-controls="language-settings"]').element
       focusedElement.focus()
-      snapshot.lab = receiving
+      snapshot = { ...snapshot, lab: receiving }
       await vi.advanceTimersByTimeAsync(1000)
       await flushPromises()
       expect(wrapper.find('#connection-options').exists()).toBe(false)
       expect(document.activeElement).toBe(focusedControl === 'network' ? wrapper.get('#connection-title').element : focusedElement)
-      snapshot.lab = { ...waiting, status: 'Session ended; waiting for Android' }
+      snapshot = { ...snapshot, lab: { ...waiting, status: 'Session ended; waiting for Android' } }
       await vi.advanceTimersByTimeAsync(1000)
       await flushPromises()
       expect(wrapper.text()).toContain('Computer address: 192.168.1.5')

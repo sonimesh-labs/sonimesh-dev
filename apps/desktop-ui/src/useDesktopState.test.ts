@@ -371,7 +371,7 @@ describe('useDesktopState', () => {
     expect(wrapper.vm.snapshot?.lab?.settings?.startupBufferMs).toBe(80)
   })
 
-  it('loads optional lab host candidates and keeps manual entry available on failure', async () => {
+  it('clears stale lab host candidates and keeps manual entry available on failure', async () => {
     desktopBridgeMock.snapshot.mockResolvedValueOnce(receiverSnapshot('idle'))
     const wrapper = mount(StateHarness)
     await flushPromises()
@@ -383,7 +383,7 @@ describe('useDesktopState', () => {
 
     desktopBridgeMock.labHosts.mockRejectedValueOnce(new Error('enumeration failed'))
     await wrapper.vm.refreshLabHosts()
-    expect(wrapper.vm.labHosts).toEqual(['10.0.0.2'])
+    expect(wrapper.vm.labHosts).toEqual([])
     expect(wrapper.vm.labHostsError).toContain('Enter the address manually')
   })
 
