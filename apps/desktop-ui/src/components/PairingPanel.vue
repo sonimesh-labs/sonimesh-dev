@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../i18n'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { Clock3, QrCode, ShieldX, X } from '@lucide/vue'
 
@@ -91,7 +92,7 @@ const pairingMessage = computed(() => {
   if (props.preview) {
     switch (props.pairing.state) {
       case 'active':
-        return remainingSeconds.value === null ? 'Preview invitation is open' : `Preview · ${remainingSeconds.value}s remaining`
+        return remainingSeconds.value === null ? 'Preview invitation is open' : t('Preview · {seconds}s remaining', { seconds: remainingSeconds.value })
       case 'consumed':
         return 'Preview trust state'
       case 'expired':
@@ -105,7 +106,7 @@ const pairingMessage = computed(() => {
 
   switch (props.pairing.state) {
     case 'active':
-      return remainingSeconds.value === null ? 'Invitation is open' : `${remainingSeconds.value}s remaining`
+      return remainingSeconds.value === null ? 'Invitation is open' : t('{p0}s remaining', { p0: remainingSeconds.value })
     case 'consumed':
       return 'Sender verified'
     case 'expired':
@@ -150,31 +151,29 @@ onUnmounted(clearCountdown)
     <div class="panel-heading">
       <div class="panel-icon"><QrCode :size="19" aria-hidden="true" /></div>
       <div>
-        <p class="eyebrow">{{ pairingEyebrow }}</p>
-        <h2 id="pairing-heading">{{ pairingHeading }}</h2>
+        <p class="eyebrow">{{ t(pairingEyebrow) }}</p>
+        <h2 id="pairing-heading">{{ t(pairingHeading) }}</h2>
       </div>
     </div>
 
     <div class="pairing-callout" :class="`pairing-${pairing.state}`">
       <span class="pairing-orb" aria-hidden="true"></span>
       <div>
-        <strong>{{ pairingMessage }}</strong>
-        <p>{{ pairingHint }}</p>
+        <strong>{{ t(pairingMessage) }}</strong>
+        <p>{{ t(pairingHint) }}</p>
       </div>
       <Clock3 v-if="pairing.state === 'active'" :size="17" aria-hidden="true" />
     </div>
 
     <div class="inline-actions">
       <button class="secondary-action" :disabled="!available || busy || pairing.state === 'active' || pairing.state === 'consumed'" @click="emit('create')">
-        {{ createButtonLabel }}
+        {{ t(createButtonLabel) }}
       </button>
-      <button v-if="available && pairing.state === 'active'" class="icon-action subtle" :title="preview ? 'Expire preview invitation' : 'Expire invitation'" :aria-label="preview ? 'Expire preview invitation' : 'Expire invitation'" :disabled="busy" @click="emit('expire')">
+      <button v-if="available && pairing.state === 'active'" class="icon-action subtle" :title="t(preview ? 'Expire preview invitation' : 'Expire invitation')" :aria-label="t(preview ? 'Expire preview invitation' : 'Expire invitation')" :disabled="busy" @click="emit('expire')">
         <X :size="18" aria-hidden="true" />
       </button>
-      <button v-if="preview && pairing.state === 'active'" class="preview-action" :disabled="busy" @click="emit('simulatePairingConsumed')">
-        Simulate sender verification
-      </button>
-      <button v-if="available && pairing.state === 'consumed'" class="icon-action subtle" :title="preview ? 'Revoke preview trust' : 'Revoke trust'" :aria-label="preview ? 'Revoke preview trust' : 'Revoke trust'" :disabled="busy" @click="emit('revoke')">
+      <button v-if="preview && pairing.state === 'active'" class="preview-action" :disabled="busy" @click="emit('simulatePairingConsumed')">{{ t("Simulate sender verification") }}</button>
+      <button v-if="available && pairing.state === 'consumed'" class="icon-action subtle" :title="t(preview ? 'Revoke preview trust' : 'Revoke trust')" :aria-label="t(preview ? 'Revoke preview trust' : 'Revoke trust')" :disabled="busy" @click="emit('revoke')">
         <ShieldX :size="18" aria-hidden="true" />
       </button>
     </div>

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { t, percent, userError } from './i18n'
+import LanguagePicker from './components/LanguagePicker.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import QRCode from 'qrcode'
 import DeviceIcon from './components/DeviceIcon.vue'
@@ -15,6 +17,7 @@ const attempted = ref(false)
 const help = ref(false)
 const connectionOptions = ref(false)
 const copyMessage = ref('')
+const copyFailed = ref(false)
 const qr = ref<string | null>(null)
 const qrFailed = ref(false)
 const volumeDraft = ref<number | null>(null)
@@ -48,9 +51,9 @@ const outputValue = computed(() => {
 const actualOutput = computed(() => {
   const id = outputValue.value
   const devices = snapshot.value?.outputDevices ?? []
-  if (lab.value.running && !id) return 'Following Windows default output'
+  if (lab.value.running && !id) return t('Following Windows default output')
   return devices.find(device => device.id === (lab.value.running ? id : snapshot.value?.selectedOutputId))?.label
-    ?? (id ? 'Selected output unavailable' : 'No output connected')
+    ?? t(id ? 'Selected output unavailable' : 'No output connected')
 })
 const switchMessage = computed(() => {
   const status = lab.value.outputSwitch?.status
@@ -68,6 +71,7 @@ watch(payload, async (value, _previous, onCleanup) => {
   qr.value = null
   qrFailed.value = false
   copyMessage.value = ''
+  copyFailed.value = false
   if (!value) return
   try {
     const svg = await QRCode.toString(value.toUpperCase(), { type: 'svg', errorCorrectionLevel: 'M', margin: 4 })
@@ -132,8 +136,9 @@ async function toggleMute() {
 }
 async function copyInvitation() {
   if (!payload.value) return
+  copyFailed.value = false
   try { await navigator.clipboard.writeText(payload.value); copyMessage.value = 'Invitation copied. Paste it in SoniMesh on your phone.' }
-  catch { copyMessage.value = 'Copy unavailable. Select the invitation below.' }
+  catch { copyFailed.value = true; copyMessage.value = 'Copy unavailable. Select the invitation below.' }
 }
 </script>
 
@@ -141,119 +146,121 @@ async function copyInvitation() {
   <main class="receiver-shell">
     <header class="receiver-header">
       <div class="receiver-brand"><span class="brand-symbol"><DeviceIcon name="headphones" :size="21" /></span><strong>SoniMesh</strong></div>
-      <span class="build-label">{{ preview ? 'Interface preview' : 'Experimental' }}</span>
+      <span class="build-label">{{ t(preview ? 'Interface preview' : 'Experimental') }}</span>
     </header>
 
-    <div v-if="preview" class="preview-banner">Interface preview · no audio is sent or played.</div>
+    <div v-if="preview" class="preview-banner">{{ t("Interface preview · no audio is sent or played.") }}</div>
     <section v-if="!snapshot" class="receiver-card empty-state">
-      <h1>{{ error ? 'Could not open the receiver' : 'Getting ready…' }}</h1>
-      <p>{{ error ? 'Check the desktop app and try again.' : 'Finding your audio output.' }}</p>
-      <button v-if="error" class="button primary" @click="refreshOutputDevices">Try again</button>
+      <h1>{{ t(error ? 'Could not open the receiver' : 'Getting ready…') }}</h1>
+      <p>{{ t(error ? 'Check the desktop app and try again.' : 'Finding your audio output.') }}</p>
+      <button v-if="error" class="button primary" @click="refreshOutputDevices">{{ t("Try again") }}</button>
+      <LanguagePicker />
     </section>
 
     <template v-else>
       <div v-if="error" class="inline-alert" role="alert">
-        <strong>Something needs attention</strong><p>{{ error }}</p>
-        <button class="text-button" :disabled="working" @click="refresh()">Refresh connection</button>
+        <strong>{{ t("Something needs attention") }}</strong><p>{{ userError(error) }}</p>
+        <button class="text-button" :disabled="working" @click="refresh()">{{ t("Refresh connection") }}</button>
       </div>
       <div v-if="controlError" class="inline-alert" role="alert">
-        <strong>The last action did not complete</strong><p>{{ controlError }}</p>
-        <button class="text-button" @click="controlError = null">Dismiss</button>
+        <strong>{{ t("The last action did not complete") }}</strong><p>{{ userError(controlError) }}</p>
+        <button class="text-button" @click="controlError = null">{{ t("Dismiss") }}</button>
       </div>
       <section class="receiver-card connection-card" :class="`tone-${state.tone}`">
         <div class="connection-heading" aria-live="polite">
           <span v-if="lab.sessionActive || !lab.running" class="connection-symbol"><DeviceIcon :name="lab.sessionActive ? 'phone' : 'computer'" :size="30" /></span>
-          <span class="status-caption"><i></i>{{ lab.sessionActive ? 'PHONE → THIS COMPUTER' : 'PHONE AUDIO, ON YOUR COMPUTER' }}</span>
-          <h1>{{ available ? state.title : 'Receiver unavailable' }}</h1>
-          <p>{{ available ? state.detail : 'Use the complete desktop package with its audio receiver included.' }}</p>
+          <span class="status-caption"><i></i>{{ t(lab.sessionActive ? 'PHONE → THIS COMPUTER' : 'PHONE AUDIO, ON YOUR COMPUTER') }}</span>
+          <h1>{{ t(available ? state.title : 'Receiver unavailable') }}</h1>
+          <p>{{ t(available ? state.detail : 'Use the complete desktop package with its audio receiver included.') }}</p>
         </div>
 
         <template v-if="available && !error">
           <div v-if="lab.running && !lab.sessionActive && (payload || preview)" class="connect-content">
-            <div v-if="preview" class="preview-code"><DeviceIcon name="phone" :size="44" /><span>Your connection code appears here</span></div>
-            <img v-else-if="qr" class="connection-qr" :src="qr" alt="Scan with SoniMesh on your phone to connect" />
-            <p v-else class="connection-progress" role="status">{{ qrFailed ? 'Could not display the code. Copy the invitation instead.' : 'Preparing your connection code…' }}</p>
-            <p class="connection-instruction">On your phone, choose <strong>Connect computer</strong>.</p>
+            <div v-if="preview" class="preview-code"><DeviceIcon name="phone" :size="44" /><span>{{ t("Your connection code appears here") }}</span></div>
+            <img v-else-if="qr" class="connection-qr" :src="qr" :alt="t('Scan with SoniMesh on your phone to connect')" />
+            <p v-else class="connection-progress" role="status">{{ t(qrFailed ? 'Could not display the code. Copy the invitation instead.' : 'Preparing your connection code…') }}</p>
+            <p class="connection-instruction">{{ t('On your phone, choose “Connect computer”.') }}</p>
             <div class="invitation-actions">
-              <button v-if="payload" class="text-button" :disabled="working" @click="copyInvitation">Copy invitation instead</button>
-              <button v-if="!preview" class="text-button" :disabled="working" @click="changeAddress">Change network</button>
+              <button v-if="payload" class="text-button" :disabled="working" @click="copyInvitation">{{ t("Copy invitation instead") }}</button>
+              <button v-if="!preview" class="text-button" :disabled="working" @click="changeAddress">{{ t("Change network") }}</button>
             </div>
-            <p v-if="!preview && host" class="small-copy">Computer address: {{ host }}</p>
-            <p v-if="copyMessage" class="small-copy" role="status">{{ copyMessage }}</p>
-            <details v-if="payload && copyMessage.startsWith('Copy unavailable')" class="invitation-fallback">
-              <summary>Select invitation</summary><textarea readonly aria-label="Connection invitation" :value="payload" />
+            <p v-if="!preview && host" class="small-copy">{{ t("Computer address: {p0}", { p0: host }) }}</p>
+            <p v-if="copyMessage" class="small-copy" role="status">{{ t(copyMessage) }}</p>
+            <details v-if="payload && copyFailed" class="invitation-fallback">
+              <summary>{{ t("Select invitation") }}</summary><textarea readonly :aria-label="t('Connection invitation')" :value="payload" />
             </details>
           </div>
           <div v-else-if="lab.sessionActive" class="connected-content">
-            <p class="device-name">Connected Android phone</p>
-            <p class="small-copy">Control sharing from the SoniMesh app on your phone.</p>
+            <p class="device-name">{{ t("Connected Android phone") }}</p>
+            <p class="small-copy">{{ t("Control sharing from the SoniMesh app on your phone.") }}</p>
           </div>
           <div v-else-if="!lab.running" class="connect-content">
-            <button class="button primary" :disabled="working || !snapshot.outputDevices.length" @click="prepare">{{ working ? 'Preparing connection…' : 'Connect phone' }}</button>
-            <p v-if="!snapshot.outputDevices.length" class="small-copy">Connect headphones or speakers, then refresh outputs below.</p>
+            <button class="button primary" :disabled="working || !snapshot.outputDevices.length" @click="prepare">{{ t(working ? 'Preparing connection…' : 'Connect phone') }}</button>
+            <p v-if="!snapshot.outputDevices.length" class="small-copy">{{ t("Connect headphones or speakers, then refresh outputs below.") }}</p>
           </div>
         </template>
-        <button v-if="lab.running" class="text-button disconnect" :disabled="working" @click="disconnect">{{ lab.sessionActive ? 'Disconnect phone' : 'Stop waiting' }}</button>
+        <button v-if="lab.running" class="text-button disconnect" :disabled="working" @click="disconnect">{{ t(lab.sessionActive ? 'Disconnect phone' : 'Stop waiting') }}</button>
       </section>
 
       <section class="receiver-card output-card" aria-labelledby="output-title">
-        <div class="output-row"><span class="output-symbol"><DeviceIcon name="headphones" /></span><div><h2 id="output-title">Audio output</h2><p class="actual-output">{{ actualOutput }}</p></div></div>
-        <label class="sr-only" for="receiver-output">Audio output</label>
+        <div class="output-row"><span class="output-symbol"><DeviceIcon name="headphones" /></span><div><h2 id="output-title">{{ t("Audio output") }}</h2><p class="actual-output">{{ actualOutput }}</p></div></div>
+        <label class="sr-only" for="receiver-output">{{ t("Audio output") }}</label>
         <select id="receiver-output" :value="outputValue" :disabled="working || Boolean(error) || lab.outputSwitch?.status === 'pending'" @change="changeOutput">
-          <option value="">Follow system default</option>
+          <option value="">{{ t("Follow system default") }}</option>
           <option v-for="device in snapshot.outputDevices" :key="device.id" :value="device.id">{{ device.label }}</option>
-          <option v-if="outputValue && !snapshot.outputDevices.some(device => device.id === outputValue)" :value="outputValue">Selected output unavailable</option>
+          <option v-if="outputValue && !snapshot.outputDevices.some(device => device.id === outputValue)" :value="outputValue">{{ t("Selected output unavailable") }}</option>
         </select>
-        <p v-if="lab.running && !lab.sessionActive" class="small-copy">Changing the output creates a new connection code.</p>
-        <div v-if="outputInventoryError" role="alert"><p class="small-copy">{{ outputInventoryError }}</p><button class="text-button" :disabled="working" @click="refreshOutputDevices">Refresh outputs</button></div>
-        <p v-if="switchMessage" class="small-copy" role="status">{{ switchMessage }}</p>
-        <p v-if="!lab.running && snapshot.output.selectionFallback" class="small-copy">Your saved output is unavailable. Using {{ actualOutput }}.</p>
+        <p v-if="lab.running && !lab.sessionActive" class="small-copy">{{ t("Changing the output creates a new connection code.") }}</p>
+        <div v-if="outputInventoryError" role="alert"><p class="small-copy">{{ t(outputInventoryError) }}</p><button class="text-button" :disabled="working" @click="refreshOutputDevices">{{ t("Refresh outputs") }}</button></div>
+        <p v-if="switchMessage" class="small-copy" role="status">{{ t(switchMessage) }}</p>
+        <p v-if="!lab.running && snapshot.output.selectionFallback" class="small-copy">{{ t("Your saved output is unavailable. Using {p0}.", { p0: actualOutput }) }}</p>
 
         <div v-if="lab.sessionActive" class="phone-volume">
-          <div class="volume-title"><label for="phone-volume">Phone audio</label><output for="phone-volume">{{ volume }}%</output></div>
+          <div class="volume-title"><label for="phone-volume">{{ t("Phone audio") }}</label><output for="phone-volume">{{ percent(volume) }}</output></div>
           <div class="volume-controls">
-            <button class="sound-button" aria-label="Mute phone audio" :aria-pressed="Boolean(lab.muted)" :disabled="working || Boolean(error) || lab.muted == null" @click="toggleMute"><DeviceIcon :name="lab.muted ? 'muted' : 'volume'" /></button>
+            <button class="sound-button" :aria-label="t('Mute phone audio')" :aria-pressed="Boolean(lab.muted)" :disabled="working || Boolean(error) || lab.muted == null" @click="toggleMute"><DeviceIcon :name="lab.muted ? 'muted' : 'volume'" /></button>
             <input id="phone-volume" type="range" min="0" max="100" :value="volume" :disabled="working || Boolean(error) || lab.volume == null" @input="volumeDraft = Number(($event.target as HTMLInputElement).value)" @change="changeVolume" />
           </div>
-          <p class="small-copy">{{ lab.muted ? 'Muted · unmute to hear phone audio.' : 'Only changes phone audio. Other computer sounds stay the same.' }}</p>
+          <p class="small-copy">{{ t(lab.muted ? 'Muted · unmute to hear phone audio.' : 'Only changes phone audio. Other computer sounds stay the same.') }}</p>
         </div>
       </section>
 
       <footer class="receiver-footer">
-        <button class="text-button" :aria-expanded="help" aria-controls="connection-help" @click="help = !help">No sound? Get help</button>
-        <span>Local network</span>
+        <button class="text-button" :aria-expanded="help" aria-controls="connection-help" @click="help = !help">{{ t("No sound? Get help") }}</button>
+        <span>{{ t("Local network") }}</span>
       </footer>
       <section v-if="help" id="connection-help" class="receiver-card help-card">
-        <h2>Let’s get your audio connected</h2>
-        <ol><li>Keep both devices on the same local network.</li><li>On your phone, allow sharing and play audio in an app that supports capture.</li><li>Check phone audio mute, the selected output, and Windows volume.</li></ol>
+        <h2>{{ t("Let’s get your audio connected") }}</h2>
+        <ol><li>{{ t("Keep both devices on the same local network.") }}</li><li>{{ t("On your phone, allow sharing and play audio in an app that supports capture.") }}</li><li>{{ t("Check phone audio mute, the selected output, and Windows volume.") }}</li></ol>
         <div class="help-actions">
-          <button class="button secondary" :disabled="working || preview" @click="refreshOutputDevices">Refresh outputs</button>
-          <button v-if="snapshot.capabilities?.outputTest" class="button secondary" :disabled="working || lab.running || !snapshot.selectedOutputId" @click="testOutput">Test output</button>
+          <button class="button secondary" :disabled="working || preview" @click="refreshOutputDevices">{{ t("Refresh outputs") }}</button>
+          <button v-if="snapshot.capabilities?.outputTest" class="button secondary" :disabled="working || lab.running || !snapshot.selectedOutputId" @click="testOutput">{{ t("Test output") }}</button>
         </div>
-        <p v-if="snapshot.capabilities?.outputTest && lab.running" class="small-copy">Disconnect before playing a test tone.</p>
-        <p v-if="outputTestStatus" class="small-copy" role="status">{{ outputTestStatus }}</p>
-        <p class="small-copy">Silence can have several causes. Some apps and protected content do not allow audio capture.</p>
-        <button v-if="!preview" class="text-button" :aria-expanded="connectionOptions" @click="connectionOptions = !connectionOptions">Connection address</button>
-        <p><a class="text-button" href="?tools=1">Developer tools</a></p>
+        <p v-if="snapshot.capabilities?.outputTest && lab.running" class="small-copy">{{ t("Disconnect before playing a test tone.") }}</p>
+        <p v-if="outputTestStatus" class="small-copy" role="status">{{ t(outputTestStatus) }}</p>
+        <p class="small-copy">{{ t("Silence can have several causes. Some apps and protected content do not allow audio capture.") }}</p>
+        <button v-if="!preview" class="text-button" :aria-expanded="connectionOptions" @click="connectionOptions = !connectionOptions">{{ t("Connection address") }}</button>
+        <p><a class="text-button" href="?tools=1">{{ t("Developer tools") }}</a></p>
+        <LanguagePicker />
       </section>
       <section v-if="connectionOptions && !preview" class="receiver-card help-card">
-        <h2>Choose your computer’s network</h2>
-        <p class="small-copy">Choose this computer’s address on the phone’s network. Changing it requires a new connection code.</p>
-        <label for="connection-address">Computer address</label>
+        <h2>{{ t("Choose your computer’s network") }}</h2>
+        <p class="small-copy">{{ t("Choose this computer’s address on the phone’s network. Changing it requires a new connection code.") }}</p>
+        <label for="connection-address">{{ t("Computer address") }}</label>
         <input id="connection-address" v-model.trim="host" :list="labHosts.length ? 'desktop-addresses' : undefined" inputmode="decimal" :disabled="lab.running || working" placeholder="192.168.1.10" />
         <datalist id="desktop-addresses"><option v-for="address in labHosts" :key="address" :value="address" /></datalist>
         <div class="help-actions"><button v-for="address in labHosts" :key="address" class="button secondary" :disabled="working || lab.running" @click="host = address">{{ address }}</button></div>
-        <p v-if="labHostsError" class="small-copy" role="status">{{ labHostsError }}</p>
-        <p v-if="host && !hostValid" class="small-copy">Use this computer’s local network IPv4 address. Loopback addresses cannot connect a phone.</p>
-        <button class="text-button" :disabled="working || labHostsBusy || lab.running" @click="refreshLabHosts">Find addresses</button>
-        <button v-if="!lab.running" class="button primary" :disabled="working || !hostValid || !snapshot.outputDevices.length" @click="prepare">Create connection code</button>
+        <p v-if="labHostsError" class="small-copy" role="status">{{ t(labHostsError) }}</p>
+        <p v-if="host && !hostValid" class="small-copy">{{ t("Use this computer’s local network IPv4 address. Loopback addresses cannot connect a phone.") }}</p>
+        <button class="text-button" :disabled="working || labHostsBusy || lab.running" @click="refreshLabHosts">{{ t("Find addresses") }}</button>
+        <button v-if="!lab.running" class="button primary" :disabled="working || !hostValid || !snapshot.outputDevices.length" @click="prepare">{{ t("Create connection code") }}</button>
       </section>
       <details v-if="preview" class="preview-controls">
-        <summary>Preview states</summary>
-        <label for="preview-state">Screen state</label>
-        <select id="preview-state" v-model="previewState"><option value="waiting">Waiting for phone</option><option value="receiving">Receiving</option><option value="interrupted">Interrupted</option><option value="output">Output unavailable</option><option value="stopped">Stopped</option></select>
+        <summary>{{ t("Preview states") }}</summary>
+        <label for="preview-state">{{ t("Screen state") }}</label>
+        <select id="preview-state" v-model="previewState"><option value="waiting">{{ t("Waiting for phone") }}</option><option value="receiving">{{ t("Receiving") }}</option><option value="interrupted">{{ t("Interrupted") }}</option><option value="output">{{ t("Output unavailable") }}</option><option value="stopped">{{ t("Stopped") }}</option></select>
       </details>
     </template>
-    <p v-if="!preview" class="experiment-note">Experimental build · uses a public test identity. Connect only on a controlled test network.</p>
+    <p v-if="!preview" class="experiment-note">{{ t("Experimental build · uses a public test identity. Connect only on a controlled test network.") }}</p>
   </main>
 </template>

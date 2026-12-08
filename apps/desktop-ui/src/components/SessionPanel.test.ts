@@ -158,7 +158,7 @@ describe('SessionPanel', () => {
     })
 
     expect(wrapper.find('.session-kicker').text()).toBe('Live receiver')
-    expect(wrapper.find('.state-badge').text()).toBe('streaming')
+    expect(wrapper.find('.state-badge').text()).toBe('Now streaming')
     expect(wrapper.get('h2').text()).toBe('Now streaming')
     expect(wrapper.get('.session-copy p').text()).toBe('Audio is moving privately across your local network.')
   })

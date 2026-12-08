@@ -213,7 +213,7 @@ describe('App', () => {
     await flushPromises()
 
     expect(desktopBridgeMock.revokePairing).toHaveBeenCalledTimes(1)
-    expect(wrapper.get('.session-chip').text()).toBe('Preview idle')
+    expect(wrapper.get('.session-chip').text()).toBe('Preview standing by')
   })
 
   it('keeps the preview snapshot from looking like live audio transport', async () => {
@@ -588,7 +588,7 @@ describe('App', () => {
     await flushPromises()
 
     expect(desktopBridgeMock.simulateSessionExpired).toHaveBeenCalledTimes(1)
-    expect(wrapper.get('.session-chip').text()).toBe('Preview idle')
+    expect(wrapper.get('.session-chip').text()).toBe('Preview standing by')
   })
 
   it('resets the preview state from the topbar', async () => {
@@ -640,7 +640,7 @@ describe('App', () => {
       .trigger('click')
     await flushPromises()
 
-    expect(wrapper.get('.session-chip').text()).toBe('Preview outputUnavailable')
+    expect(wrapper.get('.session-chip').text()).toBe('Preview output unavailable')
     expect(wrapper.get('.output-status').text()).toContain('Stream error')
     expect(wrapper.get('.output-status').text()).toContain('stream fault was reported')
   })

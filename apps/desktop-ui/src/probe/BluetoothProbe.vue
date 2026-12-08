@@ -3,6 +3,7 @@ let pendingLoopbackSwitch: Promise<void> | undefined
 </script>
 
 <script setup lang="ts">
+import { t, message as msg, number, type Message } from '../i18n'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 type LoopbackSnapshot = { running: boolean; endpointId?: string | null; endpointName: string; sampleRate: number; channels: number; samples: number; peak: number; runPeak: number; error: string | null }
@@ -22,10 +23,10 @@ const loaded = ref(false)
 const discovering = ref(false)
 const busy = ref(false)
 const phase = ref<'idle' | 'waiting' | 'open'>('idle')
-const error = ref<string | null>(null)
-const statusError = ref<string | null>(null)
+const error = ref<Message | null>(null)
+const statusError = ref<Message | null>(null)
 const suggestPhoneInitiated = ref(false)
-const message = ref<string | null>(null)
+const message = ref<Message | null>(null)
 const loopback = ref<LoopbackSnapshot | null>(null)
 const loopbackEndpoints = ref<LoopbackEndpoint[]>([])
 const LOOPBACK_ENDPOINT_KEY = 'sonimesh.bluetoothProbe.loopbackEndpoint'
@@ -64,12 +65,12 @@ function rememberLoopbackEndpoint(event: Event) {
 
 const loopbackEndpointId = ref(readLoopbackEndpointId())
 const loopbackBusy = ref(false)
-const loopbackError = ref<string | null>(null)
-const loopbackStatusError = ref<string | null>(null)
-const loopbackEndpointMessage = ref<string | null>(null)
+const loopbackError = ref<Message | null>(null)
+const loopbackStatusError = ref<Message | null>(null)
+const loopbackEndpointMessage = ref<Message | null>(null)
 const loopbackToneBusy = ref(false)
-const loopbackToneMessage = ref<string | null>(null)
-const observationMessage = ref<string | null>(null)
+const loopbackToneMessage = ref<Message | null>(null)
+const observationMessage = ref<Message | null>(null)
 const loopbackNoSamplesLong = ref(false)
 const combinedMonitorOwned = ref(false)
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -86,7 +87,8 @@ let loopbackSelectionEdited = false
 let loopbackSwitch: Promise<void> | undefined
 
 function sourceName() {
-  return names.value[Number(selected.value)] ?? 'selected source'
+  if (selected.value === '') return msg('selected source')
+  return names.value[Number(selected.value)] || msg('selected source')
 }
 
 function sourceOptionLabel(index: number, name: string) {
@@ -169,7 +171,7 @@ function emptyPlaybackSourcesDescription(capability: PlaybackCapability | null) 
 function loopbackEndpointLabel(endpoint: LoopbackEndpoint) {
   const matchingIds = loopbackEndpoints.value.filter(candidate => candidate.name === endpoint.name).map(candidate => candidate.id).sort()
   const name = matchingIds.length > 1 ? `${endpoint.name} (${matchingIds.indexOf(endpoint.id) + 1})` : endpoint.name
-  const details = [endpoint.isDefault ? 'default' : '', endpoint.sampleRate ? `${endpoint.sampleRate / 1000} kHz` : '', endpoint.channels ? `${endpoint.channels} ch` : '']
+  const details = [endpoint.isDefault ? t('default') : '', endpoint.sampleRate ? `${endpoint.sampleRate / 1000} kHz` : '', endpoint.channels ? `${endpoint.channels} ch` : '']
     .filter(Boolean)
   return details.length ? `${name} (${details.join(', ')})` : name
 }
@@ -205,7 +207,7 @@ function selectAvailableLoopbackEndpoint(endpoints: LoopbackEndpoint[]) {
   if (endpoints.some(endpoint => endpoint.id === previousId)) {
     loopbackEndpoints.value = endpoints
     loopbackEndpointMessage.value = readLoopbackEndpointId() && previousId !== readLoopbackEndpointId()
-      ? `Saved output endpoint is unavailable. Using ${endpoints.find(endpoint => endpoint.id === previousId)?.name ?? 'the selected output'}.`
+      ? msg('Saved output endpoint is unavailable. Using {device}.', { device: endpoints.find(endpoint => endpoint.id === previousId)?.name ?? '' })
       : null
     return
   }
@@ -217,9 +219,13 @@ function selectAvailableLoopbackEndpoint(endpoints: LoopbackEndpoint[]) {
   if (!previousId) {
     loopbackEndpointMessage.value = null
   } else if (replacement) {
-    loopbackEndpointMessage.value = `${previousName || 'Saved output endpoint'} is unavailable. Using ${replacement.name}.`
+    loopbackEndpointMessage.value = previousName
+      ? msg('Output {previous} is unavailable. Using {device}.', { previous: previousName, device: replacement.name })
+      : msg('Saved output endpoint is unavailable. Using {device}.', { device: replacement.name })
   } else {
-    loopbackEndpointMessage.value = `${previousName || 'Saved output endpoint'} is unavailable, and no Windows output endpoints are available.`
+    loopbackEndpointMessage.value = previousName
+      ? msg('Output {previous} is unavailable, and no Windows output endpoints are available.', { previous: previousName })
+      : 'No Windows output endpoints are available.'
   }
 }
 
@@ -268,12 +274,12 @@ async function resumeBluetoothWait(request: number): Promise<'recovered' | 'fail
     })
     if (disposed || request !== statusRequest) return 'failed'
     phase.value = 'waiting'
-    message.value = `Windows closed the playback connection. Waiting for ${sourceName()} to reconnect through Bluetooth.${combinedMonitorOwned.value ? ' Windows output monitoring remains active.' : ''}`
+    message.value = msg(combinedMonitorOwned.value ? 'Windows closed the connection. Waiting for {device} to reconnect through Bluetooth. Output monitoring remains active.' : 'Windows closed the connection. Waiting for {device} to reconnect through Bluetooth.', { device: sourceName() })
   } catch (cause) {
     if (disposed || request !== statusRequest) return 'failed'
     rememberBluetoothRecovery(false)
     phase.value = 'idle'
-    error.value = `Windows closed the playback connection, but waiting could not restart: ${String(cause)}`
+    error.value = msg('Windows closed the playback connection, but waiting could not restart: {error}', { error: String(cause) })
     await stopCombinedMonitor()
     return 'failed'
   } finally {
@@ -374,7 +380,7 @@ async function poll() {
         return
       }
     } else {
-      if (state === 'open' && phase.value === 'waiting') message.value = `System playback connection opened for ${sourceName()}.`
+      if (state === 'open' && phase.value === 'waiting') message.value = msg('System playback connection opened for {device}.', { device: sourceName() })
       phase.value = state
     }
   } catch (cause) {
@@ -398,7 +404,7 @@ async function pollLoopback() {
         endpoints = await window.__TAURI__!.core.invoke<LoopbackEndpoint[]>('loopback_endpoints') ?? []
       } catch (cause) {
         if (!disposed && request === loopbackRequest && followDefault.value) {
-          loopbackEndpointMessage.value = `Windows output devices could not be checked: ${String(cause)}. The current PCM check continues.`
+          loopbackEndpointMessage.value = msg('Windows output devices could not be checked: {error}. The current PCM check continues.', { error: String(cause) })
         }
         if (!disposed && request === loopbackRequest && loopback.value?.running) loopbackTimer = setTimeout(pollLoopback, 1000)
         return
@@ -583,7 +589,7 @@ async function switchLoopbackEndpoint() {
       loopbackStartedAt = Date.now()
       void pollLoopback()
     } catch (cause) {
-      let detail = String(cause)
+      let detail: Message = String(cause)
       if (stopped && previousEndpointId) {
         try {
           const restored = await window.__TAURI__!.core.invoke<LoopbackSnapshot>('loopback_start', { endpointId: previousEndpointId })
@@ -591,9 +597,9 @@ async function switchLoopbackEndpoint() {
           loopback.value = restored
           loopbackStartedAt = Date.now()
           loopbackNoSamplesLong.value = false
-          detail += ` Previous output monitoring resumed on ${restored.endpointName}.`
+          detail = msg('{error} Previous output monitoring resumed on {device}.', { error: String(cause), device: restored.endpointName })
         } catch (restoreCause) {
-          detail += ` Previous output monitoring could not be restored: ${String(restoreCause)}`
+          detail = msg('{error} Previous output monitoring could not be restored: {restoreError}', { error: String(cause), restoreError: String(restoreCause) })
         }
       }
       loopbackError.value = detail
@@ -667,8 +673,14 @@ async function toggle(mode: 'connect' | 'wait' = 'connect', monitorOutput = fals
       phase.value = connectionMode === 'wait' ? 'waiting' : 'open'
       rememberBluetoothRecovery(true)
       message.value = connectionMode === 'wait'
-        ? `${directError ? `Direct connection failed (${String(directError)}). ` : ''}Waiting for the phone to connect to ${sourceName()} through Bluetooth.${monitorOutput ? ' Windows output monitoring is active.' : ''}`
-        : `System playback connection opened for ${sourceName()}.`
+        ? msg(directError
+          ? monitorOutput
+            ? 'Direct connection failed ({error}). Waiting for the phone to connect to {device} through Bluetooth. Windows output monitoring is active.'
+            : 'Direct connection failed ({error}). Waiting for the phone to connect to {device} through Bluetooth.'
+          : monitorOutput
+            ? 'Waiting for the phone to connect to {device} through Bluetooth. Windows output monitoring is active.'
+            : 'Waiting for the phone to connect to {device} through Bluetooth.', { device: sourceName(), error: directError ? String(directError) : '' })
+        : msg('System playback connection opened for {device}.', { device: sourceName() })
       if (loopbackStartedHere) void pollLoopback()
       void poll()
     }
@@ -678,7 +690,7 @@ async function toggle(mode: 'connect' | 'wait' = 'connect', monitorOutput = fals
       await stopCombinedMonitor()
     }
     if (fallbackToWait && directError) {
-      error.value = `Direct connection failed: ${String(directError)} Phone-initiated wait also failed: ${String(cause)}`
+      error.value = msg('Direct connection failed: {error} Phone-initiated wait also failed: {waitError}', { error: String(directError), waitError: String(cause) })
     } else if (monitorOutput && !bluetoothAttempted) {
       loopbackError.value ||= String(cause)
     } else {
@@ -708,27 +720,27 @@ async function retryBluetoothConnection() {
       await window.__TAURI__.core.invoke('bluetooth_connect', { generation: generation.value, index: Number(selected.value) })
       if (disposed || request !== statusRequest) return
       phase.value = 'open'
-      message.value = `System playback connection opened for ${sourceName()}.`
+      message.value = msg('System playback connection opened for {device}.', { device: sourceName() })
     } catch (directError) {
       if (disposed || request !== statusRequest) return
       try {
         await window.__TAURI__.core.invoke('bluetooth_prepare', { generation: generation.value, index: Number(selected.value) })
         if (disposed || request !== statusRequest) return
         phase.value = 'waiting'
-        message.value = `Direct connection failed (${String(directError)}). Waiting for the phone to connect to ${sourceName()} through Bluetooth.`
+        message.value = msg('Direct connection failed ({error}). Waiting for the phone to connect to {device} through Bluetooth.', { error: String(directError), device: sourceName() })
       } catch (waitError) {
         if (disposed || request !== statusRequest) return
         rememberBluetoothRecovery(false)
         rememberCombinedMonitorOwnership(false)
         phase.value = 'idle'
-        error.value = `Direct connection failed: ${String(directError)} Phone-initiated wait also failed: ${String(waitError)}. Any running output monitoring remains active.`
+        error.value = msg('Direct connection failed: {error}. Phone-initiated wait also failed: {waitError}. Output monitoring remains active.', { error: String(directError), waitError: String(waitError) })
         return
       }
     }
     void poll()
   } catch (cause) {
     if (disposed || request !== statusRequest) return
-    error.value = `Could not restart the Bluetooth connection: ${String(cause)}`
+    error.value = msg('Could not restart the Bluetooth connection: {error}', { error: String(cause) })
     if (!disconnected) void poll()
   } finally {
     if (!disposed && request === statusRequest) busy.value = false
@@ -815,54 +827,54 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="panel utility-panel" aria-labelledby="bluetooth-title">
-    <p class="eyebrow">Windows experiment</p>
-    <h2 id="bluetooth-title">Bluetooth system playback</h2>
-    <p class="preview-note">Connect a paired source through Windows. Audio is played by the system and does not enter the SoniMesh mixer.</p>
-    <p v-if="playbackCapability" role="status">Capability: {{ playbackCapability }}. {{ playbackCapabilityDescription(playbackCapability) }}</p>
-    <button type="button" class="preview-action" :disabled="busy" @click="openBluetoothSettings">Open Bluetooth settings</button>
-    <button type="button" class="preview-action" :disabled="busy || phase !== 'idle'" @click="refresh">Refresh Bluetooth sources</button>
-    <p v-if="discovering" role="status">{{ loaded ? 'Refreshing Bluetooth sources...' : 'Searching for Bluetooth sources...' }}</p>
-    <p v-else-if="loaded && names.length === 0" role="status">{{ emptyPlaybackSourcesDescription(playbackCapability) }}</p>
+    <p class="eyebrow">{{ t("Windows experiment") }}</p>
+    <h2 id="bluetooth-title">{{ t("Bluetooth system playback") }}</h2>
+    <p class="preview-note">{{ t("Connect a paired source through Windows. Audio is played by the system and does not enter the SoniMesh mixer.") }}</p>
+    <p v-if="playbackCapability" role="status">{{ t("Capability: {p0}. {p1}", { p0: playbackCapability, p1: t(playbackCapabilityDescription(playbackCapability)) }) }}</p>
+    <button type="button" class="preview-action" :disabled="busy" @click="openBluetoothSettings">{{ t("Open Bluetooth settings") }}</button>
+    <button type="button" class="preview-action" :disabled="busy || phase !== 'idle'" @click="refresh">{{ t("Refresh Bluetooth sources") }}</button>
+    <p v-if="discovering" role="status">{{ t(loaded ? 'Refreshing Bluetooth sources...' : 'Searching for Bluetooth sources...') }}</p>
+    <p v-else-if="loaded && names.length === 0" role="status">{{ t(emptyPlaybackSourcesDescription(playbackCapability)) }}</p>
     <template v-if="names.length">
-      <label for="bluetooth-source">Playback source</label>
+      <label for="bluetooth-source">{{ t("Playback source") }}</label>
       <select id="bluetooth-source" v-model="selected" :disabled="busy || phase !== 'idle'" @change="rememberBluetoothSource">
-        <option value="" disabled>Select a source</option>
+        <option value="" disabled>{{ t("Select a source") }}</option>
         <option v-for="(name, index) in names" :key="index" :value="String(index)">{{ sourceOptionLabel(index, name) }}</option>
       </select>
     </template>
-    <button v-if="names.length || phase !== 'idle'" type="button" class="preview-action" :disabled="busy || loopbackBusy || (phase === 'idle' && selected === '')" @click="toggle('connect')">{{ phase === 'idle' ? 'Connect Bluetooth' : 'Disconnect Bluetooth' }}</button>
-    <button v-if="phase === 'waiting'" type="button" class="preview-action" :disabled="busy || loopbackBusy || selected === ''" @click="retryBluetoothConnection">Retry Bluetooth connection</button>
-    <p v-if="phase === 'waiting' && loaded && selected === ''" role="status">The waiting source could not be identified in the current list. Disconnect, refresh Bluetooth sources, and select it again to retry.</p>
-    <button v-if="names.length && phase === 'idle'" type="button" class="preview-action" :disabled="busy || selected === ''" @click="toggle('connect', false, true)">Connect or wait for phone</button>
-    <button v-if="names.length && phase === 'idle'" type="button" class="preview-action" :disabled="busy || selected === ''" @click="toggle('wait')">Wait for phone to connect</button>
-    <button v-if="names.length && phase === 'idle'" type="button" class="preview-action" :disabled="busy || loopbackBusy || selected === '' || (!followDefault && !loopbackEndpointId)" @click="toggle('wait', true)">Wait + monitor system output</button>
-    <button v-if="names.length && phase === 'idle'" type="button" class="preview-action" :disabled="busy || loopbackBusy || selected === '' || (!followDefault && !loopbackEndpointId)" @click="toggle('connect', true, true)">Connect + monitor (auto wait fallback)</button>
-    <p v-if="message" role="status">{{ message }}</p>
-    <p v-if="error" class="command-error" role="alert">{{ error }}</p>
-    <p v-if="statusError" class="command-error" role="alert">Bluetooth status unavailable: {{ statusError }}</p>
-    <p v-if="suggestPhoneInitiated" role="status">Try waiting for the phone to connect, then start playback from the phone.</p>
-    <h3>System output PCM check</h3>
-    <p class="preview-note">Measures the selected Windows playback mix; other apps' audio may also appear here.</p>
-    <button type="button" class="preview-action" :disabled="loopbackBusy || loopbackToneBusy" @click="refreshLoopbackEndpoints">Refresh output devices</button>
-    <label><input id="loopback-follow-default" v-model="followDefault" type="checkbox" :disabled="loopbackBusy || loopbackToneBusy" @change="changeFollowDefault"> Follow Windows default output</label>
-    <label for="loopback-endpoint">Output endpoint</label>
+    <button v-if="names.length || phase !== 'idle'" type="button" class="preview-action" :disabled="busy || loopbackBusy || (phase === 'idle' && selected === '')" @click="toggle('connect')">{{ t(phase === 'idle' ? 'Connect Bluetooth' : 'Disconnect Bluetooth') }}</button>
+    <button v-if="phase === 'waiting'" type="button" class="preview-action" :disabled="busy || loopbackBusy || selected === ''" @click="retryBluetoothConnection">{{ t("Retry Bluetooth connection") }}</button>
+    <p v-if="phase === 'waiting' && loaded && selected === ''" role="status">{{ t("The waiting source could not be identified in the current list. Disconnect, refresh Bluetooth sources, and select it again to retry.") }}</p>
+    <button v-if="names.length && phase === 'idle'" type="button" class="preview-action" :disabled="busy || selected === ''" @click="toggle('connect', false, true)">{{ t("Connect or wait for phone") }}</button>
+    <button v-if="names.length && phase === 'idle'" type="button" class="preview-action" :disabled="busy || selected === ''" @click="toggle('wait')">{{ t("Wait for phone to connect") }}</button>
+    <button v-if="names.length && phase === 'idle'" type="button" class="preview-action" :disabled="busy || loopbackBusy || selected === '' || (!followDefault && !loopbackEndpointId)" @click="toggle('wait', true)">{{ t("Wait + monitor system output") }}</button>
+    <button v-if="names.length && phase === 'idle'" type="button" class="preview-action" :disabled="busy || loopbackBusy || selected === '' || (!followDefault && !loopbackEndpointId)" @click="toggle('connect', true, true)">{{ t("Connect + monitor (auto wait fallback)") }}</button>
+    <p v-if="message" role="status">{{ t(message) }}</p>
+    <p v-if="error" class="command-error" role="alert">{{ t(error) }}</p>
+    <p v-if="statusError" class="command-error" role="alert">{{ t("Bluetooth status unavailable: {p0}", { p0: t(statusError) }) }}</p>
+    <p v-if="suggestPhoneInitiated" role="status">{{ t("Try waiting for the phone to connect, then start playback from the phone.") }}</p>
+    <h3>{{ t("System output PCM check") }}</h3>
+    <p class="preview-note">{{ t("Measures the selected Windows playback mix; other apps' audio may also appear here.") }}</p>
+    <button type="button" class="preview-action" :disabled="loopbackBusy || loopbackToneBusy" @click="refreshLoopbackEndpoints">{{ t("Refresh output devices") }}</button>
+    <label><input id="loopback-follow-default" v-model="followDefault" type="checkbox" :disabled="loopbackBusy || loopbackToneBusy" @change="changeFollowDefault">{{ t("Follow Windows default output") }}</label>
+    <label for="loopback-endpoint">{{ t("Output endpoint") }}</label>
     <select id="loopback-endpoint" v-model="loopbackEndpointId" :disabled="followDefault || loopbackBusy || loopbackToneBusy" @change="rememberLoopbackEndpoint">
-      <option value="" disabled>Select an output endpoint</option>
+      <option value="" disabled>{{ t("Select an output endpoint") }}</option>
       <option v-for="endpoint in loopbackEndpoints" :key="endpoint.id" :value="endpoint.id">{{ loopbackEndpointLabel(endpoint) }}</option>
     </select>
-    <p v-if="loopbackEndpointMessage" role="status">{{ loopbackEndpointMessage }}</p>
-    <button type="button" class="preview-action" :disabled="loopbackBusy || loopbackToneBusy || (!loopback?.running && !followDefault && !loopbackEndpointId)" @click="toggleLoopback">{{ loopbackBusy ? 'Working...' : loopback?.running ? 'Stop PCM check' : 'Start PCM check' }}</button>
-    <button v-if="loopback?.running && !followDefault" type="button" class="preview-action" :disabled="loopbackBusy || loopbackToneBusy || !loopbackEndpointId || loopbackEndpointId === loopback.endpointId" @click="switchLoopbackEndpoint()">Switch PCM check to selected output</button>
-    <button v-if="loopback?.error || loopbackError || loopbackStatusError" type="button" class="preview-action" :disabled="loopbackBusy || loopbackToneBusy" @click="recoverLoopback">Recover PCM check</button>
-    <button type="button" class="preview-action" :disabled="loopbackBusy || loopbackToneBusy || !loopback?.running" @click="playLoopbackTestTone">{{ loopbackToneBusy ? 'Playing...' : 'Play test tone' }}</button>
-    <p v-if="loopbackToneMessage" role="status">{{ loopbackToneMessage }}</p>
-    <p v-if="loopback?.running && loopback.samples === 0" role="status">{{ loopbackNoSamplesLong ? 'No Windows audio samples have arrived yet. Start playback and check the selected output endpoint.' : 'Waiting for Windows audio samples.' }}</p>
-    <div v-if="loopback && (loopback.running || loopback.sampleRate > 0)" class="pcm-level" role="meter" aria-label="Recent system output peak" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="(loopback.peak * 100).toFixed(1)" :aria-valuetext="`${(loopback.peak * 100).toFixed(1)} percent`">
+    <p v-if="loopbackEndpointMessage" role="status">{{ t(loopbackEndpointMessage) }}</p>
+    <button type="button" class="preview-action" :disabled="loopbackBusy || loopbackToneBusy || (!loopback?.running && !followDefault && !loopbackEndpointId)" @click="toggleLoopback">{{ t(loopbackBusy ? 'Working...' : loopback?.running ? 'Stop PCM check' : 'Start PCM check') }}</button>
+    <button v-if="loopback?.running && !followDefault" type="button" class="preview-action" :disabled="loopbackBusy || loopbackToneBusy || !loopbackEndpointId || loopbackEndpointId === loopback.endpointId" @click="switchLoopbackEndpoint()">{{ t("Switch PCM check to selected output") }}</button>
+    <button v-if="loopback?.error || loopbackError || loopbackStatusError" type="button" class="preview-action" :disabled="loopbackBusy || loopbackToneBusy" @click="recoverLoopback">{{ t("Recover PCM check") }}</button>
+    <button type="button" class="preview-action" :disabled="loopbackBusy || loopbackToneBusy || !loopback?.running" @click="playLoopbackTestTone">{{ t(loopbackToneBusy ? 'Playing...' : 'Play test tone') }}</button>
+    <p v-if="loopbackToneMessage" role="status">{{ t(loopbackToneMessage) }}</p>
+    <p v-if="loopback?.running && loopback.samples === 0" role="status">{{ t(loopbackNoSamplesLong ? 'No Windows audio samples have arrived yet. Start playback and check the selected output endpoint.' : 'Waiting for Windows audio samples.') }}</p>
+    <div v-if="loopback && (loopback.running || loopback.sampleRate > 0)" class="pcm-level" role="meter" :aria-label="t('Recent system output peak')" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="(loopback.peak * 100).toFixed(1)" :aria-valuetext="number(loopback.peak, { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 })">
       <span :style="{ width: `${Math.min(100, loopback.peak * 100)}%` }"></span>
     </div>
-    <p v-if="loopback && (loopback.running || loopback.sampleRate > 0)" role="status">{{ loopback.endpointName }} · {{ loopback.sampleRate }} Hz, {{ loopback.channels }} channels; {{ loopback.samples }} samples; recent peak {{ (loopback.peak * 100).toFixed(1) }}%; session peak {{ ((loopback.runPeak ?? loopback.peak) * 100).toFixed(1) }}%<template v-if="loopback.samples > 0">; {{ loopback.peak > 0.001 ? 'PCM activity detected recently' : 'No recent PCM activity' }}</template>.</p>
-    <p v-if="loopbackStatusError || loopbackError || loopback?.error" class="command-error" role="alert">{{ loopbackStatusError || loopbackError || loopback?.error }}</p>
-    <button type="button" class="preview-action" :disabled="busy || loopbackBusy" @click="copyBluetoothObservation">Copy Bluetooth observation</button>
-    <p v-if="observationMessage" role="status">{{ observationMessage }}</p>
+    <p v-if="loopback && (loopback.running || loopback.sampleRate > 0)" role="status">{{ t('{device} · {rate} Hz, {channels} channels; {samples} samples; recent peak {peak}; session peak {runPeak}.', { device: loopback.endpointName, rate: loopback.sampleRate, channels: loopback.channels, samples: loopback.samples, peak: number(loopback.peak, { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 }), runPeak: number(loopback.runPeak ?? loopback.peak, { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 }) }) }} {{ loopback.samples > 0 ? t(loopback.peak > 0.001 ? 'PCM activity detected recently' : 'No recent PCM activity') : '' }}</p>
+    <p v-if="loopbackStatusError || loopbackError || loopback?.error" class="command-error" role="alert">{{ t(loopbackStatusError || loopbackError || loopback?.error) }}</p>
+    <button type="button" class="preview-action" :disabled="busy || loopbackBusy" @click="copyBluetoothObservation">{{ t("Copy Bluetooth observation") }}</button>
+    <p v-if="observationMessage" role="status">{{ t(observationMessage) }}</p>
   </section>
 </template>

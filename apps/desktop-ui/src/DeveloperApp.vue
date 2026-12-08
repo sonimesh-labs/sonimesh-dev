@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { t } from './i18n'
+import LanguagePicker from './components/LanguagePicker.vue'
 import './styles.css'
 import { Activity, AudioLines, RefreshCw, SlidersHorizontal } from '@lucide/vue'
 
@@ -9,32 +11,43 @@ import PairingPanel from './components/PairingPanel.vue'
 import RepliesPanel from './components/RepliesPanel.vue'
 import SessionPanel from './components/SessionPanel.vue'
 import { useDesktopState } from './useDesktopState'
+import type { SessionState } from './types'
+
+const sessionLabels: Record<SessionState, string> = {
+  idle: 'Standing by', pairing: 'Pairing sender', ready: 'Ready to listen',
+  streaming: 'Now streaming', reconnecting: 'Reconnecting', outputUnavailable: 'Output unavailable',
+}
+const previewLabels: Record<SessionState, string> = {
+  idle: 'Preview standing by', pairing: 'Preview pairing state', ready: 'Preview ready',
+  streaming: 'Preview streaming', reconnecting: 'Preview reconnecting', outputUnavailable: 'Preview output unavailable',
+}
 
 const { busy, createPairing, error, expirePairing, labControl, labHosts, labHostsBusy, labHostsError, labStart, labStop, labSwitchOutput, outputTestStatus, refresh, refreshLabHosts, refreshing, refreshOutputDevices, refreshingDevices, resetPreview, revokePairing, selectOutput, setGain, setJitterMode, setMuted, simulateCommandRejection, simulateConnectionLost, simulateMetricsBurst, simulateOutputLost, simulateOutputRestored, simulatePairingConsumed, simulateReconnected, simulateSessionExpired, snapshot, start, stop, testOutput, exportDiagnostics } = useDesktopState()
 </script>
 
 <template>
-  <a class="text-button" href="?">Back to receiver</a>
+  <a class="text-button" href="?">{{ t("Back to receiver") }}</a>
+  <LanguagePicker />
   <main class="app-shell">
     <aside class="sidebar">
       <div class="brand-block">
         <span class="brand-mark"><AudioLines :size="20" aria-hidden="true" /></span>
         <div>
           <strong>SoniMesh</strong>
-          <span>Local audio bridge</span>
+          <span>{{ t("Local audio bridge") }}</span>
         </div>
       </div>
 
-      <nav aria-label="Application sections">
-        <p class="nav-label">Workspace</p>
+      <nav :aria-label="t('Application sections')">
+        <p class="nav-label">{{ t("Workspace") }}</p>
         <a class="nav-item nav-active" href="#session">
           <SlidersHorizontal :size="18" aria-hidden="true" />
-          <span>Receiver</span>
+          <span>{{ t("Receiver") }}</span>
           <span class="nav-index">01</span>
         </a>
         <a v-if="snapshot?.capabilities?.diagnostics !== false" class="nav-item" href="#diagnostics">
           <Activity :size="18" aria-hidden="true" />
-          <span>Diagnostics</span>
+          <span>{{ t("Diagnostics") }}</span>
           <span class="nav-index">02</span>
         </a>
       </nav>
@@ -42,8 +55,8 @@ const { busy, createPairing, error, expirePairing, labControl, labHosts, labHost
       <div class="sidebar-footer">
         <span class="sidebar-signal" aria-hidden="true"><i></i></span>
         <div>
-          <strong>{{ snapshot === null ? 'Connecting control service' : snapshot.previewAdapter ? 'Preview adapter active' : 'Control plane online' }}</strong>
-          <span>{{ snapshot === null ? 'State pending' : snapshot.previewAdapter ? 'Preview adapter' : 'Desktop bridge' }}</span>
+          <strong>{{ t(snapshot === null ? 'Connecting control service' : snapshot.previewAdapter ? 'Preview adapter active' : 'Control plane online') }}</strong>
+          <span>{{ t(snapshot === null ? 'State pending' : snapshot.previewAdapter ? 'Preview adapter' : 'Desktop bridge') }}</span>
         </div>
       </div>
     </aside>
@@ -51,27 +64,25 @@ const { busy, createPairing, error, expirePairing, labControl, labHosts, labHost
     <div class="content-shell">
       <header class="topbar">
         <div class="title-block">
-          <p class="eyebrow">{{ snapshot === null ? 'Desktop control' : snapshot.capabilities?.receiver === false ? 'Desktop output setup' : snapshot.previewAdapter ? 'Desktop receiver preview' : 'Desktop receiver' }}</p>
-          <h1 v-if="snapshot === null">Connecting to desktop,<br /><span>control service.</span></h1>
-          <h1 v-else-if="snapshot.capabilities?.receiver === false">Choose an output,<br /><span>prepare the receiver.</span></h1>
-          <h1 v-else-if="snapshot.previewAdapter">Preview the receiver,<br /><span>without real audio.</span></h1>
-          <h1 v-else>Route your phone audio,<br /><span>without the cloud.</span></h1>
-          <p class="topbar-copy">{{ snapshot === null ? 'Waiting for authoritative desktop state.' : snapshot.capabilities?.receiver === false ? 'Live Windows output inventory. Receiver networking is not connected yet.' : snapshot.previewAdapter ? 'Preview adapter only — no audio is captured, transported, or played.' : 'A private, bounded listening session on the output device you choose.' }}</p>
+          <p class="eyebrow">{{ t(snapshot === null ? 'Desktop control' : snapshot.capabilities?.receiver === false ? 'Desktop output setup' : snapshot.previewAdapter ? 'Desktop receiver preview' : 'Desktop receiver') }}</p>
+          <h1 v-if="snapshot === null">{{ t('Connecting to desktop control service') }}</h1>
+          <h1 v-else-if="snapshot.capabilities?.receiver === false">{{ t('Choose an output and prepare the receiver.') }}</h1>
+          <h1 v-else-if="snapshot.previewAdapter">{{ t('Preview the receiver without real audio.') }}</h1>
+          <h1 v-else>{{ t('Route your phone audio without the cloud.') }}</h1>
+          <p class="topbar-copy">{{ t(snapshot === null ? 'Waiting for authoritative desktop state.' : snapshot.capabilities?.receiver === false ? 'Live Windows output inventory. Receiver networking is not connected yet.' : snapshot.previewAdapter ? 'Preview adapter only — no audio is captured, transported, or played.' : 'A private, bounded listening session on the output device you choose.') }}</p>
         </div>
         <div class="topbar-actions">
           <span v-if="snapshot" class="session-chip" :class="`chip-${snapshot.session}`" role="status" aria-live="polite">
-            <span class="chip-dot" aria-hidden="true"></span>{{ snapshot.previewAdapter ? 'Preview ' : '' }}{{ snapshot.session }}
+            <span class="chip-dot" aria-hidden="true"></span>{{ t(snapshot.previewAdapter ? previewLabels[snapshot.session] : sessionLabels[snapshot.session]) }}
           </span>
-          <button class="icon-action refresh" title="Refresh state" aria-label="Refresh state" :disabled="busy || refreshing" @click="refresh()">
+          <button class="icon-action refresh" :title="t('Refresh state')" :aria-label="t('Refresh state')" :disabled="busy || refreshing" @click="refresh()">
             <RefreshCw :size="18" :class="{ spinning: busy || refreshing }" aria-hidden="true" />
           </button>
-          <button v-if="snapshot?.previewAdapter" class="preview-action" :disabled="busy" @click="resetPreview">
-            Reset preview
-          </button>
+          <button v-if="snapshot?.previewAdapter" class="preview-action" :disabled="busy" @click="resetPreview">{{ t("Reset preview") }}</button>
         </div>
       </header>
 
-      <p v-if="error" class="command-error" role="alert">{{ error }}</p>
+      <p v-if="error" class="command-error" role="alert">{{ t(error) }}</p>
       <template v-if="snapshot">
         <div id="session" class="control-grid">
           <SessionPanel
@@ -101,8 +112,8 @@ const { busy, createPairing, error, expirePairing, labControl, labHosts, labHost
       </template>
       <div v-else class="loading-state">
         <span v-if="!error" class="loading-orbit" aria-hidden="true"></span>
-        <p>{{ error ? 'Unable to load desktop state. Retry output devices or refresh state.' : 'Connecting to desktop control service' }}</p>
-        <button v-if="error" type="button" class="preview-action" :disabled="busy" @click="refreshOutputDevices">Retry output devices</button>
+        <p>{{ t(error ? 'Unable to load desktop state. Retry output devices or refresh state.' : 'Connecting to desktop control service') }}</p>
+        <button v-if="error" type="button" class="preview-action" :disabled="busy" @click="refreshOutputDevices">{{ t("Retry output devices") }}</button>
       </div>
     </div>
   </main>

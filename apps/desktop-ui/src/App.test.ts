@@ -106,7 +106,7 @@ describe('receiver app', () => {
       await vi.advanceTimersByTimeAsync(1000)
       await flushPromises()
       expect(wrapper.text()).toContain('Receiving phone audio')
-      expect(wrapper.text()).toContain('Control failed')
+      expect(wrapper.text()).toContain('The action could not be completed. Check the connection and audio output, then try again.')
       expect(wrapper.get('#phone-volume').attributes('disabled')).toBeUndefined()
       wrapper.unmount()
     } finally { vi.useRealTimers() }

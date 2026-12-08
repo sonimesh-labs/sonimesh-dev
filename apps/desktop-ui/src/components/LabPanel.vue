@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t, percent } from '../i18n'
 import QRCode from 'qrcode'
 import { computed, ref, watch } from 'vue'
 import { Download } from '@lucide/vue'
@@ -124,7 +125,7 @@ async function copyInvitation() {
 
 async function shareInvitation() {
   if (!invitationPayload.value) return
-  const result = await shareTextOrCopy('SoniMesh lab invitation', invitationPayload.value)
+  const result = await shareTextOrCopy(t('SoniMesh lab invitation'), invitationPayload.value)
   if (result === 'shared') copyStatus.value = 'Invitation shared.'
   else if (result === 'copied') copyStatus.value = 'Sharing is unavailable; invitation copied instead.'
   else if (result === 'failed') copyStatus.value = 'Could not share the invitation. Select the payload below instead.'
@@ -216,7 +217,7 @@ function downloadLabEvidence() {
 async function shareLabEvidence() {
   const text = labEvidenceText()
   if (!text) return
-  const result = await shareTextOrCopy('SoniMesh session evidence', text)
+  const result = await shareTextOrCopy(t('SoniMesh session evidence'), text)
   if (result === 'shared') evidenceStatus.value = 'Session evidence shared.'
   else if (result === 'copied') evidenceStatus.value = 'System sharing is unavailable; session evidence copied instead.'
   else if (result === 'failed') evidenceStatus.value = 'Could not share session evidence. Select the visible metrics instead.'
@@ -242,8 +243,8 @@ async function shareTextOrCopy(title: string, text: string): Promise<'shared' | 
 
 const selectedOutputId = computed(() => outputChoice.value ?? props.lab.outputId ?? '')
 const selectedOutputLabel = computed(() => {
-  if (!props.lab.outputId) return 'system default'
-  return props.devices.find((device) => device.id === props.lab.outputId)?.label ?? 'previously selected output'
+  if (!props.lab.outputId) return t('system default')
+  return props.devices.find((device) => device.id === props.lab.outputId)?.label ?? t('previously selected output')
 })
 const outputSwitchPending = computed(() => props.lab.outputSwitch?.status === 'pending')
 const mediaArrivalHint = computed(() => {
@@ -280,123 +281,123 @@ function applyOutput() {
   <section class="panel utility-panel lab-panel" aria-labelledby="lab-heading">
     <div class="panel-heading">
       <div>
-        <p class="eyebrow">Controlled network experiment</p>
-        <h2 id="lab-heading">Paired audio lab</h2>
-        <p class="preview-note">Runs the public test listener. This is not production pairing or the product receiver.</p>
+        <p class="eyebrow">{{ t("Controlled network experiment") }}</p>
+        <h2 id="lab-heading">{{ t("Paired audio lab") }}</h2>
+        <p class="preview-note">{{ t("Runs the public test listener. This is not production pairing or the product receiver.") }}</p>
       </div>
     </div>
 
     <template v-if="available">
       <template v-if="!lab.running">
-        <label class="field-label" for="lab-host">Invitation IPv4 address</label>
+        <label class="field-label" for="lab-host">{{ t("Invitation IPv4 address") }}</label>
         <input id="lab-host" v-model="host" class="device-select" inputmode="decimal" autocomplete="off" :disabled="busy" />
         <div class="lab-host-tools">
-          <button class="secondary-action" type="button" :disabled="busy || localHostsBusy" @click="emit('refreshHosts')">{{ localHostsBusy ? 'Finding addresses…' : 'Find desktop addresses' }}</button>
-          <select v-if="localHosts.length" class="device-select" aria-label="Available desktop IPv4 addresses" :disabled="busy || localHostsBusy" @change="host = ($event.target as HTMLSelectElement).value">
-            <option value="">Choose a detected address</option>
+          <button class="secondary-action" type="button" :disabled="busy || localHostsBusy" @click="emit('refreshHosts')">{{ t(localHostsBusy ? 'Finding addresses…' : 'Find desktop addresses') }}</button>
+          <select v-if="localHosts.length" class="device-select" :aria-label="t('Available desktop IPv4 addresses')" :disabled="busy || localHostsBusy" @change="host = ($event.target as HTMLSelectElement).value">
+            <option value="">{{ t("Choose a detected address") }}</option>
             <option v-for="address in localHosts" :key="address" :value="address">{{ address }}</option>
           </select>
         </div>
-        <p v-if="localHostsError" class="preview-note" role="status">{{ localHostsError }}</p>
-        <p v-else-if="localHosts.length" class="preview-note">Choose the address reachable from the phone. Use 127.0.0.1 with ADB reverse for emulator tests; detected addresses are candidates, not a connectivity check.</p>
-        <p v-else class="preview-note">Use 127.0.0.1 with ADB reverse; for a controlled LAN test, enter a desktop address reachable from the phone.</p>
+        <p v-if="localHostsError" class="preview-note" role="status">{{ t(localHostsError) }}</p>
+        <p v-else-if="localHosts.length" class="preview-note">{{ t("Choose the address reachable from the phone. Use 127.0.0.1 with ADB reverse for emulator tests; detected addresses are candidates, not a connectivity check.") }}</p>
+        <p v-else class="preview-note">{{ t("Use 127.0.0.1 with ADB reverse; for a controlled LAN test, enter a desktop address reachable from the phone.") }}</p>
 
         <div class="lab-fields">
-          <label class="field-label" for="lab-control-port">Control TCP port</label>
+          <label class="field-label" for="lab-control-port">{{ t("Control TCP port") }}</label>
           <input id="lab-control-port" v-model.number="controlPort" class="device-select" type="number" min="0" max="65535" :disabled="busy" />
-          <label class="field-label" for="lab-media-port">Media UDP port</label>
+          <label class="field-label" for="lab-media-port">{{ t("Media UDP port") }}</label>
           <input id="lab-media-port" v-model.number="mediaPort" class="device-select" type="number" min="0" max="65535" :disabled="busy" />
-          <label class="field-label" for="lab-buffer">Startup buffer</label>
+          <label class="field-label" for="lab-buffer">{{ t("Startup buffer") }}</label>
           <select id="lab-buffer" v-model.number="startupBufferMs" class="device-select" :disabled="busy">
-            <option v-for="value in [0, 20, 40, 60, 80, 100, 120]" :key="value" :value="value">{{ value }} ms</option>
+            <option v-for="value in [0, 20, 40, 60, 80, 100, 120]" :key="value" :value="value">{{ t(value) }} ms</option>
           </select>
-          <label class="field-label" for="lab-playout">Playout</label>
+          <label class="field-label" for="lab-playout">{{ t("Playout") }}</label>
           <select id="lab-playout" v-model="adaptive" class="device-select" :disabled="busy">
-            <option :value="false">Fixed</option>
-            <option :value="true">Adaptive (experimental)</option>
+            <option :value="false">{{ t("Fixed") }}</option>
+            <option :value="true">{{ t("Adaptive (experimental)") }}</option>
           </select>
         </div>
-        <p v-if="mediaPort === 0 || controlPort === 0" class="preview-note">A port set to 0 is assigned automatically by Windows; the running listener shows the selected port.</p>
-        <label class="field-label" for="lab-initial-volume">Starting receiver volume: {{ initialVolume }}%</label>
+        <p v-if="mediaPort === 0 || controlPort === 0" class="preview-note">{{ t("A port set to 0 is assigned automatically by Windows; the running listener shows the selected port.") }}</p>
+        <label class="field-label" for="lab-initial-volume">{{ t("Starting receiver volume: {p0}%", { p0: initialVolume }) }}</label>
         <input id="lab-initial-volume" v-model.number="initialVolume" type="range" min="0" max="100" :disabled="busy" />
-        <button class="secondary-action" type="button" :disabled="busy || !canStart" @click="emit('start', { host: host.trim(), startupBufferMs, adaptive, mediaPort, controlPort, initialVolume })">Start lab listener</button>
+        <button class="secondary-action" type="button" :disabled="busy || !canStart" @click="emit('start', { host: host.trim(), startupBufferMs, adaptive, mediaPort, controlPort, initialVolume })">{{ t("Start lab listener") }}</button>
         <p v-if="hostValidationMessage || !validPort(mediaPort) || !validPort(controlPort)" class="command-error" role="alert">
-          {{ hostValidationMessage || 'Enter ports from 0 to 65535.' }}
+          {{ t(hostValidationMessage || 'Enter ports from 0 to 65535.') }}
         </p>
       </template>
 
       <template v-else>
-        <p class="output-status-line" role="status">{{ lab.status }}</p>
-        <dl class="lab-listener-ports" aria-label="Running listener ports">
-          <div><dt>Control TCP port</dt><dd>{{ lab.controlPort ?? 'Assigning…' }}</dd></div>
-          <div><dt>Media UDP port</dt><dd>{{ lab.mediaPort ?? 'Assigning…' }}</dd></div>
+        <p class="output-status-line" role="status">{{ t(lab.status) }}</p>
+        <dl class="lab-listener-ports" :aria-label="t('Running listener ports')">
+          <div><dt>{{ t("Control TCP port") }}</dt><dd>{{ lab.controlPort ?? t('Assigning…') }}</dd></div>
+          <div><dt>{{ t("Media UDP port") }}</dt><dd>{{ lab.mediaPort ?? t('Assigning…') }}</dd></div>
         </dl>
-        <p v-if="lab.settings" class="preview-note">{{ lab.settings.startupBufferMs }} ms startup buffer · {{ lab.settings.adaptive ? 'adaptive' : 'fixed' }} playout · output {{ lab.running ? selectedOutputLabel : 'inactive' }}</p>
-        <p v-if="lab.sessionActive" class="preview-note">A paired media session is active.</p>
+        <p v-if="lab.settings" class="preview-note">{{ t("{p0} ms startup buffer · {p1} playout · output {p2}", { p0: lab.settings.startupBufferMs, p1: t(lab.settings.adaptive ? 'adaptive' : 'fixed'), p2: lab.running ? selectedOutputLabel : t('inactive') }) }}</p>
+        <p v-if="lab.sessionActive" class="preview-note">{{ t("A paired media session is active.") }}</p>
         <div v-if="lab.sessionActive" class="lab-output-control">
-          <label class="field-label" for="lab-output">Playback output</label>
+          <label class="field-label" for="lab-output">{{ t("Playback output") }}</label>
           <select id="lab-output" class="device-select" :value="selectedOutputId" :disabled="busy || outputSwitchPending" @change="outputChoice = ($event.target as HTMLSelectElement).value">
-            <option value="">System default output</option>
-            <option v-for="device in devices" :key="device.id" :value="device.id">{{ device.label }}{{ device.isDefault ? ' (default)' : '' }}</option>
+            <option value="">{{ t("System default output") }}</option>
+            <option v-for="device in devices" :key="device.id" :value="device.id">{{ device.isDefault ? t('{device} (default)', { device: device.label }) : device.label }}</option>
           </select>
-          <button class="secondary-action" type="button" :disabled="busy || outputSwitchPending" @click="applyOutput">Apply output</button>
-          <p v-if="outputSwitchMessage" class="preview-note" role="status">{{ outputSwitchMessage }}</p>
+          <button class="secondary-action" type="button" :disabled="busy || outputSwitchPending" @click="applyOutput">{{ t("Apply output") }}</button>
+          <p v-if="outputSwitchMessage" class="preview-note" role="status">{{ t(outputSwitchMessage) }}</p>
         </div>
-        <label v-if="lab.settings" class="field-label" for="lab-running-buffer">Startup buffer for next playout: {{ lab.settings.startupBufferMs }} ms</label>
+        <label v-if="lab.settings" class="field-label" for="lab-running-buffer">{{ t("Startup buffer for next playout: {p0} ms", { p0: lab.settings.startupBufferMs }) }}</label>
         <select v-if="lab.settings" id="lab-running-buffer" class="device-select" :value="lab.settings.startupBufferMs" :disabled="busy" @change="emit('control', null, null, Number(($event.target as HTMLSelectElement).value))">
-          <option v-for="value in [0, 20, 40, 60, 80, 100, 120]" :key="value" :value="value">{{ value }} ms</option>
+          <option v-for="value in [0, 20, 40, 60, 80, 100, 120]" :key="value" :value="value">{{ t(value) }} ms</option>
         </select>
-        <p v-if="lab.settings" class="preview-note">Changes apply when the listener next starts or recovers playout; they do not retime audio already handed to the output.</p>
-        <label v-if="lab.volume != null" class="field-label" for="lab-volume">Receiver volume: {{ lab.volume }}%</label>
+        <p v-if="lab.settings" class="preview-note">{{ t("Changes apply when the listener next starts or recovers playout; they do not retime audio already handed to the output.") }}</p>
+        <label v-if="lab.volume != null" class="field-label" for="lab-volume">{{ t("Receiver volume: {p0}%", { p0: lab.volume }) }}</label>
         <input v-if="lab.volume != null" id="lab-volume" type="range" min="0" max="100" :value="lab.volume" :disabled="busy || !lab.sessionActive" @change="emit('control', Number(($event.target as HTMLInputElement).value), null)" />
-        <button v-if="lab.muted != null" class="secondary-action" type="button" :disabled="busy || !lab.sessionActive" :aria-pressed="lab.muted" @click="emit('control', null, !lab.muted)">{{ lab.muted ? 'Unmute lab output' : 'Mute lab output' }}</button>
-        <button class="secondary-action" type="button" :disabled="busy" @click="emit('stop')">Stop lab listener</button>
+        <button v-if="lab.muted != null" class="secondary-action" type="button" :disabled="busy || !lab.sessionActive" :aria-pressed="lab.muted" @click="emit('control', null, !lab.muted)">{{ t(lab.muted ? 'Unmute lab output' : 'Mute lab output') }}</button>
+        <button class="secondary-action" type="button" :disabled="busy" @click="emit('stop')">{{ t("Stop lab listener") }}</button>
       </template>
 
       <div v-if="lab.metrics || lab.events?.length || (lab.sessionActive && lab.signal) || lab.mediaPort != null || lab.controlPort != null" class="lab-session-evidence">
-        <p class="field-label">{{ lab.sessionActive ? 'Current session observations' : 'Last session observations' }}</p>
-        <dl v-if="lab.metrics" class="lab-metrics" aria-label="Lab session metrics">
-          <div><dt>Accepted packets</dt><dd>{{ lab.metrics.packets }}</dd></div>
-          <div v-if="lab.metrics.media"><dt>Media arrival</dt><dd>{{ lab.metrics.media === 'waiting' ? 'Waiting for first packet' : lab.metrics.media === 'receiving' ? 'Receiving packets' : 'No recent packets' }}</dd></div>
-          <div><dt>Rejected</dt><dd>{{ lab.metrics.rejected }}</dd></div>
-          <div v-if="lab.metrics.late != null"><dt>Late</dt><dd>{{ lab.metrics.late }}</dd></div>
-          <div v-if="lab.metrics.resyncDropped != null"><dt>Resync drops</dt><dd>{{ lab.metrics.resyncDropped }}</dd></div>
-          <div><dt>Decoded frames</dt><dd>{{ lab.metrics.decoded }}</dd></div>
-          <div><dt>Concealed frames</dt><dd>{{ lab.metrics.plc }}</dd></div>
-          <div><dt>Decode errors</dt><dd>{{ lab.metrics.decodeErrors }}</dd></div>
-          <div><dt>Buffered frames</dt><dd>{{ lab.metrics.buffered }}</dd></div>
-          <div><dt>Output</dt><dd>{{ lab.metrics.output === 'active' ? 'Active' : lab.metrics.output === 'recovering' ? 'Recovering' : lab.metrics.output === 'stopped' ? 'Stopped' : 'Software check' }}</dd></div>
-          <div v-if="lab.metrics.playout"><dt>Playout</dt><dd>{{ lab.metrics.playout === 'adaptive' ? 'Adaptive (experimental)' : 'Fixed' }}</dd></div>
-          <div v-if="lab.metrics.adaptive"><dt>Adaptive target</dt><dd>{{ lab.metrics.adaptive.target ? `${lab.metrics.adaptive.target} frames (${lab.metrics.adaptive.min}-${lab.metrics.adaptive.max})` : 'Awaiting packet for this epoch' }}</dd></div>
-          <div v-if="lab.metrics.adaptive"><dt>Arrival jitter</dt><dd>{{ lab.metrics.adaptive.jitterMs }} ms</dd></div>
+        <p class="field-label">{{ t(lab.sessionActive ? 'Current session observations' : 'Last session observations') }}</p>
+        <dl v-if="lab.metrics" class="lab-metrics" :aria-label="t('Lab session metrics')">
+          <div><dt>{{ t("Accepted packets") }}</dt><dd>{{ lab.metrics.packets }}</dd></div>
+          <div v-if="lab.metrics.media"><dt>{{ t("Media arrival") }}</dt><dd>{{ t(lab.metrics.media === 'waiting' ? 'Waiting for first packet' : lab.metrics.media === 'receiving' ? 'Receiving packets' : 'No recent packets') }}</dd></div>
+          <div><dt>{{ t("Rejected") }}</dt><dd>{{ lab.metrics.rejected }}</dd></div>
+          <div v-if="lab.metrics.late != null"><dt>{{ t("Late") }}</dt><dd>{{ lab.metrics.late }}</dd></div>
+          <div v-if="lab.metrics.resyncDropped != null"><dt>{{ t("Resync drops") }}</dt><dd>{{ lab.metrics.resyncDropped }}</dd></div>
+          <div><dt>{{ t("Decoded frames") }}</dt><dd>{{ lab.metrics.decoded }}</dd></div>
+          <div><dt>{{ t("Concealed frames") }}</dt><dd>{{ lab.metrics.plc }}</dd></div>
+          <div><dt>{{ t("Decode errors") }}</dt><dd>{{ lab.metrics.decodeErrors }}</dd></div>
+          <div><dt>{{ t("Buffered frames") }}</dt><dd>{{ lab.metrics.buffered }}</dd></div>
+          <div><dt>{{ t("Output") }}</dt><dd>{{ t(lab.metrics.output === 'active' ? 'Active' : lab.metrics.output === 'recovering' ? 'Recovering' : lab.metrics.output === 'stopped' ? 'Stopped' : 'Software check') }}</dd></div>
+          <div v-if="lab.metrics.playout"><dt>{{ t("Playout") }}</dt><dd>{{ t(lab.metrics.playout === 'adaptive' ? 'Adaptive (experimental)' : 'Fixed') }}</dd></div>
+          <div v-if="lab.metrics.adaptive"><dt>{{ t("Adaptive target") }}</dt><dd>{{ lab.metrics.adaptive.target ? t('{target} frames ({min}–{max})', { target: lab.metrics.adaptive.target, min: lab.metrics.adaptive.min, max: lab.metrics.adaptive.max }) : t('Awaiting packet for this epoch') }}</dd></div>
+          <div v-if="lab.metrics.adaptive"><dt>{{ t("Arrival jitter") }}</dt><dd>{{ lab.metrics.adaptive.jitterMs }} ms</dd></div>
         </dl>
-        <p v-if="mediaArrivalHint" class="preview-note" role="status">{{ mediaArrivalHint }}</p>
-        <p v-if="lab.metrics" class="preview-note">{{ lab.sessionActive ? 'Counts are cumulative for this session. Media arrival covers the last two seconds; decoded peak and packet counts do not confirm audible playback.' : 'Last reported counts are retained after the listener stopped; they may precede its final output. They do not confirm audible playback.' }}</p>
-        <p v-if="lab.signal" class="preview-note" role="status">{{ lab.signalStale ? 'Last decoded signal (stale): ' : 'Decoded signal: ' }}{{ lab.signal.decoded }} frames{{ lab.signal.peak == null ? '' : ` · peak ${Math.round(lab.signal.peak * 100)}%` }}</p>
-        <button v-if="labEvidenceText()" class="secondary-action" type="button" :disabled="busy" @click="copyLabEvidence">Copy session evidence</button>
-        <button v-if="labEvidenceText()" class="secondary-action" type="button" :disabled="busy" @click="shareLabEvidence">Share session evidence</button>
-        <button v-if="labEvidenceText()" class="secondary-action" type="button" :disabled="busy" @click="downloadLabEvidence"><Download :size="16" aria-hidden="true" /> Download session evidence</button>
-        <p v-if="evidenceStatus" role="status">{{ evidenceStatus }}</p>
+        <p v-if="mediaArrivalHint" class="preview-note" role="status">{{ t(mediaArrivalHint) }}</p>
+        <p v-if="lab.metrics" class="preview-note">{{ t(lab.sessionActive ? 'Counts are cumulative for this session. Media arrival covers the last two seconds; decoded peak and packet counts do not confirm audible playback.' : 'Last reported counts are retained after the listener stopped; they may precede its final output. They do not confirm audible playback.') }}</p>
+        <p v-if="lab.signal" class="preview-note" role="status">{{ t(lab.signalStale ? 'Last decoded signal (stale): {frames} frames · peak {peak}' : 'Decoded signal: {frames} frames · peak {peak}', { frames: lab.signal.decoded, peak: lab.signal.peak == null ? '—' : percent(lab.signal.peak * 100) }) }}</p>
+        <button v-if="labEvidenceText()" class="secondary-action" type="button" :disabled="busy" @click="copyLabEvidence">{{ t("Copy session evidence") }}</button>
+        <button v-if="labEvidenceText()" class="secondary-action" type="button" :disabled="busy" @click="shareLabEvidence">{{ t("Share session evidence") }}</button>
+        <button v-if="labEvidenceText()" class="secondary-action" type="button" :disabled="busy" @click="downloadLabEvidence"><Download :size="16" aria-hidden="true" />{{ t("Download session evidence") }}</button>
+        <p v-if="evidenceStatus" role="status">{{ t(evidenceStatus) }}</p>
         <div v-if="lab.events?.length" class="lab-events-block">
-          <p class="field-label">Recent listener events</p>
+          <p class="field-label">{{ t("Recent listener events") }}</p>
           <ol class="lab-events">
             <li v-for="(event, index) in lab.events" :key="`${index}-${event}`"><code>{{ event }}</code></li>
           </ol>
         </div>
       </div>
 
-      <label v-if="lab.invitation" class="field-label" for="lab-invitation">Test invitation</label>
+      <label v-if="lab.invitation" class="field-label" for="lab-invitation">{{ t("Test invitation") }}</label>
       <div v-if="lab.invitation" class="lab-invitation-row">
         <textarea id="lab-invitation" class="device-select" rows="2" readonly :value="invitationPayload ?? ''" />
-        <button class="secondary-action" type="button" :disabled="busy || !invitationPayload" @click="copyInvitation">Copy invitation</button>
-        <button class="secondary-action" type="button" :disabled="busy || !invitationPayload" @click="shareInvitation">Share invitation</button>
+        <button class="secondary-action" type="button" :disabled="busy || !invitationPayload" @click="copyInvitation">{{ t("Copy invitation") }}</button>
+        <button class="secondary-action" type="button" :disabled="busy || !invitationPayload" @click="shareInvitation">{{ t("Share invitation") }}</button>
       </div>
-      <img v-if="invitationQr" class="lab-invitation-qr" :src="invitationQr" alt="QR code for the public lab invitation" />
-      <p v-if="invitationQrError" class="command-error" role="alert">Could not display the QR code. Copy the invitation below instead.</p>
-      <p v-if="lab.invitation && !invitationPayload" class="preview-note">Waiting for the listener to confirm its UDP port before the invitation can be used.</p>
-      <p v-if="copyStatus" role="status">{{ copyStatus }}</p>
-      <p class="preview-note">Only use this fixed public test credential on a controlled network. This listener is a lab fixture.</p>
+      <img v-if="invitationQr" class="lab-invitation-qr" :src="invitationQr" :alt="t('QR code for the public lab invitation')" />
+      <p v-if="invitationQrError" class="command-error" role="alert">{{ t("Could not display the QR code. Copy the invitation below instead.") }}</p>
+      <p v-if="lab.invitation && !invitationPayload" class="preview-note">{{ t("Waiting for the listener to confirm its UDP port before the invitation can be used.") }}</p>
+      <p v-if="copyStatus" role="status">{{ t(copyStatus) }}</p>
+      <p class="preview-note">{{ t("Only use this fixed public test credential on a controlled network. This listener is a lab fixture.") }}</p>
     </template>
-    <p v-else class="preview-note">The desktop shell does not include the lab listener in this build.</p>
+    <p v-else class="preview-note">{{ t("The desktop shell does not include the lab listener in this build.") }}</p>
   </section>
 </template>

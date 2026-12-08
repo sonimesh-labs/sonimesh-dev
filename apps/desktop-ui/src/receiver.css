@@ -50,6 +50,10 @@ select, input:not([type="range"]), textarea { width: 100%; color: var(--ink); ba
 .sound-button[aria-pressed="true"] { background: var(--soft); }
 input[type="range"] { width: 100%; min-width: 0; height: 40px; accent-color: var(--accent); }
 .receiver-footer { justify-content: space-between; gap: 12px; padding: 0 3px; }
+.receiver-header, .receiver-footer, .volume-title { flex-wrap: wrap; }
+.receiver-card, .output-row > div { min-width: 0; }
+.button, .text-button, .build-label { overflow-wrap: anywhere; }
+:lang(ja) h1, :lang(ko) h1, :lang(zh) h1 { letter-spacing: 0; line-height: 1.4; }
 .receiver-footer > span { color: var(--muted); font-size: 11px; }
 .experiment-note { color: var(--muted); font-size: 11px; text-align: center; max-width: 365px; margin: 16px auto 0; }
 .help-card { margin-top: 14px; }

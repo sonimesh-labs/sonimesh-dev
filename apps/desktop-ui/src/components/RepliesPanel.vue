@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../i18n'
 import { CircleAlert, CircleCheck, MessageSquareReply } from '@lucide/vue'
 
 import type { ControlReply } from '../types'
@@ -15,7 +16,7 @@ function stateLabel(state: string) {
 function errorMeta(reply: ControlReply) {
   if (reply.kind !== 'error') return ''
   const retry = reply.retryable ? 'retryable' : 'not retryable'
-  return `${reply.code ?? 'error'} · ${retry}`
+  return t('{code} · {retry}', { code: reply.code ?? 'error', retry: t(retry) })
 }
 </script>
 
@@ -23,9 +24,9 @@ function errorMeta(reply: ControlReply) {
   <section class="replies panel" aria-labelledby="replies-heading">
     <div class="replies-heading">
       <div>
-        <p class="eyebrow">{{ preview ? 'Preview answers' : 'Control answers' }}</p>
-        <h2 id="replies-heading">Recent control replies</h2>
-        <p>{{ preview ? 'Synthetic receiver-generated replies to lifecycle commands; not wire traffic.' : 'Receiver-generated acknowledgements and structured rejections.' }}</p>
+        <p class="eyebrow">{{ t(preview ? 'Preview answers' : 'Control answers') }}</p>
+        <h2 id="replies-heading">{{ t("Recent control replies") }}</h2>
+        <p>{{ t(preview ? 'Synthetic receiver-generated replies to lifecycle commands; not wire traffic.' : 'Receiver-generated acknowledgements and structured rejections.') }}</p>
       </div>
       <span class="panel-icon"><MessageSquareReply :size="20" aria-hidden="true" /></span>
     </div>
@@ -39,13 +40,13 @@ function errorMeta(reply: ControlReply) {
         <div class="reply-body">
           <p class="reply-detail">{{ reply.detail }}</p>
           <p class="reply-meta">
-            <template v-if="reply.kind === 'streamStatus'">state {{ stateLabel(reply.state ?? 'unknown') }}</template>
-            <template v-else>{{ errorMeta(reply) }}</template>
+            <template v-if="reply.kind === 'streamStatus'">{{ t("state {p0}", { p0: stateLabel(reply.state ?? 'unknown') }) }}</template>
+            <template v-else>{{ t(errorMeta(reply)) }}</template>
           </p>
         </div>
         <span class="reply-request">#{{ reply.requestId }}</span>
       </li>
     </ul>
-    <p v-else class="reply-empty">No control replies yet.</p>
+    <p v-else class="reply-empty">{{ t("No control replies yet.") }}</p>
   </section>
 </template>

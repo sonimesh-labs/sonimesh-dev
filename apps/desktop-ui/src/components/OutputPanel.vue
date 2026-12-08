@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t, number, percent } from '../i18n'
 import { computed } from 'vue'
 import { Activity, Check, CircleAlert, Headphones, Play, RefreshCw, Volume2, VolumeX } from '@lucide/vue'
 
@@ -44,7 +45,7 @@ const deviceLabels = computed(() => {
   }
   return labels
 })
-const volumeLabel = computed(() => (props.muted ? 'Muted' : `${Math.round(props.gain * 100)}%`))
+const volumeLabel = computed(() => (props.muted ? t('Muted') : percent(props.gain * 100)))
 
 const healthLabels: Record<OutputHealth, string> = {
   healthy: 'Healthy',
@@ -82,7 +83,7 @@ const displayStatus = computed<DisplayStatus>(() => {
 
   return {
     kind: health,
-    line: `${lifecycle} · ${healthLabels[health]}`,
+    line: t('{state} · {health}', { state: t(lifecycle), health: t(healthLabels[health]) }),
     detail: healthDetails[health],
   }
 })
@@ -93,10 +94,10 @@ const displayStatus = computed<DisplayStatus>(() => {
     <div class="panel-heading">
       <div class="panel-icon"><Headphones :size="19" aria-hidden="true" /></div>
       <div>
-        <p class="eyebrow">{{ preview ? 'Output preview' : receiverAvailable ? 'Listening output' : 'Windows output' }}</p>
-        <h2 id="output-heading">{{ preview ? 'Simulated output' : receiverAvailable ? 'Where sound lands' : 'Preferred output' }}</h2>
-        <p v-if="preview" class="preview-note">No hardware is inspected or changed.</p>
-        <p v-else-if="!receiverAvailable" class="preview-note">Explicit output choices are remembered for this app.</p>
+        <p class="eyebrow">{{ t(preview ? 'Output preview' : receiverAvailable ? 'Listening output' : 'Windows output') }}</p>
+        <h2 id="output-heading">{{ t(preview ? 'Simulated output' : receiverAvailable ? 'Where sound lands' : 'Preferred output') }}</h2>
+        <p v-if="preview" class="preview-note">{{ t("No hardware is inspected or changed.") }}</p>
+        <p v-else-if="!receiverAvailable" class="preview-note">{{ t("Explicit output choices are remembered for this app.") }}</p>
       </div>
     </div>
 
@@ -104,36 +105,32 @@ const displayStatus = computed<DisplayStatus>(() => {
       <span class="device-check"><Check :size="16" aria-hidden="true" /></span>
       <div>
         <strong>{{ deviceLabels.get(selectedDevice.id) }}</strong>
-        <span>{{ preview ? 'Synthetic preview · ' : '' }}{{ selectedDevice.sampleRateHz.toLocaleString() }} Hz · {{ selectedDevice.channels }} channels</span>
+        <span>{{ t(preview ? 'Synthetic preview · {rate} Hz · {channels} channels' : '{rate} Hz · {channels} channels', { rate: number(selectedDevice.sampleRateHz), channels: selectedDevice.channels }) }}</span>
       </div>
     </div>
-    <p v-if="output.selectionFallback" class="selection-fallback" role="status">
-      The saved output is unavailable. Refresh devices to restore it when it returns.
-    </p>
+    <p v-if="output.selectionFallback" class="selection-fallback" role="status">{{ t("The saved output is unavailable. Refresh devices to restore it when it returns.") }}</p>
 
-    <div class="output-status" :class="`health-${displayStatus.kind}`" aria-label="Output status">
+    <div class="output-status" :class="`health-${displayStatus.kind}`" :aria-label="t('Output status')">
       <span class="output-status-icon" aria-hidden="true">
         <CircleAlert v-if="displayStatus.kind === 'streamError'" :size="16" />
         <Activity v-else-if="displayStatus.kind === 'callbackCapacityExceeded'" :size="16" />
         <Check v-else :size="16" />
       </span>
       <div>
-        <p class="output-status-line">{{ displayStatus.line }}</p>
-        <p class="output-status-detail">{{ displayStatus.detail }}</p>
-        <p v-if="output.faultReported" class="output-status-fault">A stream fault was reported; reselect or reconnect the output.</p>
+        <p class="output-status-line">{{ t(displayStatus.line) }}</p>
+        <p class="output-status-detail">{{ t(displayStatus.detail) }}</p>
+        <p v-if="output.faultReported" class="output-status-fault">{{ t("A stream fault was reported; reselect or reconnect the output.") }}</p>
       </div>
     </div>
 
-    <label class="field-label" for="output-device">{{ preview ? 'Change simulated output' : 'Change output device' }}</label>
-    <p v-if="!preview && devices.length === 0" class="preview-note" role="status">
-      No output devices found. Connect an output device, then refresh.
-    </p>
+    <label class="field-label" for="output-device">{{ t(preview ? 'Change simulated output' : 'Change output device') }}</label>
+    <p v-if="!preview && devices.length === 0" class="preview-note" role="status">{{ t("No output devices found. Connect an output device, then refresh.") }}</p>
     <div class="device-select-row">
       <div class="select-wrap">
         <select id="output-device" class="device-select" :value="selectedId ?? ''" :disabled="busy || devices.length === 0" @change="emit('select', ($event.target as HTMLSelectElement).value)">
-          <option v-if="devices.length === 0" value="" disabled>No output devices available</option>
+          <option v-if="devices.length === 0" value="" disabled>{{ t("No output devices available") }}</option>
           <option v-for="device in devices" :key="device.id" :value="device.id">
-            {{ deviceLabels.get(device.id) }}{{ device.isDefault ? ' (default)' : '' }}
+            {{ device.isDefault ? t('{device} (default)', { device: deviceLabels.get(device.id) }) : deviceLabels.get(device.id) }}
           </option>
         </select>
       </div>
@@ -141,8 +138,8 @@ const displayStatus = computed<DisplayStatus>(() => {
         v-if="!preview"
         class="icon-action device-refresh"
         type="button"
-        title="Refresh output devices"
-        aria-label="Refresh output devices"
+        :title="t('Refresh output devices')"
+        :aria-label="t('Refresh output devices')"
         :disabled="busy"
         @click="emit('refreshDevices')"
       >
@@ -151,17 +148,15 @@ const displayStatus = computed<DisplayStatus>(() => {
     </div>
 
     <div v-if="output.followsSystemDefault !== undefined" class="output-test-control">
-      <button class="secondary-action" type="button" :disabled="busy || output.followsSystemDefault" @click="emit('select', null)">Follow system default</button>
-      <button v-if="selectedDevice && (output.followsSystemDefault || output.selectionFallback)" class="secondary-action" type="button" :disabled="busy" @click="emit('select', selectedDevice.id)">Keep this output</button>
-      <p v-if="output.followsSystemDefault" class="preview-note">Using the system default when available. Devices refresh when you return to this window.</p>
+      <button class="secondary-action" type="button" :disabled="busy || output.followsSystemDefault" @click="emit('select', null)">{{ t("Follow system default") }}</button>
+      <button v-if="selectedDevice && (output.followsSystemDefault || output.selectionFallback)" class="secondary-action" type="button" :disabled="busy" @click="emit('select', selectedDevice.id)">{{ t("Keep this output") }}</button>
+      <p v-if="output.followsSystemDefault" class="preview-note">{{ t("Using the system default when available. Devices refresh when you return to this window.") }}</p>
     </div>
 
     <div v-if="testToneAvailable" class="output-test-control">
       <button class="secondary-action output-test-button" type="button" :disabled="busy || !selectedId" @click="emit('testTone')">
-        <Play :size="16" aria-hidden="true" />
-        Test output
-      </button>
-      <p v-if="testToneStatus" class="output-test-status" role="status">{{ testToneStatus }}</p>
+        <Play :size="16" aria-hidden="true" />{{ t("Test output") }}</button>
+      <p v-if="testToneStatus" class="output-test-status" role="status">{{ t(testToneStatus) }}</p>
     </div>
 
     <div class="volume-block">
@@ -170,7 +165,7 @@ const displayStatus = computed<DisplayStatus>(() => {
           <VolumeX v-if="muted" :size="16" />
           <Volume2 v-else :size="16" />
         </span>
-        <label class="field-label volume-label" for="output-volume">{{ preview ? 'Simulated volume' : 'Volume' }}</label>
+        <label class="field-label volume-label" for="output-volume">{{ t(preview ? 'Simulated volume' : 'Volume') }}</label>
         <span class="volume-value">{{ volumeLabel }}</span>
       </div>
       <input
@@ -182,7 +177,7 @@ const displayStatus = computed<DisplayStatus>(() => {
         step="0.01"
         :value="gain"
         :disabled="busy || !streamControlsAvailable"
-        aria-label="Volume level"
+        :aria-label="t('Volume level')"
         @input="emit('gain', Number(($event.target as HTMLInputElement).value))"
       />
       <button
@@ -195,7 +190,7 @@ const displayStatus = computed<DisplayStatus>(() => {
       >
         <VolumeX v-if="muted" :size="14" aria-hidden="true" />
         <Volume2 v-else :size="14" aria-hidden="true" />
-        {{ muted ? 'Unmute' : 'Mute' }}
+        {{ t(muted ? 'Unmute' : 'Mute') }}
       </button>
     </div>
   </section>
