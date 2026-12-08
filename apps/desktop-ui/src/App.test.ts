@@ -122,6 +122,23 @@ describe('receiver app', () => {
     expect(bridge.selectOutput).toHaveBeenCalledWith('usb')
     expect(bridge.labStart).toHaveBeenCalledTimes(2)
   })
+  it('recreates the invitation with a manually entered address when discovery is unavailable', async () => {
+    bridge.labHosts.mockRejectedValue(new Error('offline'))
+    bridge.selectOutput.mockResolvedValue({ ...snapshot, lab: stopped, selectedOutputId: 'usb' })
+    const wrapper = mount(App)
+    await flushPromises()
+    await wrapper.get('#connection-address').setValue('192.168.1.5')
+    await wrapper.get('#connection-options').trigger('submit')
+    await flushPromises()
+
+    await wrapper.get('#receiver-output').setValue('usb')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Computer address: 192.168.1.5')
+    expect(bridge.labStart).toHaveBeenCalledTimes(2)
+    expect(bridge.labStart).toHaveBeenLastCalledWith(expect.objectContaining({ host: '192.168.1.5' }))
+    expect(bridge.labHosts).toHaveBeenCalledOnce()
+  })
   it.each([false, true])('requires a fresh network choice when reconnecting after the address is lost (discovery fails: %s)', async discoveryFails => {
     const wrapper = mount(App, { attachTo: document.body })
     await flushPromises()

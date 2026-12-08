@@ -135,14 +135,14 @@ watch(payload, async (value, _previous, onCleanup) => {
   } catch { if (!cancelled) qrFailed.value = true }
 }, { immediate: true })
 
-async function prepare() {
+async function prepare(restartHost = '') {
   if (working.value || labHostsBusy.value || !available.value || lab.value.sessionActive || !snapshot.value?.outputDevices.length) return
   if (preview.value) { previewState.value = 'waiting'; return }
   const previousFocus = document.activeElement as HTMLElement | null
   const focusConnection = previousFocus?.closest('.connection-card') != null
   preparing.value = true
   try {
-    if (!host.value || (!choosingNetwork.value && !lab.value.running)) {
+    if (!restartHost && (!host.value || (!choosingNetwork.value && !lab.value.running))) {
       await refreshLabHosts()
       if (disposed || lab.value.sessionActive || error.value) return
       if (labHostsError.value || (host.value ? !labHosts.value.includes(host.value) : labHosts.value.length !== 1)) {
@@ -152,14 +152,15 @@ async function prepare() {
       }
       if (!host.value) host.value = labHosts.value[0]!
     }
-    if (!hostValid.value) { connectionOptions.value = true; return }
+    if (!restartHost && !hostValid.value) { connectionOptions.value = true; return }
     if (lab.value.running) {
       await labStop()
       if (disposed || lab.value.running || controlError.value) return
     }
-    await labStart({ host: host.value, startupBufferMs: 60, adaptive: false, mediaPort: 0, controlPort: 0, initialVolume: 60 })
+    const selectedHost = restartHost || host.value
+    await labStart({ host: selectedHost, startupBufferMs: 60, adaptive: false, mediaPort: 0, controlPort: 0, initialVolume: 60 })
     if (lab.value.running && !controlError.value) {
-      invitationHost.value = host.value
+      invitationHost.value = selectedHost
       connectionOptions.value = false
     }
   } finally {
@@ -201,7 +202,7 @@ async function changeOutput(event: Event) {
       if (lab.value.running || controlError.value) return
     }
     await selectOutput(id)
-    if (restart && !controlError.value) await prepare()
+    if (restart && !controlError.value) await prepare(invitationHost.value)
   }
 }
 async function changeAddress() {
@@ -285,7 +286,7 @@ async function copyInvitation() {
         </div>
 
         <template v-if="available && !error">
-          <form v-if="choosingNetwork" id="connection-options" class="network-form" @submit.prevent="prepare">
+          <form v-if="choosingNetwork" id="connection-options" class="network-form" @submit.prevent="prepare()">
             <label for="connection-address">{{ t('Computer address') }}</label>
             <input id="connection-address" ref="addressInput" v-model.trim="host" :list="labHosts.length ? 'desktop-addresses' : undefined" inputmode="decimal" autocomplete="off" spellcheck="false" :disabled="working" :aria-invalid="host ? !hostValid : undefined" :aria-describedby="host && !hostValid ? 'address-error' : undefined" placeholder="192.168.1.10" />
             <datalist id="desktop-addresses"><option v-for="address in labHosts" :key="address" :value="address" /></datalist>
@@ -321,7 +322,7 @@ async function copyInvitation() {
             <p class="small-copy">{{ t("Control sharing from the SoniMesh app on your phone.") }}</p>
           </div>
           <div v-else-if="!lab.running" class="connect-content">
-            <button class="button primary" :disabled="working || labHostsBusy || !snapshot.outputDevices.length" @click="prepare">{{ t(working ? 'Preparing connection…' : 'Connect phone') }}</button>
+            <button class="button primary" :disabled="working || labHostsBusy || !snapshot.outputDevices.length" @click="prepare()">{{ t(working ? 'Preparing connection…' : 'Connect phone') }}</button>
             <p v-if="!snapshot.outputDevices.length" class="small-copy">{{ t("Connect headphones or speakers, then refresh outputs below.") }}</p>
           </div>
           <div v-else class="connection-progress" role="status"><span class="progress-ring" aria-hidden="true"></span><span class="sr-only">{{ t(state.title) }}</span></div>
