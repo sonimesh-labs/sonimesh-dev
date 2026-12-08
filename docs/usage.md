@@ -1,6 +1,7 @@
 # Usage
 
-SoniMesh currently provides an experimental Android-to-Windows audio lab.
+SoniMesh shares audio from one Android phone to a Windows 11 computer.
+The current build is experimental and uses the existing audio lab underneath.
 Use a controlled network: the lab's fixed public test identity does not provide
 production peer authentication. See [Security](security-model.md).
 
@@ -10,25 +11,39 @@ production peer authentication. See [Security](security-model.md).
 2. Install `opus-spike-debug.apk` on the Android test device. The separate
    capture-only app does not send audio to the PC.
 3. Run `sonimesh-desktop-shell.exe` with `paired-audio-lab.exe` beside it.
-4. Select the intended Windows output and use its test tone to check the device.
-5. In the lab panel, choose the PC's address reachable from the phone and start
-   the listener. Both devices must be on a network that permits direct traffic.
-6. Transfer the displayed invitation to the Android lab using its QR or paste
-   controls, then start capture and grant the requested system permission.
-7. Play audio in an application that permits playback capture. Adjust the
-   received volume or mute on Windows. Stop sharing from Android or its
-   foreground notification when finished.
+4. Keep both devices on the same local network. Windows prepares a connection
+   code automatically when there is one available address. If several addresses
+   are available, choose the PC's address on the phone's network and select
+   **Create connection code**.
+5. Open **SoniMesh** on Android, choose **Connect computer**, and scan the code.
+   Alternatively, copy the invitation on Windows and paste it on Android.
+6. Check the target address, tap **Start sharing**, and grant the system
+   permissions. Importing an invitation does not start audio capture.
+7. Play audio in an application that permits playback capture. Windows provides
+   one **Audio output** selector and **Phone audio** volume and mute controls.
+   The default output follows Windows; selecting a device uses that device.
+8. Stop sharing from Android or its notification, or choose **Disconnect phone**
+   on Windows. Closing the desktop window also ends its receiver session.
 
-The current interface includes experimental controls. Browser preview mode uses
-synthetic state and does not receive audio. A connected session or increasing
-packet count alone does not establish audible playback.
+Changing the Windows output while waiting creates a new connection code; import
+the new invitation before starting. During sharing, the output selection updates
+after the receiver acknowledges the change.
+
+Connection help is available on both screens. Windows help also offers an output
+test tone after disconnecting. Experimental settings and counters are accessible
+through **Developer tools** in help. The separate **SoniMesh Capture** APK is a
+capture-only developer tool and does not send audio.
+
+Browser preview mode uses synthetic state and does not receive audio. Sending
+and receiving indicators describe activity at that end of the connection;
+they do not establish that sound is audible from the selected output.
 
 ## If there is no sound
 
 | Observation | Check |
 | --- | --- |
-| The phone cannot connect | PC address, listener state, ports, firewall, and network client isolation |
-| No capturable audio is detected | Whether audio is playing, capture permission, selected usage, and source-app capture policy |
+| The phone cannot connect | Same network, current connection code, PC address, firewall, and network client isolation |
+| No capturable audio is detected | Whether audio is playing, capture permission, and source-app capture policy |
 | The PC receives audio but you hear nothing | Selected output, receiver mute/volume, and Windows output volume |
 | Audio stops after an interruption | Stop and start the session again; grant fresh capture permission if requested |
 

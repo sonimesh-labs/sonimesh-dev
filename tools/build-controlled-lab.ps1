@@ -43,9 +43,16 @@ The listener uses a public test identity. Do not use it as production pairing.
 
 1. Install opus-spike-debug.apk on the Android test device.
 2. Run sonimesh-desktop-shell.exe on Windows 11 with WebView2 installed.
-3. Open the paired audio lab panel, select a desktop IPv4 address reachable by
-   the phone, and start the listener. Scan its invitation in the Android lab.
-4. Grant the requested capture permissions and start paired capture.
+3. Keep both devices on the same local network. If Windows asks, choose the PC's
+   address on that network and create a connection code.
+4. Open SoniMesh on Android. Choose Connect computer and scan the code, or copy
+   the invitation on Windows and paste it on Android.
+5. Check the target, tap Start sharing, and grant the system permissions.
+6. Play audio on the phone. Select the Windows output and adjust Phone audio
+   volume or mute there. Stop from Android, its notification, or Windows.
+
+Connection help on either screen includes a separate Developer tools entry.
+The separate SoniMesh Capture APK only tests local capture; it does not send.
 
 Playback capture depends on Android and the source application's policy. This
 build does not establish production trust, audible output, or latency results.
