@@ -154,6 +154,7 @@ export function useDesktopState() {
     try {
       labHosts.value = desktopBridge.labHosts ? await desktopBridge.labHosts() : []
     } catch {
+      labHosts.value = []
       labHostsError.value = 'Could not list desktop addresses. Enter the address manually.'
     } finally {
       labHostsBusy.value = false

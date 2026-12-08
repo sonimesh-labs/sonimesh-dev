@@ -17,7 +17,8 @@ export function receiverState(lab: LabSnapshot, unavailable = false) {
     return { title: 'Check your audio output', detail: 'Reconnect your headphones or choose another output.', tone: 'attention' }
   }
   if (lab.metrics?.media === 'interrupted') return { title: 'Phone audio interrupted', detail: 'Check your phone, then stop and start sharing again.', tone: 'attention' }
-  if (lab.muted || lab.volume === 0) return { title: 'Phone audio is muted', detail: 'Turn up phone audio or unmute to listen.', tone: 'quiet' }
+  if (lab.muted) return { title: 'Phone audio is muted', detail: lab.volume === 0 ? 'Unmute and turn up phone audio to listen.' : 'Muted · unmute to hear phone audio.', tone: 'quiet' }
+  if (lab.volume === 0) return { title: 'Phone audio volume is zero', detail: 'Turn up phone audio to listen.', tone: 'quiet' }
   if (lab.metrics?.media !== 'receiving') return { title: 'Waiting for phone audio', detail: 'Start sharing on your phone, then play something.', tone: 'idle' }
   return { title: 'Receiving phone audio', detail: 'Keep your phone and computer on the same network.', tone: 'active' }
 }

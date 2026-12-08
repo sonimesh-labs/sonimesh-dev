@@ -19,6 +19,7 @@ const help = ref(false)
 const languageOpen = ref(false)
 const helpButton = ref<HTMLButtonElement | null>(null)
 const languageButton = ref<HTMLButtonElement | null>(null)
+const languageSettings = ref<HTMLElement | null>(null)
 const helpHeading = ref<HTMLElement | null>(null)
 const addressInput = ref<HTMLInputElement | null>(null)
 const connectionHeading = ref<HTMLElement | null>(null)
@@ -52,6 +53,9 @@ const choosingNetwork = computed(() => connectionOptions.value && available.valu
 const hostValid = computed(() => validateUnicastIpv4(host.value) === null && !host.value.startsWith('127.'))
 const payload = computed(() => error.value ? null : invitationPayload(lab.value))
 const volume = computed(() => volumeDraft.value ?? lab.value.volume ?? 60)
+const volumeHint = computed(() => lab.value.muted
+  ? volume.value === 0 ? 'Unmute and turn up phone audio to listen.' : 'Muted · unmute to hear phone audio.'
+  : volume.value === 0 ? 'Turn up phone audio to listen.' : 'Only changes phone audio. Other computer sounds stay the same.')
 const outputValue = computed(() => {
   if (preview.value) return previewOutput.value
   if (lab.value.running) return lab.value.outputId ?? ''
@@ -99,6 +103,14 @@ async function toggleHelp() {
   if (help.value) { await nextTick(); helpHeading.value?.focus() }
 }
 
+async function toggleLanguage() {
+  languageOpen.value = !languageOpen.value
+  if (languageOpen.value) {
+    await nextTick()
+    languageSettings.value?.querySelector('select')?.focus()
+  }
+}
+
 function closeHelp() { help.value = false; helpButton.value?.focus() }
 function closeLanguage() { languageOpen.value = false; languageButton.value?.focus() }
 
@@ -124,17 +136,21 @@ watch(payload, async (value, _previous, onCleanup) => {
 }, { immediate: true })
 
 async function prepare() {
-  if (working.value || !available.value || lab.value.sessionActive || !snapshot.value?.outputDevices.length) return
+  if (working.value || labHostsBusy.value || !available.value || lab.value.sessionActive || !snapshot.value?.outputDevices.length) return
   if (preview.value) { previewState.value = 'waiting'; return }
   const previousFocus = document.activeElement as HTMLElement | null
   const focusConnection = previousFocus?.closest('.connection-card') != null
   preparing.value = true
   try {
-    if (!host.value) {
+    if (!host.value || (!choosingNetwork.value && !lab.value.running)) {
       await refreshLabHosts()
-      if (disposed) return
-      if (labHosts.value.length !== 1) { connectionOptions.value = true; return }
-      host.value = labHosts.value[0]!
+      if (disposed || lab.value.sessionActive || error.value) return
+      if (labHostsError.value || (host.value ? !labHosts.value.includes(host.value) : labHosts.value.length !== 1)) {
+        host.value = ''
+        connectionOptions.value = true
+        return
+      }
+      if (!host.value) host.value = labHosts.value[0]!
     }
     if (!hostValid.value) { connectionOptions.value = true; return }
     if (lab.value.running) {
@@ -145,10 +161,15 @@ async function prepare() {
     if (lab.value.running && !controlError.value) {
       invitationHost.value = host.value
       connectionOptions.value = false
-      await nextTick()
-      if (focusConnection && !previousFocus?.isConnected && document.activeElement === document.body) connectionHeading.value?.focus()
     }
-  } finally { preparing.value = false }
+  } finally {
+    preparing.value = false
+    await nextTick()
+    if (!disposed && focusConnection && !previousFocus?.isConnected && document.activeElement === document.body) {
+      if (choosingNetwork.value) addressInput.value?.focus()
+      else connectionHeading.value?.focus()
+    }
+  }
 }
 
 watch(snapshot, (next) => {
@@ -169,6 +190,7 @@ async function disconnect() {
   }
 }
 async function changeOutput(event: Event) {
+  if (working.value || labHostsBusy.value) return
   const id = (event.target as HTMLSelectElement).value || null
   if (preview.value) { previewOutput.value = id ?? ''; return }
   if (lab.value.sessionActive) await labSwitchOutput(id)
@@ -228,11 +250,11 @@ async function copyInvitation() {
       <div class="receiver-brand"><span class="brand-symbol"><DeviceIcon name="headphones" :size="21" /></span><strong>SoniMesh</strong></div>
       <div class="header-actions">
         <span class="build-label">{{ t(preview ? 'Interface preview' : 'Experimental') }}</span>
-        <button ref="languageButton" class="text-button" :aria-expanded="languageOpen" aria-controls="language-settings" @click="languageOpen = !languageOpen">{{ t('Language') }}</button>
+        <button ref="languageButton" class="text-button" :aria-expanded="languageOpen" aria-controls="language-settings" @click="toggleLanguage">{{ t('Language') }}</button>
       </div>
     </header>
 
-    <section v-if="languageOpen" id="language-settings" class="receiver-card language-settings" :aria-label="t('Language')" @keydown.esc.stop.prevent="closeLanguage">
+    <section v-if="languageOpen" id="language-settings" ref="languageSettings" class="receiver-card language-settings" :aria-label="t('Language')" @keydown.esc.stop.prevent="closeLanguage">
       <LanguagePicker />
       <button class="text-button" @click="closeLanguage">{{ t('Dismiss') }}</button>
     </section>
@@ -274,7 +296,7 @@ async function copyInvitation() {
               <button type="button" class="text-button" :disabled="working || labHostsBusy" @click="refreshLabHosts">{{ t('Find addresses') }}</button>
               <button type="button" class="text-button" :disabled="working" @click="dismissNetwork">{{ t('Dismiss') }}</button>
             </div>
-            <button type="submit" class="button primary" :disabled="working || !hostValid || !snapshot.outputDevices.length">{{ t(working ? 'Preparing connection…' : 'Create connection code') }}</button>
+            <button type="submit" class="button primary" :disabled="working || labHostsBusy || !hostValid || !snapshot.outputDevices.length">{{ t(working ? 'Preparing connection…' : 'Create connection code') }}</button>
             <p v-if="!snapshot.outputDevices.length" class="small-copy">{{ t('Connect headphones or speakers, then refresh outputs below.') }}</p>
           </form>
           <div v-else-if="lab.running && !lab.sessionActive && (payload || preview)" class="connect-content">
@@ -299,7 +321,7 @@ async function copyInvitation() {
             <p class="small-copy">{{ t("Control sharing from the SoniMesh app on your phone.") }}</p>
           </div>
           <div v-else-if="!lab.running" class="connect-content">
-            <button class="button primary" :disabled="working || !snapshot.outputDevices.length" @click="prepare">{{ t(working ? 'Preparing connection…' : 'Connect phone') }}</button>
+            <button class="button primary" :disabled="working || labHostsBusy || !snapshot.outputDevices.length" @click="prepare">{{ t(working ? 'Preparing connection…' : 'Connect phone') }}</button>
             <p v-if="!snapshot.outputDevices.length" class="small-copy">{{ t("Connect headphones or speakers, then refresh outputs below.") }}</p>
           </div>
           <div v-else class="connection-progress" role="status"><span class="progress-ring" aria-hidden="true"></span><span class="sr-only">{{ t(state.title) }}</span></div>
@@ -310,7 +332,7 @@ async function copyInvitation() {
       <section class="receiver-card output-card" aria-labelledby="output-title">
         <div class="output-row"><span class="output-symbol"><DeviceIcon name="headphones" /></span><div><h2 id="output-title">{{ t("Audio output") }}</h2><p class="actual-output">{{ actualOutput }}</p></div></div>
         <label class="sr-only" for="receiver-output">{{ t("Audio output") }}</label>
-        <select id="receiver-output" :value="outputValue" :disabled="working || (choosingNetwork && lab.running) || Boolean(error) || lab.outputSwitch?.status === 'pending'" @change="changeOutput">
+        <select id="receiver-output" :value="outputValue" :disabled="working || labHostsBusy || (choosingNetwork && lab.running) || Boolean(error) || lab.outputSwitch?.status === 'pending'" @change="changeOutput">
           <option value="">{{ t("Follow system default") }}</option>
           <option v-for="device in snapshot.outputDevices" :key="device.id" :value="device.id">{{ device.label }}</option>
           <option v-if="outputValue && !snapshot.outputDevices.some(device => device.id === outputValue)" :value="outputValue">{{ t("Selected output unavailable") }}</option>
@@ -326,7 +348,7 @@ async function copyInvitation() {
             <button class="sound-button" :aria-label="t('Mute phone audio')" :aria-pressed="Boolean(lab.muted)" :disabled="working || Boolean(error) || lab.muted == null" @click="toggleMute"><DeviceIcon :name="lab.muted ? 'muted' : 'volume'" /></button>
             <input id="phone-volume" type="range" min="0" max="100" :value="volume" :aria-valuetext="percent(volume)" aria-describedby="volume-hint" :disabled="working || Boolean(error) || lab.volume == null" @input="volumeDraft = Number(($event.target as HTMLInputElement).value)" @change="changeVolume" />
           </div>
-          <p id="volume-hint" class="small-copy">{{ t(lab.muted ? 'Muted · unmute to hear phone audio.' : 'Only changes phone audio. Other computer sounds stay the same.') }}</p>
+          <p id="volume-hint" class="small-copy">{{ t(volumeHint) }}</p>
         </div>
       </section>
 
