@@ -24,6 +24,7 @@ internal data class LabSessionConfig(
     val transport: LabTransport,
     val udpPort: Int? = null,
     val phoneAudio: Boolean = false,
+    val destination: String? = null,
 )
 
 internal enum class LabPhoneAudio(val label: String) {
@@ -101,12 +102,13 @@ internal object LabStatus {
         transport: LabTransport = LabTransport.Adb,
         udpPort: Int? = null,
         phoneAudio: Boolean = false,
+        destination: String? = null,
     ) {
         captureUsage = usage
         captureAdmission.serviceStarted()
         retryAvailable = false
         observers.toList().forEach { it(message) }
-        sessionConfig = LabSessionConfig(usage, bitrate, transport, udpPort, phoneAudio)
+        sessionConfig = LabSessionConfig(usage, bitrate, transport, udpPort, phoneAudio, destination)
         signalState = null
         captureDurationSeconds = null
         senderTiming = null

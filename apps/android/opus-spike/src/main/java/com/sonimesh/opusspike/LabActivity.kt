@@ -1,12 +1,14 @@
 package com.sonimesh.opusspike
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
@@ -21,6 +23,7 @@ import android.widget.ArrayAdapter
 import android.widget.AdapterView
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -29,12 +32,26 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import android.view.View
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import com.sonimesh.sender.encoder.OpusBitrate
 import com.sonimesh.sender.protocol.PairingQr
 import com.journeyapps.barcodescanner.ScanOptions
 
 @Suppress("DEPRECATION")
-class LabActivity : Activity() {
+open class LabActivity : Activity() {
+    protected open val everydayUi = false
+    private lateinit var sharingView: SharingView
+    private lateinit var developerView: ScrollView
+    private var showingTools = false
+    private var sharingMessage = "Idle"
+    private var sharingSignal: LabSignalState? = null
+    private var sharingMuted = false
+    private var sharingGain: Int? = null
+    private var activeDestination: String? = null
+    private var stoppingSharing = false
+    private var sharingInvitation: SharingInvitation? = null
+    private var toolsBackCallback: OnBackInvokedCallback? = null
     private data class TestToneFormat(val sampleRate: Int, val channelMask: Int, val channels: Int)
 
     private val testToneFormats = listOf(
@@ -100,8 +117,11 @@ class LabActivity : Activity() {
         muteSwitch.isEnabled = muted != null
         muteSwitch.isChecked = muted == true
         updatingMute = false
+        sharingMuted = muted == true
+        renderSharing()
     }
     private val gainObserver: (Int?) -> Unit = { gain ->
+        sharingGain = gain
         gainSlider.isEnabled = gain != null
         resetGainButton.isEnabled = gain != null
         if (!adjustingGain || gain == null) gainLabel.text = "Sender gain: ${gain?.let { "$it%" } ?: "—"}"
@@ -109,6 +129,7 @@ class LabActivity : Activity() {
             gainSlider.stateDescription = gain?.let { "$it percent" } ?: "Unavailable"
         }
         if (gain != null && !adjustingGain) gainSlider.progress = gain / 5
+        renderSharing()
     }
     private val clippingObserver: (Long?) -> Unit = { count ->
         clipping.text = when (count) {
@@ -132,10 +153,15 @@ class LabActivity : Activity() {
         }
         observedCapture = capturing
         status.text = "Status: $it"
+        sharingMessage = it
+        if (LabStatus.captureAdmission.canBegin()) stoppingSharing = false
         updateRetryButton()
+        renderSharing()
     }
     private val signalObserver: (LabSignalState?) -> Unit = { state ->
         signal.text = "Capture signal: ${state?.label ?: "—"}"
+        sharingSignal = state
+        renderSharing()
     }
     private val durationObserver: (Long?) -> Unit = { seconds ->
         duration.text = "Capture duration: ${seconds?.let { "${it}s" } ?: "—"}"
@@ -154,15 +180,23 @@ class LabActivity : Activity() {
             (interval?.let { "${it.packets} packets in ${it.millis} ms" } ?: "—")
     }
     private val sessionObserver: (LabSessionConfig?) -> Unit = { config ->
+        activeDestination = config?.destination
         sessionConfig.text = if (config == null) "Session request: —" else
             "Session request: ${config.usage.label}, ${config.bitrate.bitsPerSecond / 1_000} kbps target\nTransport: ${config.transport.label}" +
                 (config.udpPort?.let { "\nRequested UDP port: $it" } ?: "") +
                 "\nPhone audio requested: ${if (config.phoneAudio) "keep playing on this phone" else "off"}"
+        renderSharing()
     }
     private val labPreferences by lazy { getPreferences(MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        if (everydayUi) {
+            val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+            setTheme(if (dark) android.R.style.Theme_Material_NoActionBar else android.R.style.Theme_Material_Light_NoActionBar)
+        }
         super.onCreate(savedInstanceState)
+        stoppingSharing = savedInstanceState?.getBoolean("stoppingSharing") == true
+        sharingInvitation = labPreferences.getString("sharingInvitation", null)?.let { parseSharingInvitation(it) }
         val savedInvitation = savedInstanceState?.getString("importedInvitation")
             ?: labPreferences.getString(PREF_INVITATION, null)
         tone = lastNonConfigurationInstance as? AudioTrack
@@ -540,7 +574,32 @@ class LabActivity : Activity() {
         layout.addView(TextView(this).apply {
             text = "New test tones use the current capture usage, or the selection when capture is stopped. Restart a playing tone to apply changes."
         })
-        setContentView(ScrollView(this).apply { addView(layout) })
+        developerView = ScrollView(this).apply { addView(layout) }
+        if (everydayUi) {
+            layout.addView(Button(this).apply {
+                setText(R.string.back_to_sharing)
+                setOnClickListener { showDeveloperTools(false) }
+            }, 0)
+            sharingView = SharingView(this,
+                onPrimary = { sharingAction() },
+                onScan = { chooseComputer() },
+                onPaste = { pasteSharingInvitation() },
+                onTools = { showDeveloperTools(true) },
+                onPhoneAudio = { phoneAudioSwitch.isChecked = it },
+                onUnmute = {
+                    startService(Intent(this, LabCaptureService::class.java)
+                        .setAction(LabCaptureService.ACTION_SET_MUTED).putExtra(LabCaptureService.EXTRA_MUTED, false))
+                    if (sharingGain == 0) startService(Intent(this, LabCaptureService::class.java)
+                        .setAction(LabCaptureService.ACTION_SET_GAIN).putExtra(LabCaptureService.EXTRA_GAIN, DEFAULT_SENDER_GAIN))
+                },
+            )
+            setContentView(FrameLayout(this).apply {
+                addView(developerView)
+                addView(sharingView.view)
+            })
+            showDeveloperTools(savedInstanceState?.getBoolean("showingTools") == true && intent?.action != SharingActivity.ACTION_SHOW_SHARING)
+            renderSharing()
+        } else setContentView(developerView)
         if (savedInstanceState == null) handleIncomingInvitation(intent)
         if (savedInstanceState == null && importedInvitation != null && intent?.action != Intent.ACTION_SEND) {
             LabStatus.publishIfIdle("Restored the last lab setup. Check the UDP address before starting.")
@@ -550,7 +609,93 @@ class LabActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (everydayUi && intent.action == SharingActivity.ACTION_SHOW_SHARING) showDeveloperTools(false)
         handleIncomingInvitation(intent)
+    }
+
+    private fun renderSharing() {
+        if (!::sharingView.isInitialized) return
+        val busy = !LabStatus.captureAdmission.canBegin()
+        sharingView.render(
+            sharingPhase(sharingInvitation != null, busy, LabStatus.captureUsage != null, sharingSignal, sharingMessage, stoppingSharing, LabStatus.captureAdmission.cancellationPending()),
+            hasInvitation = sharingInvitation != null || busy,
+            address = if (LabStatus.captureUsage != null) activeDestination.orEmpty() else if (busy) pendingHost else sharingInvitation?.address.orEmpty(),
+            rawMessage = sharingMessage,
+            busy = busy,
+            mutedSending = sharingMuted || sharingGain == 0,
+            phonePlayback = phoneAudioSwitch.isChecked,
+        )
+    }
+
+    private fun showDeveloperTools(show: Boolean) {
+        showingTools = show
+        developerView.visibility = if (show) View.VISIBLE else View.GONE
+        sharingView.view.visibility = if (show) View.GONE else View.VISIBLE
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            toolsBackCallback?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
+            toolsBackCallback = if (show) OnBackInvokedCallback { showDeveloperTools(false) } else null
+            toolsBackCallback?.let { onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, it) }
+        }
+        if (!show) renderSharing()
+    }
+
+    @Deprecated("Deprecated in Java")
+    @SuppressLint("GestureBackNavigation") // API 33+ uses the registered platform callback above.
+    override fun onBackPressed() {
+        if (everydayUi && showingTools) showDeveloperTools(false) else super.onBackPressed()
+    }
+
+    private fun sharingAction() {
+        if (!LabStatus.captureAdmission.canBegin()) {
+            if (LabStatus.captureAdmission.cancelPending()) {
+                clearPendingInvitation()
+                LabStatus.publish("Capture start cancelled. Close the permission or screen-capture dialog before retrying.")
+            } else {
+                stoppingSharing = true
+                renderSharing()
+                startService(Intent(this, LabCaptureService::class.java).setAction("stop"))
+            }
+            return
+        }
+        val target = sharingInvitation
+        if (target == null) { scanInvitation(false); return }
+        invitation.setText(target.text)
+        if (!applyInvitation(useAddressForUdp = true)) return
+        usage.setSelection(LabCaptureUsage.entries.indexOf(LabCaptureUsage.All))
+        bitrate.setSelection(OpusBitrate.entries.indexOf(OpusBitrate.STANDARD))
+        startCapture(true, paired = true)
+    }
+
+    private fun chooseComputer() {
+        if (!LabStatus.captureAdmission.canBegin()) { showCaptureBusy(); return }
+        android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.connect_computer)
+            .setItems(arrayOf(getString(R.string.scan_code), getString(R.string.paste_invitation))) { _, which ->
+                if (which == 0) scanInvitation(false) else pasteSharingInvitation()
+            }.show()
+    }
+
+    private fun pasteSharingInvitation() {
+        val clipboard = getSystemService(ClipboardManager::class.java)
+        val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+        importSharingInvitation(text)
+    }
+
+    private fun importSharingInvitation(text: String?) {
+        if (!LabStatus.captureAdmission.canBegin()) {
+            Toast.makeText(this, R.string.replace_invitation, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val target = text?.let { parseSharingInvitation(it) }
+        if (target == null) {
+            LabStatus.publish(getString(if (text.isNullOrBlank()) R.string.invitation_empty else R.string.invalid_invitation))
+            return
+        }
+        invitation.setText(target.text)
+        if (!applyInvitation(useAddressForUdp = true)) return
+        sharingInvitation = target
+        labPreferences.edit().putString("sharingInvitation", target.text).apply()
+        LabStatus.publish(getString(R.string.invitation_ready))
     }
 
     override fun onStart() {
@@ -593,6 +738,8 @@ class LabActivity : Activity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("showingTools", showingTools)
+        outState.putBoolean("stoppingSharing", stoppingSharing)
         outState.putBoolean("udpMode", udpMode)
         outState.putBoolean("pairedMode", pairedMode)
         outState.putString("pendingAddress", pendingAddress)
@@ -690,6 +837,8 @@ class LabActivity : Activity() {
         } else ""
         retryButton.visibility = View.GONE
         retryHint.visibility = View.GONE
+        stoppingSharing = false
+        renderSharing()
         if (needsPermission) {
             try {
                 requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
@@ -760,7 +909,7 @@ class LabActivity : Activity() {
             return
         }
         val options = ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-            .setPrompt("Scan the lab invitation on the desktop")
+            .setPrompt(getString(R.string.scan_prompt))
             .setBeepEnabled(false)
         startActivityForResult(options.createScanIntent(this), if (startAfterScan) 4 else 3)
     }
@@ -784,6 +933,10 @@ class LabActivity : Activity() {
 
     private fun handleIncomingInvitation(source: Intent?) {
         if (source?.action != Intent.ACTION_SEND || source.type != "text/plain") return
+        if (everydayUi) {
+            importSharingInvitation(source.getStringExtra(Intent.EXTRA_TEXT))
+            return
+        }
         setInvitationText(
             source.getStringExtra(Intent.EXTRA_TEXT),
             "Invitation received from share. Apply it to continue.",
@@ -886,6 +1039,8 @@ class LabActivity : Activity() {
     }
 
     private fun clearSavedLabSetup() {
+        sharingInvitation = null
+        labPreferences.edit().remove("sharingInvitation").apply()
         importedInvitation?.fill(0)
         importedInvitation = null
         importedPin = ""
@@ -911,6 +1066,10 @@ class LabActivity : Activity() {
     }
 
     internal fun applyScannedInvitation(contents: String?, startAfterScan: Boolean = false) {
+        if (everydayUi && !showingTools) {
+            if (contents != null) importSharingInvitation(contents)
+            return
+        }
         if (contents == null || contents.length > MAX_LAB_INVITATION_TEXT) {
             showSetupFeedback("Scan a valid lab invitation, or paste its payload.")
             return
@@ -1124,6 +1283,9 @@ class LabActivity : Activity() {
     internal fun testToneUsage(): Int? = tone?.audioAttributes?.usage
 
     override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            toolsBackCallback?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
+        }
         stopLatencyProbe()
         importedInvitation?.fill(0)
         importedInvitation = null

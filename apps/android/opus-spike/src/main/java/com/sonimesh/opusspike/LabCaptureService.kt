@@ -39,20 +39,15 @@ import java.util.concurrent.atomic.AtomicReference
 internal fun incrementSaturated(value: Long): Long =
     if (value == Long.MAX_VALUE) value else value + 1
 
-internal fun foregroundNotificationText(transport: String, connection: String?, muted: Boolean, signal: String): Pair<String, String> {
+internal fun foregroundNotificationText(status: String, mutedText: String?, signal: String): Pair<String, String> {
     val compact = buildList {
-        add("Transport: $transport")
-        connection?.let { add(it) }
-        if (muted) add("Sending muted")
+        add(status)
+        mutedText?.let { add(it) }
     }.joinToString(" · ")
     return compact to "$compact\n$signal"
 }
 
-private enum class ForegroundConnectionStatus(val label: String) {
-    Connecting("Connecting to desktop"),
-    Reconnecting("Reconnecting to desktop"),
-    Restored("Desktop reconnected"),
-}
+private enum class ForegroundConnectionStatus { Connecting, Reconnecting, Restored }
 
 class LabCaptureService : Service() {
     private val running = AtomicBoolean(false)
@@ -70,7 +65,6 @@ class LabCaptureService : Service() {
     private var stopAction: Notification.Action? = null
     private var muteAction: Notification.Action? = null
     private var unmuteAction: Notification.Action? = null
-    private var foregroundTransportLabel: String? = null
     private var foregroundConnectionStatus: ForegroundConnectionStatus? = null
     private var foregroundSignalLabel = "Waiting for capture signal"
     private var captureStatus = "Preparing audio capture and encoder…"
@@ -119,11 +113,11 @@ class LabCaptureService : Service() {
         val udpMode = intent?.getBooleanExtra("udpMode", false) ?: false
         val pairedMode = intent?.getBooleanExtra("pairedMode", false) ?: false
         val transport = LabTransport.fromFlags(udpMode, pairedMode)
-            foregroundTransportLabel = transport.label
         val destinationPort = intent?.getIntExtra("udpPort", DEFAULT_LAB_MEDIA_PORT) ?: DEFAULT_LAB_MEDIA_PORT
         val phoneAudio = intent?.getBooleanExtra("phoneAudio", false) ?: false
         LabStatus.serviceStarted(
             usage, bitrate, transport, destinationPort.takeIf { udpMode && it in 1..65535 }, phoneAudio,
+            destination = intent?.getStringExtra("udpAddress")?.takeIf { udpMode }?.take(64),
         )
         running.set(true)
         LabStatus.publishSenderQueueDrops(null)
@@ -133,7 +127,7 @@ class LabCaptureService : Service() {
         var pendingInvitation: ByteArray? = null
         try {
             val manager = getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(NotificationChannel("lab", "Audio lab", NotificationManager.IMPORTANCE_LOW))
+            manager.createNotificationChannel(NotificationChannel("lab", getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW))
             val stop = PendingIntent.getService(this, 0, Intent(this, LabCaptureService::class.java).setAction("stop"),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             fun muteIntent(muted: Boolean) = PendingIntent.getService(
@@ -141,17 +135,17 @@ class LabCaptureService : Service() {
                 Intent(this, LabCaptureService::class.java).setAction(ACTION_SET_MUTED).putExtra(EXTRA_MUTED, muted),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-            stopAction = Notification.Action.Builder(null, "Stop", stop).build()
-            muteAction = Notification.Action.Builder(null, "Mute sending", muteIntent(true)).build()
-            unmuteAction = Notification.Action.Builder(null, "Unmute sending", muteIntent(false)).build()
-            val open = PendingIntent.getActivity(this, 0, Intent(this, LabActivity::class.java).apply {
+            stopAction = Notification.Action.Builder(null, getString(R.string.stop_sharing), stop).build()
+            muteAction = Notification.Action.Builder(null, getString(R.string.mute_sender), muteIntent(true)).build()
+            unmuteAction = Notification.Action.Builder(null, getString(R.string.unmute_sender), muteIntent(false)).build()
+            val open = PendingIntent.getActivity(this, 0, Intent(this, SharingActivity::class.java).apply {
+                action = SharingActivity.ACTION_SHOW_SHARING
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             }, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val notification = Notification.Builder(this, "lab")
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                .setContentTitle("SoniMesh audio lab capturing")
-                .setContentText("Transport: ${transport.label}")
-                .setSubText("Capture duration: —")
+                .setContentTitle(getString(R.string.notification_title))
+                .setContentText(getString(R.string.connecting_detail))
                 .setContentIntent(open)
                 .setActions(stopAction, muteAction)
             foregroundNotificationManager = manager
@@ -638,7 +632,7 @@ class LabCaptureService : Service() {
     private fun updateForegroundDuration(seconds: Long) {
         val builder = foregroundNotificationBuilder ?: return
         val manager = foregroundNotificationManager ?: return
-        builder.setSubText("Capture duration: ${seconds.coerceAtLeast(0)}s")
+        builder.setSubText(getString(R.string.sharing_duration, seconds.coerceAtLeast(0)))
         manager.notify(1, builder.build())
     }
 
@@ -655,6 +649,9 @@ class LabCaptureService : Service() {
         if (foregroundConnectionStatus != ForegroundConnectionStatus.Reconnecting) {
             LabStatus.publish(if (encoderOutputWarning) "Encoder has not produced audio packets despite input. Capture continues; try restarting if this persists." else message)
         }
+        val builder = foregroundNotificationBuilder ?: return
+        updateForegroundContentText(builder)
+        foregroundNotificationManager?.notify(1, builder.build())
     }
 
     private fun updateForegroundConnectionStatus(message: String?) {
@@ -680,9 +677,15 @@ class LabCaptureService : Service() {
     }
 
     private fun updateForegroundContentText(builder: Notification.Builder) {
-        val transport = foregroundTransportLabel ?: return
+        val status = when {
+            !running.get() -> R.string.stopping_title
+            foregroundConnectionStatus == ForegroundConnectionStatus.Connecting -> R.string.connecting_title
+            foregroundConnectionStatus == ForegroundConnectionStatus.Reconnecting -> R.string.reconnecting_detail
+            captureStatus.startsWith("Preparing") -> R.string.connecting_detail
+            else -> R.string.sharing_title
+        }
         val (content, expanded) = foregroundNotificationText(
-            transport, foregroundConnectionStatus?.label, senderMuted.get(), foregroundSignalLabel,
+            getString(status), if (senderMuted.get()) getString(R.string.sender_muted) else null, foregroundSignalLabel,
         )
         builder.setContentText(content)
         builder.setStyle(Notification.BigTextStyle().bigText(expanded))
@@ -690,6 +693,11 @@ class LabCaptureService : Service() {
 
     private fun requestStop() {
         if (!running.getAndSet(false)) return
+        foregroundNotificationBuilder?.let { builder ->
+            builder.setActions()
+            updateForegroundContentText(builder)
+            foregroundNotificationManager?.notify(1, builder.build())
+        }
         LabStatus.publishSenderMuted(null)
         LabStatus.publishSenderGain(null)
         setupSocket.cancel()
@@ -713,7 +721,6 @@ class LabCaptureService : Service() {
             wakeLock = null
             foregroundNotificationManager = null
             foregroundNotificationBuilder = null
-            foregroundTransportLabel = null
             foregroundConnectionStatus = null
             stopAction = null
             muteAction = null
