@@ -43,12 +43,13 @@ export function useDesktopState() {
     command: () => Promise<DesktopSnapshot | void>,
     failureMessage = 'The desktop control service did not accept this command.',
     onFailure?: (message: string) => void,
+    clearCommandError = true,
   ) {
     if (busy.value) return
 
     snapshotRevision += 1
     busy.value = true
-    controlError.value = null
+    if (clearCommandError) controlError.value = null
     try {
       const nextSnapshot = await command()
       if (nextSnapshot !== undefined) {
@@ -114,7 +115,7 @@ export function useDesktopState() {
       }, 'Could not refresh output devices. Check the audio service and try again.', (message) => {
         outputTestStatus.value = null
         outputInventoryError.value = message
-      })
+      }, false)
     } finally {
       refreshingDevices.value = false
     }

@@ -9,7 +9,7 @@ import { invitationPayload, receiverState } from './receiver-state'
 import { validateUnicastIpv4 } from './ipv4'
 import type { LabSnapshot } from './types'
 
-const { snapshot, busy, snapshotError: error, controlError, outputInventoryError, refresh, refreshOutputDevices, selectOutput, testOutput, outputTestStatus,
+const { snapshot, busy, refreshing, snapshotError: error, controlError, outputInventoryError, refresh, refreshOutputDevices, selectOutput, testOutput, outputTestStatus,
   labHosts, labHostsBusy, labHostsError, refreshLabHosts, labStart, labStop, labControl, labSwitchOutput } = useDesktopState()
 const host = ref('')
 const invitationHost = ref('')
@@ -158,8 +158,15 @@ watch(snapshot, (next) => {
 })
 
 async function disconnect() {
-  if (preview.value) { previewState.value = 'stopped'; return }
-  await labStop()
+  const previousFocus = document.activeElement as HTMLElement | null
+  const restoreFocus = previousFocus?.matches('.disconnect') === true
+  if (preview.value) previewState.value = 'stopped'
+  else await labStop()
+  await nextTick()
+  if (!disposed && restoreFocus && document.activeElement === document.body) {
+    if (previousFocus?.isConnected) previousFocus.focus()
+    else connectionHeading.value?.focus()
+  }
 }
 async function changeOutput(event: Event) {
   const id = (event.target as HTMLSelectElement).value || null
@@ -235,13 +242,13 @@ async function copyInvitation() {
       <span v-if="!error" class="progress-ring" aria-hidden="true"></span>
       <h1 role="status">{{ t(error ? 'Could not open the receiver' : 'Getting ready…') }}</h1>
       <p>{{ t(error ? 'Check the desktop app and try again.' : 'Finding your audio output.') }}</p>
-      <button v-if="error" class="button primary" @click="refreshOutputDevices">{{ t("Try again") }}</button>
+      <button v-if="error" class="button primary" :disabled="working || refreshing" :aria-busy="refreshing" @click="refresh()"><span v-if="refreshing" class="progress-ring small" aria-hidden="true"></span>{{ t("Try again") }}</button>
     </section>
 
     <template v-else>
       <div v-if="error" class="inline-alert" role="alert">
         <strong>{{ t("Something needs attention") }}</strong><p>{{ userError(error) }}</p>
-        <button class="text-button" :disabled="working" @click="refresh()">{{ t("Refresh connection") }}</button>
+        <button class="text-button" :disabled="working || refreshing" :aria-busy="refreshing" @click="refresh()">{{ t("Refresh connection") }}</button>
       </div>
       <div v-if="controlError" class="inline-alert" role="alert">
         <strong>{{ t("The last action did not complete") }}</strong><p>{{ userError(controlError) }}</p>

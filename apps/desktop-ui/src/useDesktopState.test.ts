@@ -120,6 +120,27 @@ afterEach(() => {
 })
 
 describe('useDesktopState', () => {
+  it.each([false, true])('retains a command failure across a deferred output refresh (refresh fails: %s)', async refreshFails => {
+    const initial = { ...receiverSnapshot('idle'), previewAdapter: false }
+    desktopBridgeMock.snapshot.mockResolvedValue(initial)
+    if (refreshFails) desktopBridgeMock.refreshOutputDevices.mockRejectedValueOnce(new Error('inventory offline'))
+    else desktopBridgeMock.refreshOutputDevices.mockResolvedValueOnce(initial)
+    const wrapper = mount(StateHarness)
+    await flushPromises()
+    const pending = deferred<DesktopSnapshot>()
+    desktopBridgeMock.selectOutput.mockReturnValueOnce(pending.promise)
+    const selection = wrapper.vm.selectOutput('device-b')
+    window.dispatchEvent(new Event('focus'))
+    pending.reject(new Error('device unavailable'))
+    await selection
+    const failure = wrapper.vm.controlError
+    expect(failure).toBe('Could not select this output device. Refresh the device list and try again.')
+    await new Promise(resolve => setTimeout(resolve, 10))
+    await flushPromises()
+    expect(desktopBridgeMock.refreshOutputDevices).toHaveBeenCalledOnce()
+    expect(wrapper.vm.controlError).toBe(failure)
+    expect(Boolean(wrapper.vm.outputInventoryError)).toBe(refreshFails)
+  })
   it('refreshes real output devices on focus and retains the updated selection', async () => {
     const initial = { ...receiverSnapshot('idle'), previewAdapter: false, selectedOutputId: 'old' }
     const updated = { ...initial, selectedOutputId: 'new' }

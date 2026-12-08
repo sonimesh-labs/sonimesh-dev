@@ -34,6 +34,51 @@ beforeEach(async () => {
 })
 
 describe('receiver app', () => {
+  it('retries the initial snapshot without probing output devices and disables duplicate retries', async () => {
+    bridge.snapshot.mockRejectedValueOnce(new Error('offline'))
+    const wrapper = mount(App)
+    await flushPromises()
+    let finishRefresh!: (value: DesktopSnapshot) => void
+    bridge.snapshot.mockImplementationOnce(() => new Promise<DesktopSnapshot>(resolve => { finishRefresh = resolve }))
+    const retry = wrapper.findAll('button').find(button => button.text() === 'Try again')!
+    await retry.trigger('click')
+    expect(retry.attributes('disabled')).toBeDefined()
+    expect(retry.attributes('aria-busy')).toBe('true')
+    expect(bridge.refreshOutputDevices).not.toHaveBeenCalled()
+    finishRefresh(snapshot)
+    await flushPromises()
+    expect(wrapper.text()).toContain('Ready for your phone')
+    expect(wrapper.find('.empty-state').exists()).toBe(false)
+  })
+  it.each(['disconnect', 'language'])('keeps %s keyboard focus usable after disconnecting', async focusedControl => {
+    snapshot.lab = receiving
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+    const disconnect = wrapper.get<HTMLButtonElement>('.disconnect')
+    disconnect.element.focus()
+    let finishStop!: (value: LabSnapshot) => void
+    bridge.labStop.mockImplementationOnce(() => new Promise<LabSnapshot>(resolve => { finishStop = resolve }))
+    await disconnect.trigger('click')
+    const language = wrapper.get<HTMLButtonElement>('[aria-controls="language-settings"]').element
+    if (focusedControl === 'language') language.focus()
+    finishStop(stopped)
+    await flushPromises()
+    expect(wrapper.find('.disconnect').exists()).toBe(false)
+    expect(document.activeElement).toBe(focusedControl === 'disconnect' ? wrapper.get('#connection-title').element : language)
+  })
+  it('keeps keyboard retry available when disconnect fails', async () => {
+    snapshot.lab = receiving
+    bridge.labStop.mockRejectedValueOnce(new Error('offline'))
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+    const disconnect = wrapper.get<HTMLButtonElement>('.disconnect')
+    disconnect.element.focus()
+    await disconnect.trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(disconnect.element)
+    expect(disconnect.attributes('disabled')).toBeUndefined()
+    expect(wrapper.text()).toContain('The last action did not complete')
+  })
   it('prepares one real invitation with default audio settings and no experiment panels', async () => {
     const wrapper = mount(App)
     await flushPromises()
