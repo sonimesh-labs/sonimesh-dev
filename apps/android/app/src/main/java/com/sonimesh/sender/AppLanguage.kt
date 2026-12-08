@@ -30,14 +30,16 @@ internal object AppLanguage {
     }
 
     fun choose(activity: Activity, canChange: Boolean) {
+        val dark = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        val builder = AlertDialog.Builder(activity, if (dark) android.R.style.Theme_Material_Dialog_Alert else android.R.style.Theme_Material_Light_Dialog_Alert)
         if (!canChange) {
-            AlertDialog.Builder(activity).setMessage(R.string.language_busy).setPositiveButton(R.string.close, null).show()
+            builder.setMessage(R.string.language_busy).setPositiveButton(R.string.close, null).show()
             return
         }
         val current = if (Build.VERSION.SDK_INT >= 33) activity.getSystemService(LocaleManager::class.java).applicationLocales.toLanguageTags()
             else preferences(activity).getString("tag", "").orEmpty()
         val labels = names.toMutableList().apply { this[0] = activity.getString(R.string.language_system) }
-        AlertDialog.Builder(activity).setTitle(R.string.language)
+        builder.setTitle(R.string.language)
             .setSingleChoiceItems(labels.toTypedArray(), tags.indexOf(current).coerceAtLeast(0)) { dialog, index ->
                 dialog.dismiss()
                 if (tags[index] == current) return@setSingleChoiceItems

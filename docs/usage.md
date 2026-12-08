@@ -29,6 +29,9 @@ Changing the Windows output while waiting creates a new connection code; import
 the new invitation before starting. During sharing, the output selection updates
 after the receiver acknowledges the change.
 
+Changing the network takes effect when you create a new connection code.
+Dismissing the address form keeps the current invitation.
+
 Connection help is available on both screens. Windows help also offers an output
 test tone after disconnecting. Experimental settings and counters are accessible
 through **Developer tools** in help. The separate **SoniMesh Capture** APK is a
@@ -42,7 +45,7 @@ they do not establish that sound is audible from the selected output.
 
 Both apps follow the system language by default and support English, Simplified
 Chinese, Traditional Chinese, Japanese, Korean, Spanish, and Brazilian Portuguese.
-Choose **Language** in connection help to select a language explicitly or return
+Choose **Language** on the main screen to select a language explicitly or return
 to the system setting. Each device remembers its own choice. Android 13 and later
 also expose the app language in system settings.
 

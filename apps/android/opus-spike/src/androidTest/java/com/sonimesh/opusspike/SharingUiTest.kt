@@ -2,6 +2,8 @@ package com.sonimesh.opusspike
 
 import android.content.Context
 import android.content.Intent
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -97,6 +99,56 @@ class SharingUiTest {
                 assertTrue(visibleText(activity, "Sharing needs attention"))
                 assertTrue(visibleText(activity, "Computer · 192.168.1.7"))
                 assertTrue(LabStatus.captureAdmission.canBegin())
+            }
+        }
+    }
+
+    @Test fun unchangedStatusDoesNotRewriteTheLiveHeading() {
+        ActivityScenario.launch(SharingActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.applyScannedInvitation(invitation())
+                LabStatus.serviceStarted(LabCaptureUsage.All, OpusBitrate.STANDARD, LabTransport.PairedUdp, destination = "192.168.1.7")
+                LabStatus.publish("Capturing audio and sending to desktop.")
+                val heading = views(activity.window.decorView).filterIsInstance<TextView>()
+                    .first { it.isShown && it.isAccessibilityHeading }
+                var textChanges = 0
+                val watcher = object : TextWatcher {
+                    override fun beforeTextChanged(text: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                    override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) { textChanges += 1 }
+                    override fun afterTextChanged(text: Editable?) = Unit
+                }
+                heading.addTextChangedListener(watcher)
+                try {
+                    repeat(3) {
+                        LabStatus.publish("Capturing audio and sending to desktop.")
+                        LabStatus.publishSenderGain(60)
+                    }
+                    assertEquals(0, textChanges)
+                    LabStatus.publish("Desktop connection lost.")
+                    assertEquals(activity.getString(R.string.reconnecting_title), heading.text.toString())
+                    assertEquals(1, textChanges)
+                } finally { heading.removeTextChangedListener(watcher) }
+            }
+        }
+    }
+
+    @Test fun stoppingHidesMuteActionsAndShowsTheStopInProgress() {
+        ActivityScenario.launch(SharingActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.applyScannedInvitation(invitation())
+                LabStatus.serviceStarted(LabCaptureUsage.All, OpusBitrate.STANDARD, LabTransport.PairedUdp, destination = "192.168.1.7")
+                LabStatus.publish("Capturing audio and sending to desktop.")
+                LabStatus.publishSenderMuted(true)
+                assertTrue(visibleText(activity, activity.getString(R.string.sender_muted)))
+                assertTrue(visibleText(activity, activity.getString(R.string.unmute_sender)))
+                LabStatus.publish("Stopping capture")
+                assertFalse(visibleText(activity, activity.getString(R.string.sender_muted)))
+                assertFalse(visibleText(activity, activity.getString(R.string.unmute_sender)))
+                assertFalse(findButton(activity, activity.getString(R.string.stopping_action)).isEnabled)
+                LabStatus.serviceFinished()
+                LabStatus.publish("Capture stopped.")
+                assertTrue(visibleText(activity, activity.getString(R.string.ended_title)))
+                assertFalse(visibleText(activity, activity.getString(R.string.sender_muted)))
             }
         }
     }
