@@ -92,6 +92,9 @@ jobs:
           python tools/check_android_discovery_record.py --self-test
           python tools/check_ci_wiring.py --self-test
           python tools/check_ci_wiring.py
+      - name: Test controlled lab packaging
+        shell: pwsh
+        run: ./tools/test-controlled-lab.ps1 -SelfTest
 
   rust:
     name: Rust (${{ matrix.os }})
@@ -183,13 +186,12 @@ jobs:
       - name: Install desktop UI dependencies
         working-directory: apps/desktop-ui
         run: npm ci
-      - name: Build embedded desktop UI
-        working-directory: apps/desktop-ui
-        run: npm run build
       - name: Check native shell formatting
         run: cargo +1.88.0 fmt --manifest-path apps/desktop-ui/src-tauri/Cargo.toml --all -- --check
       - name: Check lab control formatting
         run: cargo +1.88.0 fmt --manifest-path tools/paired-lab-control/Cargo.toml --all -- --check
+      - name: Build Windows release components
+        run: ./tools/build-windows-lab.ps1
       - name: Lint native shell
         run: cargo +1.88.0 clippy --manifest-path apps/desktop-ui/src-tauri/Cargo.toml --locked --all-targets -- -D warnings
       - name: Test native shell
@@ -198,19 +200,28 @@ jobs:
         run: cargo +1.88.0 clippy --manifest-path tools/paired-lab-control/Cargo.toml --locked --all-targets --all-features -- -D warnings
       - name: Test lab control
         run: cargo +1.88.0 test --manifest-path tools/paired-lab-control/Cargo.toml --locked --all-targets --all-features
-      - name: Build Windows release components
-        run: ./tools/build-windows-lab.ps1
+      - name: Stage Windows lab components
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path target/ci-windows -ErrorAction Stop | Out-Null
+          Copy-Item -LiteralPath apps/desktop-ui/src-tauri/target/release/sonimesh-desktop-shell.exe -Destination target/ci-windows -ErrorAction Stop
+          Copy-Item -LiteralPath target/release/paired-audio-lab.exe -Destination target/ci-windows -ErrorAction Stop
       - name: Upload Windows lab components
         if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-lab-${{ github.sha }}
-          path: |
-            apps/desktop-ui/src-tauri/target/release/sonimesh-desktop-shell.exe
-            target/release/paired-audio-lab.exe
+          path: target/ci-windows/
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+
+  package:
+    name: Controlled lab package
+    needs: [checks, rust, desktop-ui, desktop-native, fuzz, android]
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/package.yml
 
   fuzz:
     name: Rust fuzz smoke (Linux)

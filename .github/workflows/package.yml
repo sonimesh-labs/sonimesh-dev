@@ -1,0 +1,52 @@
+name: package-controlled-lab
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  assemble:
+    name: Assemble verified lab components
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Windows components from this run
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: windows-lab-${{ github.sha }}
+          path: .dev/package-inputs/windows
+      - name: Download Android component from this run
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: android-lab-${{ github.sha }}
+          path: .dev/package-inputs/android
+      - name: Assemble and validate controlled lab package
+        shell: pwsh
+        run: |
+          ./tools/package-controlled-lab.ps1 `
+            -DesktopShell .dev/package-inputs/windows/sonimesh-desktop-shell.exe `
+            -Listener .dev/package-inputs/windows/paired-audio-lab.exe `
+            -AndroidApk .dev/package-inputs/android/opus-spike-debug.apk `
+            -OutputDirectory target/controlled-lab/ci
+      - name: Upload controlled lab test package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sonimesh-controlled-lab-${{ github.sha }}
+          path: target/controlled-lab/ci/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Describe the package
+        shell: pwsh
+        run: |
+          @(
+            '### Controlled lab test package'
+            ''
+            "Commit: $env:GITHUB_SHA"
+            ''
+            'Download sonimesh-controlled-lab from this run artifacts.'
+            'Includes the Windows x64 shell and listener, Android debug APK, instructions, BUILD-INFO.json, and SHA256SUMS.'
+            'All required checks passed before assembly. This remains an experimental package using the public lab identity; hardware playback is not established by CI.'
+          ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY

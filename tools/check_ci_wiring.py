@@ -42,6 +42,7 @@ BUILD_COMMANDS = (
     "cargo +1.88.0 clippy --manifest-path tools/paired-lab-control/Cargo.toml --locked --all-targets --all-features -- -D warnings",
     "cargo +1.88.0 test --manifest-path tools/paired-lab-control/Cargo.toml --locked --all-targets --all-features",
     "./tools/build-windows-lab.ps1",
+    "./tools/test-controlled-lab.ps1 -SelfTest",
     "npm test",
     "npm run build",
 )
@@ -59,6 +60,8 @@ GRADLE_TASKS = (
     ":discovery-spike:assembleDebugAndroidTest",
     ":tls-provider-spike:assembleDebugAndroidTest",
 )
+PACKAGE_DEPENDENCIES = frozenset({"checks", "rust", "desktop-ui", "desktop-native", "fuzz", "android"})
+PACKAGE_CONDITION = "github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'"
 
 
 def discover_tools() -> list[str]:
@@ -87,7 +90,7 @@ def required_step(value: dict) -> bool:
     ).lower() == "false"
 
 
-def workflow_commands(ci_text: str) -> list[list[str]]:
+def workflow_commands(ci_text: str, job_id: str | None = None) -> list[list[str]]:
     """Read direct commands from required run steps, not names or comments.
 
     This is a wiring check for the repository's explicit command steps, not a
@@ -97,7 +100,9 @@ def workflow_commands(ci_text: str) -> list[list[str]]:
     if not isinstance(workflow, dict) or not isinstance(workflow.get("jobs"), dict):
         raise ValueError("workflow must contain a jobs mapping")
     commands: list[list[str]] = []
-    for job in workflow["jobs"].values():
+    for name, job in workflow["jobs"].items():
+        if job_id is not None and name != job_id:
+            continue
         if not isinstance(job, dict):
             raise ValueError("workflow job must be a mapping")
         if not required_step(job):
@@ -157,9 +162,10 @@ def ci_wiring_errors(ci_text: str) -> list[str]:
 
     for command in BUILD_COMMANDS:
         required = shlex.split(command)
+        candidates = workflow_commands(ci_text, "desktop-ui") if required[0] == "npm" else commands
         if not any(
             tokens == required if required[0] == "cargo" else tokens[:len(required)] == required
-            for tokens in commands
+            for tokens in candidates
         ):
             errors.append(f"CI is missing build command: {command}")
     gradle_tasks = {
@@ -170,6 +176,13 @@ def ci_wiring_errors(ci_text: str) -> list[str]:
     for task in GRADLE_TASKS:
         if task not in gradle_tasks:
             errors.append(f"CI is missing Gradle task: {task}")
+    workflow = yaml.load(ci_text, Loader=WorkflowLoader)
+    package = workflow["jobs"].get("package", {})
+    needs = package.get("needs", [])
+    if not isinstance(needs, list) or set(needs) != PACKAGE_DEPENDENCIES:
+        errors.append("Controlled lab packaging must depend on all required CI jobs")
+    if package.get("if") != PACKAGE_CONDITION or package.get("uses") != "./.github/workflows/package.yml":
+        errors.append("Controlled lab packaging must use the gated main/manual workflow")
     return errors
 
 
@@ -198,7 +211,10 @@ def wired_ci_document() -> dict:
             lines.append(f"python tools/{name}")
     lines.extend(BUILD_COMMANDS)
     lines.append("./gradlew " + " ".join(GRADLE_TASKS) + " --no-daemon")
-    return {"jobs": {"checks": {"runs-on": "ubuntu-latest", "steps": [{"run": "\n".join(lines) + "\n"}]}}}
+    return {"jobs": {
+        "desktop-ui": {"runs-on": "ubuntu-latest", "steps": [{"run": "\n".join(lines) + "\n"}]},
+        "package": {"needs": sorted(PACKAGE_DEPENDENCIES), "if": PACKAGE_CONDITION, "uses": "./.github/workflows/package.yml"},
+    }}
 
 
 def wired_ci_text() -> str:
@@ -208,7 +224,7 @@ def wired_ci_text() -> str:
 class CiWiringTests(unittest.TestCase):
     def setUp(self) -> None:
         self.workflow = wired_ci_document()
-        self.job = self.workflow["jobs"]["checks"]
+        self.job = self.workflow["jobs"]["desktop-ui"]
         self.step = self.job["steps"][0]
 
     def errors(self) -> list[str]:
@@ -324,6 +340,20 @@ class CiWiringTests(unittest.TestCase):
     def test_stale_nested_checker_reference_is_reported(self) -> None:
         self.step["run"] += "python tools/typo/check_ci_wiring.py\n"
         self.assertIn("CI references tools that do not exist: typo/check_ci_wiring.py", self.errors())
+
+    def test_package_cannot_omit_a_required_job(self) -> None:
+        for name in PACKAGE_DEPENDENCIES:
+            self.workflow["jobs"]["package"]["needs"] = sorted(PACKAGE_DEPENDENCIES - {name})
+            self.assertIn("Controlled lab packaging must depend on all required CI jobs", self.errors())
+
+    def test_package_cannot_run_after_a_failed_gate(self) -> None:
+        self.workflow["jobs"]["package"]["if"] = "always()"
+        self.assertIn("Controlled lab packaging must use the gated main/manual workflow", self.errors())
+
+    def test_native_ui_build_does_not_replace_the_ui_matrix_build(self) -> None:
+        self.step["run"] = self.step["run"].replace("npm run build\n", "")
+        self.workflow["jobs"]["desktop-native"] = {"steps": [{"run": "npm run build"}]}
+        self.assertIn("CI is missing build command: npm run build", self.errors())
 
 
 if __name__ == "__main__":

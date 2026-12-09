@@ -85,3 +85,42 @@ on the same branch or pull request and bounds each job with a timeout. Workflow
 syntax is checked with actionlint 1.7.12. Desktop JUnit reports and Android test
 and lint reports are retained as Actions artifacts for 14 days, including when
 tests fail; fuzz crash inputs are uploaded on failure.
+
+## CI test packages
+
+Successful `main` pushes and manual `core-ci` runs produce a downloadable
+`sonimesh-controlled-lab-<full commit>` artifact. To request a build, select
+**Actions → core-ci → Run workflow** and choose the branch. Pull requests run
+the same checks and Windows release compilation but do not publish a lab package.
+
+The [packaging workflow](../.github/workflows/package.yml) can only be called by
+another workflow. The CI caller waits for repository checks, both Rust and UI
+platforms, Android, native Windows, and fuzz to pass, then assembles components
+from that same run. It does not retrieve a separate run's latest artifacts.
+
+Download and extract the final artifact within 14 days. Keep these files together:
+
+- `sonimesh-desktop-shell.exe` and `paired-audio-lab.exe`: Windows x64 release builds.
+- `opus-spike-debug.apk`: the Android experimental sender.
+- `README.txt`: setup and usage instructions.
+- `BUILD-INFO.json`: source commit, working tree state, and packaging time.
+- `SHA256SUMS`: SHA-256 digests of the other five files.
+
+Verify an extracted package from the repository with:
+
+```powershell
+./tools/test-controlled-lab.ps1 -Path C:/path/to/extracted-package
+```
+
+Both local builds and CI use the same packaging and verification scripts. They
+check the complete file set, hashes, Windows x64 GUI executable headers, and APK
+contents without opening apps or accessing audio devices. The packaging scripts'
+regressions run with `./tools/test-controlled-lab.ps1 -SelfTest` in CI.
+
+The Windows executables are unsigned and Android uses a debug signing key. A key
+may differ between CI runs; if Android rejects an update, uninstall the previous
+test APK first (which removes its saved settings). These are controlled lab
+packages using the public test identity, not signed releases or proof of audible
+playback. Intermediate `windows-lab-*` and `android-lab-*` artifacts are build
+components retained for seven days; use the final `sonimesh-controlled-lab-*`
+artifact when trying the complete workflow.

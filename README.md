@@ -37,6 +37,11 @@ and the [usage guide](docs/usage.md).
 The lab uses a public test identity. Use it only on a controlled test network;
 its invitation is not production authentication.
 
+For a prebuilt test package, open GitHub Actions, select a successful `core-ci`
+run on `main`, and download the `sonimesh-controlled-lab-<commit>` artifact.
+Packages are kept for 14 days. See the [build guide](docs/build.md#ci-test-packages)
+for manual builds, contents, and verification.
+
 ## Documentation
 
 - [Usage and limitations](docs/usage.md)
