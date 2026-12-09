@@ -24,6 +24,7 @@ apps/android/notifications/
 build/
 node_modules/
 dist/
+/apps/desktop-ui/reports/
 .playwright-cli/
 .playwright-mcp/
 output/

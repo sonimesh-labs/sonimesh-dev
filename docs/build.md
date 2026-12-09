@@ -43,6 +43,19 @@ python tools/check_doc_links.py
 ```
 
 For the desktop UI, run `npm test` and `npm run build` in `apps/desktop-ui`.
+The Windows shell and lab control library are standalone Cargo workspaces, so
+the root workspace checks do not include their own tests. After building the UI,
+also run:
+
+```powershell
+cargo +1.88.0 test --manifest-path apps/desktop-ui/src-tauri/Cargo.toml --locked --all-targets
+cargo +1.88.0 test --manifest-path tools/paired-lab-control/Cargo.toml --locked --all-targets --all-features
+```
+
+CI additionally formats and lints both workspaces and builds the Windows release
+components with `./tools/build-windows-lab.ps1`. Hardware-dependent ignored tests
+remain opt-in.
+
 For Android, run `./gradlew lintDebug testDebugUnitTest assembleDebug` in
 `apps/android` (use `.\gradlew.bat` on Windows).
 
@@ -66,3 +79,9 @@ Before running `python tools/check_ci_wiring.py` locally, install its YAML parse
 with `python -m pip install -r tools/requirements-ci.txt`. The checker inspects
 commands in required workflow steps; comments, step names, and explicitly
 disabled or non-blocking steps do not satisfy a build gate.
+
+CI runs on pushes, pull requests, and manual dispatch. It cancels superseded runs
+on the same branch or pull request and bounds each job with a timeout. Workflow
+syntax is checked with actionlint 1.7.12. Desktop JUnit reports and Android test
+and lint reports are retained as Actions artifacts for 14 days, including when
+tests fail; fuzz crash inputs are uploaded on failure.

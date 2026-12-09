@@ -20,13 +20,7 @@ function Invoke-BuildStep {
     }
 }
 
-Invoke-BuildStep $desktop { & npm.cmd run build }
-Invoke-BuildStep $repo {
-    & cargo +1.88.0 build --locked --release --target-dir $listenerTarget -p opus-codec-prototype --bin paired-audio-lab --features playback
-}
-Invoke-BuildStep $desktop {
-    & cargo +1.88.0 build --locked --release --target-dir $shellTarget --manifest-path src-tauri/Cargo.toml
-}
+& (Join-Path $PSScriptRoot 'build-windows-lab.ps1')
 Invoke-BuildStep $android { & .\gradlew.bat :opus-spike:assembleDebug }
 
 $outputRoot = Join-Path $repo 'target/controlled-lab'

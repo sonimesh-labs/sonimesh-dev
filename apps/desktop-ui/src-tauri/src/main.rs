@@ -342,6 +342,7 @@ async fn desktop_test_output(state: tauri::State<'_, Mutex<ShellState>>) -> Resu
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // Keep IPC argument names alongside Tauri's injected state.
 fn desktop_lab_start(
     state: tauri::State<'_, Mutex<ShellState>>,
     bluetooth: tauri::State<'_, BluetoothReceiver>,

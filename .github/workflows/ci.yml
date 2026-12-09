@@ -3,9 +3,14 @@ name: core-ci
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -17,13 +22,10 @@ env:
   CMAKE_POLICY_VERSION_MINIMUM: '3.5'
 
 jobs:
-  rust:
-    name: Rust (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
+  checks:
+    name: Repository checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,10 +36,12 @@ jobs:
           python-version: '3.12'
       - name: Install CI checker dependencies
         run: python -m pip install -r tools/requirements-ci.txt
-      - uses: dtolnay/rust-toolchain@1.85.0
+      - uses: actions/setup-go@v5
         with:
-          components: clippy,rustfmt
-      - uses: Swatinem/rust-cache@v2
+          go-version: '1.26.0'
+          cache: false
+      - name: Validate GitHub Actions workflows
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color
       - name: Check workspace architecture boundaries
         shell: bash
         run: |
@@ -88,28 +92,44 @@ jobs:
           python tools/check_android_discovery_record.py --self-test
           python tools/check_ci_wiring.py --self-test
           python tools/check_ci_wiring.py
+
+  rust:
+    name: Rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.85.0
+        with:
+          components: clippy,rustfmt
+      - uses: Swatinem/rust-cache@v2
       - name: Check formatting
         if: runner.os == 'Linux'
         run: cargo fmt --all -- --check
       - name: Lint all targets
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - name: Test workspace
-        run: cargo test --workspace --all-targets --all-features
+        run: cargo test --locked --workspace --all-targets --all-features
       - name: Run deterministic network simulator smoke
-        run: cargo run -p sonimesh-network-simulator
+        run: cargo run --locked -p sonimesh-network-simulator
       - name: Run Windows TLS provider spike
         if: runner.os == 'Windows'
-        run: cargo run -p windows-tls-provider-prototype
+        run: cargo run --locked -p windows-tls-provider-prototype
       - name: Run Windows credential store prototype
         if: runner.os == 'Windows'
-        run: cargo run -p windows-credential-prototype
+        run: cargo run --locked -p windows-credential-prototype
       - name: Run Windows Opus codec prototype
         if: runner.os == 'Windows'
-        run: cargo run -p opus-codec-prototype
+        run: cargo run --locked -p opus-codec-prototype
 
   desktop-ui:
     name: Desktop UI (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -127,26 +147,91 @@ jobs:
         run: npm ci
       - name: Test desktop UI
         working-directory: apps/desktop-ui
-        run: npm test
+        run: npm test -- --reporter=default --reporter=junit --outputFile.junit=reports/vitest.xml
       - name: Build desktop UI
         working-directory: apps/desktop-ui
         run: npm run build
+      - name: Upload desktop test report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: desktop-tests-${{ matrix.os }}
+          path: apps/desktop-ui/reports/vitest.xml
+          retention-days: 14
+
+  desktop-native:
+    name: Windows desktop native
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: clippy,rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: desktop-native
+          workspaces: |
+            . -> target
+            apps/desktop-ui/src-tauri -> target
+            tools/paired-lab-control -> target
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.2'
+          cache: npm
+          cache-dependency-path: apps/desktop-ui/package-lock.json
+      - name: Install desktop UI dependencies
+        working-directory: apps/desktop-ui
+        run: npm ci
+      - name: Build embedded desktop UI
+        working-directory: apps/desktop-ui
+        run: npm run build
+      - name: Check native shell formatting
+        run: cargo +1.88.0 fmt --manifest-path apps/desktop-ui/src-tauri/Cargo.toml --all -- --check
+      - name: Check lab control formatting
+        run: cargo +1.88.0 fmt --manifest-path tools/paired-lab-control/Cargo.toml --all -- --check
+      - name: Lint native shell
+        run: cargo +1.88.0 clippy --manifest-path apps/desktop-ui/src-tauri/Cargo.toml --locked --all-targets -- -D warnings
+      - name: Test native shell
+        run: cargo +1.88.0 test --manifest-path apps/desktop-ui/src-tauri/Cargo.toml --locked --all-targets
+      - name: Lint lab control
+        run: cargo +1.88.0 clippy --manifest-path tools/paired-lab-control/Cargo.toml --locked --all-targets --all-features -- -D warnings
+      - name: Test lab control
+        run: cargo +1.88.0 test --manifest-path tools/paired-lab-control/Cargo.toml --locked --all-targets --all-features
+      - name: Build Windows release components
+        run: ./tools/build-windows-lab.ps1
+      - name: Upload Windows lab components
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-lab-${{ github.sha }}
+          path: |
+            apps/desktop-ui/src-tauri/target/release/sonimesh-desktop-shell.exe
+            target/release/paired-audio-lab.exe
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
 
   fuzz:
     name: Rust fuzz smoke (Linux)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: nightly-2026-07-18
           components: rust-src,rustfmt,clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: fuzz
+          workspaces: fuzz -> target
       - name: Install cargo-fuzz
         run: cargo +nightly-2026-07-18 install cargo-fuzz --version 0.13.2 --locked
       - name: Check fuzz target formatting
         run: cargo +nightly-2026-07-18 fmt --manifest-path fuzz/Cargo.toml --all -- --check
       - name: Lint fuzz targets
-        run: cargo +nightly-2026-07-18 clippy --manifest-path fuzz/Cargo.toml --bins -- -D warnings
+        run: cargo +nightly-2026-07-18 clippy --locked --manifest-path fuzz/Cargo.toml --bins -- -D warnings
       - name: Type-check fuzz targets
         working-directory: fuzz
         run: cargo +nightly-2026-07-18 fuzz check
@@ -198,10 +283,18 @@ jobs:
           cargo +nightly-2026-07-18 fuzz run media_session_sender -- -runs=512 -max_len=1024 -timeout=5
           cargo +nightly-2026-07-18 fuzz run export_retention_journal -- -runs=512 -max_len=1024 -timeout=5
           cargo +nightly-2026-07-18 fuzz run media_session_allocator -- -runs=512 -max_len=64 -timeout=5
+      - name: Upload fuzz failures
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: fuzz-failures
+          path: fuzz/artifacts/
+          retention-days: 14
 
   android:
     name: Android capture bootstrap
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Set up Java
@@ -222,3 +315,21 @@ jobs:
       - name: Build Android capture and discovery spikes
         working-directory: apps/android
         run: ./gradlew lintDebug testDebugUnitTest assembleDebug :app:assembleDebugAndroidTest :opus-spike:assembleDebugAndroidTest :pairing-protocol:lint :pairing-protocol:assemble :pairing-client:lint :pairing-client:testDebugUnitTest :discovery-spike:lintDebug :discovery-spike:assembleDebugAndroidTest :tls-provider-spike:assembleDebugAndroidTest --no-daemon
+      - name: Upload Android test and lint reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: android-reports
+          path: |
+            apps/android/*/build/reports/
+            apps/android/*/build/test-results/
+          retention-days: 14
+      - name: Upload Android lab component
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: android-lab-${{ github.sha }}
+          path: apps/android/opus-spike/build/outputs/apk/debug/opus-spike-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

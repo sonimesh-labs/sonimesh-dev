@@ -32,9 +32,16 @@ SELF_TEST_ONLY = frozenset(
 
 BUILD_COMMANDS = (
     "cargo fmt --all -- --check",
-    "cargo clippy --workspace --all-targets --all-features -- -D warnings",
-    "cargo test --workspace --all-targets --all-features",
-    "cargo run -p sonimesh-network-simulator",
+    "cargo clippy --locked --workspace --all-targets --all-features -- -D warnings",
+    "cargo test --locked --workspace --all-targets --all-features",
+    "cargo run --locked -p sonimesh-network-simulator",
+    "cargo +1.88.0 fmt --manifest-path apps/desktop-ui/src-tauri/Cargo.toml --all -- --check",
+    "cargo +1.88.0 fmt --manifest-path tools/paired-lab-control/Cargo.toml --all -- --check",
+    "cargo +1.88.0 clippy --manifest-path apps/desktop-ui/src-tauri/Cargo.toml --locked --all-targets -- -D warnings",
+    "cargo +1.88.0 test --manifest-path apps/desktop-ui/src-tauri/Cargo.toml --locked --all-targets",
+    "cargo +1.88.0 clippy --manifest-path tools/paired-lab-control/Cargo.toml --locked --all-targets --all-features -- -D warnings",
+    "cargo +1.88.0 test --manifest-path tools/paired-lab-control/Cargo.toml --locked --all-targets --all-features",
+    "./tools/build-windows-lab.ps1",
     "npm test",
     "npm run build",
 )
@@ -42,6 +49,8 @@ GRADLE_TASKS = (
     "lintDebug",
     "testDebugUnitTest",
     "assembleDebug",
+    ":app:assembleDebugAndroidTest",
+    ":opus-spike:assembleDebugAndroidTest",
     ":pairing-protocol:lint",
     ":pairing-protocol:assemble",
     ":pairing-client:lint",
@@ -297,7 +306,7 @@ class CiWiringTests(unittest.TestCase):
         self.assertTrue(ci_wiring_errors("jobs: [")[0].startswith("cannot inspect CI workflow:"))
 
     def test_cargo_building_without_running_tests_is_not_a_gate(self) -> None:
-        command = "cargo test --workspace --all-targets --all-features"
+        command = "cargo test --locked --workspace --all-targets --all-features"
         self.step["run"] = self.step["run"].replace(command, command + " --no-run")
         self.assertIn(f"CI is missing build command: {command}", self.errors())
 

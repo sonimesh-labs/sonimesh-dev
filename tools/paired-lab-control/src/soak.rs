@@ -848,7 +848,7 @@ fn emulator_soak_reports_playout_drift() {
     {
         let path = resolve_soak_report_path(path.trim());
         write_soak_report(&path, &report)
-            .unwrap_or_else(|error| panic!("failed to write soak report to {:?}: {error}", path));
+            .unwrap_or_else(|error| panic!("failed to write soak report to {path:?}: {error}"));
     }
     lab.stop();
 }
