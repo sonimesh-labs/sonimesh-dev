@@ -52,7 +52,7 @@ describe('receiver app', () => {
 
   it('stops a pending local-network invitation before enabling Bluetooth and releases Bluetooth before returning', async () => {
     snapshot.lab = waiting
-    const wrapper = mount(App)
+    const wrapper = mount(App, { attachTo: document.body })
     await flushPromises()
     const button = (label: string) => wrapper.findAll('button').find(item => item.text() === label)!
     await button('Bluetooth').trigger('click')
@@ -61,7 +61,9 @@ describe('receiver app', () => {
     expect(bridge.labStop).toHaveBeenCalledOnce()
     expect(bridge.bluetooth.sources).toHaveBeenCalledOnce()
     expect(wrapper.find('.connection-qr').exists()).toBe(false)
-    await wrapper.get('form.network-form').trigger('submit')
+    expect(button('Bluetooth').attributes('aria-pressed')).toBe('true')
+    expect(button('Local network').attributes('aria-pressed')).toBe('false')
+    await wrapper.get('form.bluetooth-source-form').trigger('submit')
     await flushPromises()
     expect(bridge.bluetooth.connect).toHaveBeenCalledExactlyOnceWith(4, 0)
     expect(wrapper.text()).toContain('connect to this computer in Bluetooth settings')
@@ -80,7 +82,22 @@ describe('receiver app', () => {
     await flushPromises()
     expect(bridge.bluetooth.disconnect).toHaveBeenCalledTimes(2)
     expect(wrapper.find('#bluetooth-title').exists()).toBe(false)
+    expect(button('Local network').attributes('aria-pressed')).toBe('true')
+    expect(document.activeElement).toBe(button('Local network').element)
     expect(bridge.labStart).not.toHaveBeenCalled()
+  })
+
+  it('offers paired-device recovery actions when no Bluetooth sources are found', async () => {
+    bridge.bluetooth.sources.mockResolvedValue({ generation: 5, names: [], ids: [] })
+    const wrapper = mount(App)
+    await flushPromises()
+    await wrapper.findAll('button').find(item => item.text() === 'Bluetooth')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('No paired Bluetooth sources found')
+    expect(wrapper.find('.bluetooth-source-form').exists()).toBe(false)
+    expect(wrapper.findAll('button').some(item => item.text() === 'Open Bluetooth settings')).toBe(true)
+    expect(wrapper.findAll('button').some(item => item.text() === 'Refresh Bluetooth sources')).toBe(true)
+    expect(bridge.bluetooth.connect).not.toHaveBeenCalled()
   })
 
   it('keeps Bluetooth unavailable until an active local-network session is stopped', async () => {

@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { BluetoothPlaybackState, BluetoothReceiver, BluetoothSources } from '../bridge-contract'
 import { t, userError } from '../i18n'
+import DeviceIcon from './DeviceIcon.vue'
 
 const { receiver } = defineProps<{ receiver: BluetoothReceiver }>()
 const emit = defineEmits<{ back: [] }>()
@@ -18,6 +19,13 @@ const status = computed(() => {
   if (phase.value === 'open') return 'Bluetooth connected. Play media on your phone and adjust the sound in Windows.'
   if (sources.value?.names.length === 0) return 'No paired Bluetooth sources found. Pair your phone in Windows, then refresh.'
   return ''
+})
+const phaseLabel = computed(() => {
+  if (busy.value && !sources.value && phase.value === 'idle') return t('Getting ready…')
+  if (phase.value === 'waiting') return t('Waiting for phone')
+  if (phase.value === 'open') return t('Connected Android phone')
+  if (statusError.value) return t('Something needs attention')
+  return sources.value?.names.length === 0 ? t('No paired Bluetooth sources found. Pair your phone in Windows, then refresh.') : t('Select a source')
 })
 let timer: ReturnType<typeof setTimeout> | undefined
 let revision = 0
@@ -83,7 +91,7 @@ function connect() {
 
 function disconnect(back = false) {
   return run(async () => {
-    await receiver.disconnect()
+    if (phase.value !== 'idle') await receiver.disconnect()
     phase.value = 'idle'
     statusError.value = false
     if (back) emit('back')
@@ -123,34 +131,76 @@ onBeforeUnmount(() => {
   clearTimeout(timer)
   window.removeEventListener('focus', onFocus)
 })
+
+defineExpose({ disconnectToLocal: () => disconnect(true) })
 </script>
 
 <template>
-  <section class="receiver-card" aria-labelledby="bluetooth-title" :aria-busy="busy">
-    <h1 id="bluetooth-title" ref="heading" tabindex="-1">{{ t('Bluetooth system playback') }}</h1>
-    <p>{{ t('Pair your phone in Windows Bluetooth settings. No phone app is needed.') }}</p>
-    <div class="network-actions">
-      <button type="button" class="text-button" :disabled="busy" @click="openSettings">{{ t('Open Bluetooth settings') }}</button>
-      <button type="button" class="text-button" :disabled="busy || phase !== 'idle'" @click="run(loadSources)">{{ t('Refresh Bluetooth sources') }}</button>
-    </div>
-    <p v-if="status" class="small-copy" role="status">{{ t(status) }}</p>
-    <p v-if="error" class="field-error" role="alert">{{ userError(error) }}</p>
-    <form v-if="phase === 'idle' && sources?.names.length" class="network-form" @submit.prevent="connect">
-      <label for="desktop-bluetooth-source">{{ t('Playback source') }}</label>
-      <select id="desktop-bluetooth-source" v-model="selected" :disabled="busy">
-        <option value="" disabled>{{ t('Select a source') }}</option>
-        <option v-for="(name, index) in sources.names" :key="index" :value="String(index)">{{ name }}</option>
-      </select>
-      <div class="network-actions">
-        <button type="submit" class="button primary" :disabled="busy || selected === ''">{{ t(busy ? 'Working...' : 'Connect or wait for phone') }}</button>
+  <section class="receiver-card bluetooth-card" aria-labelledby="bluetooth-title" :aria-busy="busy">
+    <header class="bluetooth-heading">
+      <span class="bluetooth-symbol"><DeviceIcon name="bluetooth" :size="20" /></span>
+      <div class="bluetooth-copy">
+        <h1 id="bluetooth-title" ref="heading" tabindex="-1">{{ t('Bluetooth system playback') }}</h1>
+        <p>{{ t('Pair your phone in Windows Bluetooth settings. No phone app is needed.') }}</p>
       </div>
-    </form>
-    <div v-if="phase !== 'idle'" class="help-actions">
-      <button v-if="phase === 'waiting'" type="button" class="button primary" :disabled="busy" @click="retry">{{ t('Retry Bluetooth connection') }}</button>
+    </header>
+
+    <div class="bluetooth-state" :class="`bluetooth-state-${phase}`" role="status" aria-live="polite">
+      <span class="bluetooth-state-dot" aria-hidden="true"></span>
+      <span>{{ phaseLabel }}</span>
+    </div>
+
+    <div v-if="busy && !sources && phase === 'idle' && !error" class="bluetooth-loading">
+      <span class="progress-ring small" aria-hidden="true"></span>{{ t('Getting ready…') }}
+    </div>
+
+    <template v-else-if="phase === 'idle' && sources?.names.length">
+      <form class="bluetooth-source-form" @submit.prevent="connect">
+        <label for="desktop-bluetooth-source">{{ t('Playback source') }}</label>
+        <select id="desktop-bluetooth-source" v-model="selected" :disabled="busy">
+          <option value="" disabled>{{ t('Select a source') }}</option>
+          <option v-for="(name, index) in sources.names" :key="sources.ids[index] || index" :value="String(index)">{{ name }}</option>
+        </select>
+        <button type="submit" class="button primary bluetooth-primary" :disabled="busy || selected === ''">
+          <span v-if="busy" class="progress-ring small" aria-hidden="true"></span>{{ t(busy ? 'Working...' : 'Connect or wait for phone') }}
+        </button>
+      </form>
+    </template>
+
+    <div v-else-if="phase === 'idle'" class="bluetooth-empty">
+      <p v-if="sources?.names.length === 0" class="small-copy">{{ t('No paired Bluetooth sources found. Pair your phone in Windows, then refresh.') }}</p>
+      <button type="button" class="button primary" :disabled="busy" @click="openSettings">{{ t('Open Bluetooth settings') }}</button>
+      <button type="button" class="text-button" :disabled="busy" :aria-busy="busy" @click="run(loadSources)">{{ t('Refresh Bluetooth sources') }}</button>
+    </div>
+
+    <div v-else-if="phase === 'waiting'" class="bluetooth-waiting">
+      <p>{{ t('On your phone, connect to this computer in Bluetooth settings. If it keeps waiting, retry here.') }}</p>
+      <div class="bluetooth-actions">
+        <button type="button" class="button primary" :disabled="busy" @click="retry">
+          <span v-if="busy" class="progress-ring small" aria-hidden="true"></span>{{ t(busy ? 'Working...' : 'Retry Bluetooth connection') }}
+        </button>
+        <button type="button" class="button secondary" :disabled="busy" @click="disconnect()">{{ t('Disconnect Bluetooth') }}</button>
+      </div>
+    </div>
+
+    <div v-else-if="phase === 'open'" class="bluetooth-connected">
+      <span class="bluetooth-connected-icon"><DeviceIcon name="headphones" :size="18" /></span>
+      <div>
+        <strong>{{ t('Connected Android phone') }}</strong>
+        <p>{{ t('Bluetooth connected. Play media on your phone and adjust the sound in Windows.') }}</p>
+      </div>
       <button type="button" class="button secondary" :disabled="busy" @click="disconnect()">{{ t('Disconnect Bluetooth') }}</button>
     </div>
-    <div class="network-actions">
-      <button type="button" class="text-button" :disabled="busy" @click="disconnect(true)">{{ t('Local network') }}</button>
+
+    <div v-if="error" class="bluetooth-error" role="alert">
+      <strong>{{ t('The last action did not complete') }}</strong>
+      <p>{{ userError(error) }}</p>
+    </div>
+    <p v-else-if="statusError" class="bluetooth-error" role="alert">{{ t(status) }}</p>
+
+    <div v-if="phase === 'idle' && sources?.names.length" class="bluetooth-utilities">
+      <button type="button" class="text-button" :disabled="busy" @click="openSettings">{{ t('Open Bluetooth settings') }}</button>
+      <button type="button" class="text-button" :disabled="busy" :aria-busy="busy" @click="run(loadSources)">{{ t('Refresh Bluetooth sources') }}</button>
     </div>
   </section>
 </template>

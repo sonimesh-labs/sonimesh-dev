@@ -3,7 +3,7 @@ import { languagePreference, languages, percent, setLanguage, t, userError } fro
 import BluetoothReceiver from './components/BluetoothReceiver.vue'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import QRCode from 'qrcode'
-import { Bluetooth as BluetoothIcon, Check as CheckIcon, CircleAlert, CircleCheck, Globe, Info, X } from '@lucide/vue'
+import { Check as CheckIcon, CircleAlert, CircleCheck, Globe, Info, X } from '@lucide/vue'
 import DeviceIcon from './components/DeviceIcon.vue'
 import { useDesktopState } from './useDesktopState'
 import { invitationPayload, receiverState } from './receiver-state'
@@ -33,6 +33,8 @@ const switchingBluetooth = ref(false)
 const languageOpen = ref(false)
 const helpButton = ref<HTMLButtonElement | null>(null)
 const languageButton = ref<HTMLButtonElement | null>(null)
+const localNetworkButton = ref<HTMLButtonElement | null>(null)
+const bluetoothView = ref<InstanceType<typeof BluetoothReceiver> | null>(null)
 const languageSettings = ref<HTMLElement | null>(null)
 const helpHeading = ref<HTMLElement | null>(null)
 const addressInput = ref<HTMLInputElement | null>(null)
@@ -249,7 +251,12 @@ async function openBluetooth() {
 async function closeBluetooth() {
   bluetoothOpen.value = false
   await nextTick()
-  connectionHeading.value?.focus()
+  localNetworkButton.value?.focus()
+}
+
+async function returnToLocalNetwork() {
+  if (!bluetoothOpen.value) return
+  await bluetoothView.value?.disconnectToLocal()
 }
 
 async function dismissNetwork() {
@@ -395,9 +402,14 @@ async function copyInvitation() {
         </div>
       </div>
       <div class="header-actions">
-        <button v-if="bluetooth && snapshot && snapshot.capabilities?.bluetooth !== false && !preview && !bluetoothOpen" class="toolbar-action" :disabled="working || labHostsBusy || lab.sessionActive" :aria-label="t('Bluetooth')" :title="t('Bluetooth')" @click="openBluetooth">
-          <BluetoothIcon :size="15" aria-hidden="true" /><span>{{ t('Bluetooth') }}</span>
-        </button>
+        <div v-if="bluetooth && snapshot && snapshot.capabilities?.bluetooth !== false && !preview" class="mode-switch">
+          <button ref="localNetworkButton" class="mode-option" :class="{ 'is-selected': !bluetoothOpen }" :aria-label="t('Local network')" :aria-pressed="!bluetoothOpen" :title="t('Local network')" @click="returnToLocalNetwork">
+            <DeviceIcon name="computer" :size="14" /><span>{{ t('Local network') }}</span>
+          </button>
+          <button class="mode-option" :class="{ 'is-selected': bluetoothOpen }" :disabled="!bluetoothOpen && (working || labHostsBusy || lab.sessionActive)" :aria-label="t('Bluetooth')" :aria-pressed="bluetoothOpen" :title="t('Bluetooth')" @click="bluetoothOpen ? returnToLocalNetwork() : openBluetooth()">
+            <DeviceIcon name="bluetooth" :size="14" /><span>{{ t('Bluetooth') }}</span>
+          </button>
+        </div>
         <div class="language-anchor">
           <button ref="languageButton" class="toolbar-action compact" :class="{ 'is-open': languageOpen }" :aria-expanded="languageOpen" aria-haspopup="menu" aria-controls="language-settings" :aria-label="t('Language')" :title="t('Language')" @click="toggleLanguage">
             <Globe :size="17" aria-hidden="true" />
@@ -415,7 +427,7 @@ async function copyInvitation() {
     <div class="receiver-scroll">
       <div class="receiver-stack">
         <div v-if="preview" class="preview-banner"><Info :size="15" aria-hidden="true" />{{ t("Interface preview · no audio is sent or played.") }}</div>
-        <BluetoothReceiver v-if="bluetooth && bluetoothOpen" :receiver="bluetooth" @back="closeBluetooth" />
+        <BluetoothReceiver v-if="bluetooth && bluetoothOpen" ref="bluetoothView" :receiver="bluetooth" @back="closeBluetooth" />
         <section v-else-if="!snapshot" class="receiver-card empty-state">
           <span v-if="!snapshotError" class="progress-ring" aria-hidden="true"></span>
           <h1 role="status">{{ t(snapshotError ? 'Could not open the receiver' : 'Getting ready…') }}</h1>
