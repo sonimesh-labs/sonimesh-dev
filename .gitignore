@@ -6,6 +6,7 @@
 /tools/tauri-output-prototype/gen/
 /apps/desktop-ui/src-tauri/target/
 /apps/desktop-ui/src-tauri/gen/
+/apps/desktop-ui/src-tauri/binaries/
 /.idea/
 /.vscode/
 *.iml
@@ -24,6 +25,7 @@ apps/android/notifications/
 build/
 node_modules/
 dist/
+/dist-artifacts/
 /apps/desktop-ui/reports/
 .playwright-cli/
 .playwright-mcp/

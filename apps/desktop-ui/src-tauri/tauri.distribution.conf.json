@@ -1,0 +1,21 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "active": true,
+    "category": "Music",
+    "shortDescription": "Experimental local phone audio receiver",
+    "longDescription": "SoniMesh controlled audio lab. Uses a public test identity and is intended only for controlled test networks.",
+    "externalBin": ["binaries/paired-audio-lab"],
+    "icon": ["icons/icon.ico", "icons/icon.png", "icons/icon.icns"],
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["English", "SimpChinese", "TradChinese", "Japanese", "Korean", "Spanish", "PortugueseBR"],
+        "displayLanguageSelector": false
+      }
+    },
+    "macOS": { "minimumSystemVersion": "12.0", "signingIdentity": "-" },
+    "linux": { "deb": { "depends": ["libasound2t64 | libasound2"] } }
+  }
+}
