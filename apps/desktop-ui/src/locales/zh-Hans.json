@@ -694,5 +694,9 @@
   "{rate} Hz · {channels} channels": "{rate} Hz · {channels} 声道",
   "{share} ({count} of {total})": "{share}（{count} / {total}）",
   "{state} · {health}": "{state} · {health}",
-  "{target} frames ({min}–{max})": "{target} 帧（{min}–{max}）"
+  "{target} frames ({min}–{max})": "{target} 帧（{min}–{max}）",
+  "Cancel": "取消",
+  "Close help": "关闭帮助",
+  "Close language settings": "关闭语言设置",
+  "Dismiss notification": "关闭通知"
 }

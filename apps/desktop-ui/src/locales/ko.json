@@ -694,5 +694,9 @@
   "{rate} Hz · {channels} channels": "{rate} Hz · {channels}채널",
   "{share} ({count} of {total})": "{share}({total} 중 {count})",
   "{state} · {health}": "{state} · {health}",
-  "{target} frames ({min}–{max})": "{target}프레임({min}–{max})"
+  "{target} frames ({min}–{max})": "{target}프레임({min}–{max})",
+  "Cancel": "취소",
+  "Close help": "도움말 닫기",
+  "Close language settings": "언어 설정 닫기",
+  "Dismiss notification": "알림 닫기"
 }

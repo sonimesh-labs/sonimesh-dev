@@ -137,6 +137,8 @@ describe('receiver app', () => {
     expect(document.activeElement).toBe(disconnect.element)
     expect(disconnect.attributes('disabled')).toBeUndefined()
     expect(wrapper.text()).toContain('The last action did not complete')
+    expect(wrapper.get('.toast-error').text()).toContain('The last action did not complete')
+    expect(wrapper.find('.connection-card').exists()).toBe(true)
   })
   it('prepares one real invitation with default audio settings and no experiment panels', async () => {
     const wrapper = mount(App)
@@ -242,7 +244,7 @@ describe('receiver app', () => {
     let finishDiscovery!: (hosts: string[]) => void
     bridge.labHosts.mockImplementationOnce(() => new Promise<string[]>(resolve => { finishDiscovery = resolve }))
     await wrapper.findAll('button').find(button => button.text() === 'Change network')!.trigger('click')
-    await wrapper.get('#connection-options').findAll('button').find(button => button.text() === 'Dismiss')!.trigger('click')
+    await wrapper.get('#connection-options').findAll('button').find(button => button.text() === 'Cancel')!.trigger('click')
     expect(wrapper.find('#connection-options').exists()).toBe(false)
     expect(wrapper.get('#receiver-output').attributes('disabled')).toBeDefined()
     expect(bridge.labStop).not.toHaveBeenCalled()
@@ -271,7 +273,7 @@ describe('receiver app', () => {
     await flushPromises()
     expect(bridge.labStop).not.toHaveBeenCalled()
     await wrapper.get('#connection-address').setValue('192.168.1.8')
-    await wrapper.get('#connection-options').findAll('button').find(button => button.text() === 'Dismiss')!.trigger('click')
+    await wrapper.get('#connection-options').findAll('button').find(button => button.text() === 'Cancel')!.trigger('click')
     await flushPromises()
     expect(wrapper.find('#connection-options').exists()).toBe(false)
     expect(wrapper.text()).toContain('Computer address: 192.168.1.5')
@@ -418,6 +420,16 @@ describe('receiver app', () => {
     expect(text.selectionStart).toBe(0)
     expect(text.selectionEnd).toBe(text.value.length)
   })
+  it('confirms a successful copy in a dismissable notification', async () => {
+    vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText: vi.fn().mockResolvedValue(undefined) } } }))
+    const wrapper = mount(App)
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'Copy invitation instead')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.toast-success').text()).toContain('Invitation copied.')
+    await wrapper.get('.toast-close').trigger('click')
+    expect(wrapper.find('.toast').exists()).toBe(false)
+  })
   it('ignores a clipboard result for an invitation that has been withdrawn', async () => {
     let finishCopy!: () => void
     vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText: vi.fn(() => new Promise<void>(resolve => { finishCopy = resolve })) } } }))
@@ -453,6 +465,14 @@ describe('receiver app', () => {
     expect(wrapper.find('#language-settings').exists()).toBe(false)
     expect(language.attributes('aria-expanded')).toBe('false')
     expect(document.activeElement).toBe(language.element)
+  })
+  it('closes language settings when pressing outside the popover', async () => {
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+    await wrapper.get('[aria-controls="language-settings"]').trigger('click')
+    expect(wrapper.find('#language-settings').exists()).toBe(true)
+    await wrapper.get('.connection-card').trigger('pointerdown')
+    expect(wrapper.find('#language-settings').exists()).toBe(false)
   })
   it('allows retrying output selection after an earlier failure', async () => {
     bridge.labHosts.mockResolvedValue([])

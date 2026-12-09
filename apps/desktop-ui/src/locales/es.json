@@ -694,5 +694,9 @@
   "{rate} Hz · {channels} channels": "{rate} Hz · {channels} canales",
   "{share} ({count} of {total})": "{share} ({count} de {total})",
   "{state} · {health}": "{state} · {health}",
-  "{target} frames ({min}–{max})": "{target} tramas ({min}–{max})"
+  "{target} frames ({min}–{max})": "{target} tramas ({min}–{max})",
+  "Cancel": "Cancelar",
+  "Close help": "Cerrar ayuda",
+  "Close language settings": "Cerrar ajustes de idioma",
+  "Dismiss notification": "Descartar notificación"
 }
