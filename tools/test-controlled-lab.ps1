@@ -12,7 +12,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 function Test-WindowsExecutable {
-    param([string] $File)
+    param([string] $File, [switch] $RequireGui)
     $bytes = [IO.File]::ReadAllBytes($File)
     if ($bytes.Length -lt 64 -or $bytes[0] -ne 0x4d -or $bytes[1] -ne 0x5a) {
         throw "Invalid Windows executable: $File"
@@ -28,7 +28,11 @@ function Test-WindowsExecutable {
     if (($characteristics -band 0x0002) -eq 0 -or ($characteristics -band 0x2000) -ne 0) {
         throw "Expected an executable image, not a DLL: $File"
     }
-    if ([BitConverter]::ToUInt16($bytes, $pe + 92) -ne 2) {
+    $subsystem = [BitConverter]::ToUInt16($bytes, $pe + 92)
+    if ($subsystem -notin @(2, 3)) {
+        throw "Expected a Windows GUI or console executable: $File"
+    }
+    if ($RequireGui -and $subsystem -ne 2) {
         throw "Expected the Windows GUI subsystem (no console window): $File"
     }
 }
@@ -58,9 +62,9 @@ function Test-LabPackage {
     if ($info.schemaVersion -ne 1 -or $info.commit -notmatch '^[0-9a-f]{40}$' -or $info.workingTreeDirty -isnot [bool] -or $info.distribution -ne 'controlled-lab') {
         throw 'Invalid package build information.'
     }
-    foreach ($name in @('sonimesh-desktop-shell.exe', 'paired-audio-lab.exe')) {
-        Test-WindowsExecutable (Join-Path $Directory $name)
-    }
+    Test-WindowsExecutable (Join-Path $Directory 'sonimesh-desktop-shell.exe') -RequireGui
+    # The shell launches the command-line listener with CREATE_NO_WINDOW.
+    Test-WindowsExecutable (Join-Path $Directory 'paired-audio-lab.exe')
     $apk = [IO.Compression.ZipFile]::OpenRead((Join-Path $Directory 'opus-spike-debug.apk'))
     try {
         foreach ($name in @('AndroidManifest.xml', 'classes.dex')) {
@@ -102,6 +106,10 @@ try {
     [BitConverter]::GetBytes([uint16]2).CopyTo($binary, 156)
     $executable = Join-Path $temporary 'fixture.exe'
     [IO.File]::WriteAllBytes($executable, $binary)
+    $listener = Join-Path $temporary 'listener.exe'
+    $binary[156] = 3
+    [IO.File]::WriteAllBytes($listener, $binary)
+    $binary[156] = 2
     $apkPath = Join-Path $temporary 'fixture.apk'
     $zip = [IO.Compression.ZipFile]::Open($apkPath, [IO.Compression.ZipArchiveMode]::Create)
     try {
@@ -112,18 +120,18 @@ try {
     } finally { $zip.Dispose() }
     $packageScript = Join-Path $PSScriptRoot 'package-controlled-lab.ps1'
     $output = Join-Path $temporary 'package'
-    & $packageScript -DesktopShell $executable -Listener $executable -AndroidApk $apkPath -OutputDirectory $output | Out-Null
+    & $packageScript -DesktopShell $executable -Listener $listener -AndroidApk $apkPath -OutputDirectory $output | Out-Null
     Test-LabPackage $output
-    Assert-Rejected { & $packageScript -DesktopShell $executable -Listener $executable -AndroidApk $apkPath -OutputDirectory $output } 'Package output already exists.'
+    Assert-Rejected { & $packageScript -DesktopShell $executable -Listener $listener -AndroidApk $apkPath -OutputDirectory $output } 'Package output already exists.'
 
     $invalidApk = Join-Path $temporary 'empty.apk'
     $zip = [IO.Compression.ZipFile]::Open($invalidApk, [IO.Compression.ZipArchiveMode]::Create)
     $zip.Dispose()
     $retryOutput = Join-Path $temporary 'retry'
-    Assert-Rejected { & $packageScript -DesktopShell $executable -Listener $executable -AndroidApk $invalidApk -OutputDirectory $retryOutput } 'APK is missing AndroidManifest.xml.'
+    Assert-Rejected { & $packageScript -DesktopShell $executable -Listener $listener -AndroidApk $invalidApk -OutputDirectory $retryOutput } 'APK is missing AndroidManifest.xml.'
     if (Test-Path -LiteralPath $retryOutput) { throw 'Failed package left a final output directory.' }
     if (@(Get-ChildItem -LiteralPath $temporary -Filter '*.staging-*').Count -ne 0) { throw 'Failed package left staging files.' }
-    & $packageScript -DesktopShell $executable -Listener $executable -AndroidApk $apkPath -OutputDirectory ($retryOutput + [IO.Path]::DirectorySeparatorChar) | Out-Null
+    & $packageScript -DesktopShell $executable -Listener $listener -AndroidApk $apkPath -OutputDirectory ($retryOutput + [IO.Path]::DirectorySeparatorChar) | Out-Null
     Test-LabPackage $retryOutput
 
     $original = [IO.File]::ReadAllBytes((Join-Path $output 'README.txt'))
@@ -144,7 +152,11 @@ try {
 
     $binary[156] = 3
     [IO.File]::WriteAllBytes($executable, $binary)
-    Assert-Rejected { Test-WindowsExecutable $executable } 'Expected the Windows GUI subsystem*'
+    Test-WindowsExecutable $executable
+    Assert-Rejected { Test-WindowsExecutable $executable -RequireGui } 'Expected the Windows GUI subsystem*'
+    $binary[156] = 1
+    [IO.File]::WriteAllBytes($executable, $binary)
+    Assert-Rejected { Test-WindowsExecutable $executable } 'Expected a Windows GUI or console executable*'
     $binary[156] = 2
     $binary[87] = 0x20
     [IO.File]::WriteAllBytes($executable, $binary)
@@ -156,7 +168,7 @@ try {
     [IO.File]::WriteAllBytes($executable, [byte[]]@(0x4d, 0x5a))
     Assert-Rejected { Test-WindowsExecutable $executable } 'Invalid Windows executable*'
     Test-LabPackage $output
-    Write-Host 'Controlled lab package self-tests: 11 passed'
+    Write-Host 'Controlled lab package self-tests: 13 passed'
 } finally {
     Remove-Item -LiteralPath $temporary -Recurse -Force
 }

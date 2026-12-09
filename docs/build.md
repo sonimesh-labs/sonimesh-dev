@@ -113,9 +113,11 @@ Verify an extracted package from the repository with:
 ```
 
 Both local builds and CI use the same packaging and verification scripts. They
-check the complete file set, hashes, Windows x64 GUI executable headers, and APK
-contents without opening apps or accessing audio devices. The packaging scripts'
-regressions run with `./tools/test-controlled-lab.ps1 -SelfTest` in CI.
+check the complete file set, hashes, Windows x64 executable headers, the desktop
+shell's GUI subsystem, and APK contents without opening apps or accessing audio
+devices. The listener is a command-line executable that the shell starts without
+a console window. The packaging scripts' regressions run with
+`./tools/test-controlled-lab.ps1 -SelfTest` in CI.
 
 The Windows executables are unsigned and Android uses a debug signing key. A key
 may differ between CI runs; if Android rejects an update, uninstall the previous
