@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { t, percent, userError } from './i18n'
+import { languagePreference, languages, percent, setLanguage, t, userError } from './i18n'
 import BluetoothReceiver from './components/BluetoothReceiver.vue'
-import LanguagePicker from './components/LanguagePicker.vue'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import QRCode from 'qrcode'
-import { Bluetooth as BluetoothIcon, CircleAlert, CircleCheck, Globe, Info, X } from '@lucide/vue'
+import { Bluetooth as BluetoothIcon, Check as CheckIcon, CircleAlert, CircleCheck, Globe, Info, X } from '@lucide/vue'
 import DeviceIcon from './components/DeviceIcon.vue'
 import { useDesktopState } from './useDesktopState'
 import { invitationPayload, receiverState } from './receiver-state'
@@ -52,6 +51,12 @@ const toasts = ref<Toast[]>([])
 const MAX_TOASTS = 3
 let toastSequence = 0
 let disposed = false
+
+const languageItems = computed(() => [
+  { value: 'system', label: t('Follow system language') },
+  ...Object.entries(languages).map(([value, label]) => ({ value, label })),
+])
+const languageFocusIndex = ref(0)
 
 function dismissToast(id: number) {
   const index = toasts.value.findIndex(toast => toast.id === id)
@@ -153,6 +158,7 @@ watch(() => lab.value.sessionActive, active => {
     if (connectionOptions.value) host.value = invitationHost.value
     connectionOptions.value = false
     help.value = false
+    languageOpen.value = false
   }
 })
 
@@ -180,11 +186,38 @@ async function toggleHelp() {
 }
 
 async function toggleLanguage() {
-  languageOpen.value = !languageOpen.value
-  if (languageOpen.value) {
-    await nextTick()
-    languageSettings.value?.querySelector('select')?.focus()
-  }
+  if (languageOpen.value) { closeLanguage(); return }
+  languageOpen.value = true
+  const selected = languageItems.value.findIndex(item => item.value === languagePreference.value)
+  languageFocusIndex.value = Math.max(selected, 0)
+  await nextTick()
+  menuItems()[languageFocusIndex.value]?.focus()
+}
+
+function chooseLanguage(value: string) {
+  setLanguage(value)
+  closeLanguage()
+}
+
+function menuItems(): HTMLElement[] {
+  return Array.from(languageSettings.value?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? [])
+}
+
+function focusLanguageItem(index: number) {
+  const items = menuItems()
+  if (!items.length) return
+  const bounded = (index + items.length) % items.length
+  languageFocusIndex.value = bounded
+  items[bounded]?.focus()
+}
+
+function onLanguageKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') { event.preventDefault(); closeLanguage(); return }
+  if (event.key === 'Tab') { languageOpen.value = false; languageButton.value?.focus(); return }
+  if (event.key === 'ArrowDown') { event.preventDefault(); focusLanguageItem(languageFocusIndex.value + 1); return }
+  if (event.key === 'ArrowUp') { event.preventDefault(); focusLanguageItem(languageFocusIndex.value - 1); return }
+  if (event.key === 'Home') { event.preventDefault(); focusLanguageItem(0); return }
+  if (event.key === 'End') { event.preventDefault(); focusLanguageItem(languageItems.value.length - 1) }
 }
 
 function closeHelp() { help.value = false; helpButton.value?.focus() }
@@ -353,8 +386,8 @@ async function copyInvitation() {
 
 <template>
   <main class="receiver-shell">
-    <header class="app-toolbar">
-      <div class="receiver-brand">
+    <header class="app-toolbar" data-tauri-drag-region>
+      <div class="receiver-brand" data-tauri-drag-region>
         <span class="brand-symbol"><DeviceIcon name="headphones" :size="19" /></span>
         <div class="brand-copy">
           <strong>SoniMesh</strong>
@@ -366,24 +399,22 @@ async function copyInvitation() {
           <BluetoothIcon :size="15" aria-hidden="true" /><span>{{ t('Bluetooth') }}</span>
         </button>
         <div class="language-anchor">
-          <button ref="languageButton" class="toolbar-action compact" :class="{ 'is-open': languageOpen }" :aria-expanded="languageOpen" aria-controls="language-settings" :aria-label="t('Language')" :title="t('Language')" @click="toggleLanguage">
+          <button ref="languageButton" class="toolbar-action compact" :class="{ 'is-open': languageOpen }" :aria-expanded="languageOpen" aria-haspopup="menu" aria-controls="language-settings" :aria-label="t('Language')" :title="t('Language')" @click="toggleLanguage">
             <Globe :size="17" aria-hidden="true" />
           </button>
-          <section v-if="languageOpen" id="language-settings" ref="languageSettings" class="toolbar-popover" role="dialog" aria-modal="false" :aria-label="t('Language')" @keydown.esc.stop.prevent="closeLanguage">
-            <div class="popover-heading">
-              <strong>{{ t('Language') }}</strong>
-              <button class="icon-button" :aria-label="t('Close language settings')" :title="t('Close language settings')" @click="closeLanguage"><X :size="15" aria-hidden="true" /></button>
-            </div>
-            <LanguagePicker hide-label />
-          </section>
+          <div v-if="languageOpen" id="language-settings" ref="languageSettings" class="app-menu" role="menu" :aria-label="t('Language')" @keydown="onLanguageKeydown">
+            <button v-for="(item, index) in languageItems" :key="item.value" class="menu-item" type="button" role="menuitemradio" :aria-checked="languagePreference === item.value" :tabindex="languageFocusIndex === index ? 0 : -1" @focus="languageFocusIndex = index" @click="chooseLanguage(item.value)">
+              <span>{{ item.label }}</span>
+              <CheckIcon v-if="languagePreference === item.value" :size="15" aria-hidden="true" />
+            </button>
+          </div>
         </div>
       </div>
     </header>
 
-    <div v-if="preview" class="preview-banner"><Info :size="15" aria-hidden="true" />{{ t("Interface preview · no audio is sent or played.") }}</div>
-
-    <div class="receiver-workspace">
-      <div class="receiver-primary">
+    <div class="receiver-scroll">
+      <div class="receiver-stack">
+        <div v-if="preview" class="preview-banner"><Info :size="15" aria-hidden="true" />{{ t("Interface preview · no audio is sent or played.") }}</div>
         <BluetoothReceiver v-if="bluetooth && bluetoothOpen" :receiver="bluetooth" @back="closeBluetooth" />
         <section v-else-if="!snapshot" class="receiver-card empty-state">
           <span v-if="!snapshotError" class="progress-ring" aria-hidden="true"></span>
@@ -451,10 +482,7 @@ async function copyInvitation() {
             <button v-if="lab.running" class="text-button disconnect" :disabled="working" @click="disconnect">{{ t(lab.sessionActive ? 'Disconnect phone' : 'Stop waiting') }}</button>
           </section>
         </template>
-      </div>
-
-      <aside v-if="snapshot && !bluetoothOpen" class="receiver-aside">
-        <section class="receiver-card output-card" aria-labelledby="output-title">
+        <section v-if="snapshot && !bluetoothOpen" class="receiver-card output-card" aria-labelledby="output-title">
           <div class="output-row"><span class="output-symbol"><DeviceIcon name="headphones" :size="18" /></span><div><h2 id="output-title">{{ t("Audio output") }}</h2><p class="actual-output">{{ actualOutput }}</p></div></div>
           <label class="sr-only" for="receiver-output">{{ t("Audio output") }}</label>
           <select id="receiver-output" :value="outputValue" :disabled="working || labHostsBusy || (choosingNetwork && lab.running) || Boolean(snapshotError) || lab.outputSwitch?.status === 'pending'" @change="changeOutput">
@@ -477,12 +505,12 @@ async function copyInvitation() {
           </div>
         </section>
 
-        <details v-if="preview" class="receiver-card preview-controls">
+        <details v-if="preview && snapshot && !bluetoothOpen" class="receiver-card preview-controls">
           <summary>{{ t("Preview states") }}</summary>
           <label for="preview-state">{{ t("Screen state") }}</label>
           <select id="preview-state" v-model="previewState"><option value="waiting">{{ t("Waiting for phone") }}</option><option value="receiving">{{ t("Receiving") }}</option><option value="interrupted">{{ t("Interrupted") }}</option><option value="output">{{ t("Output unavailable") }}</option><option value="stopped">{{ t("Stopped") }}</option></select>
         </details>
-      </aside>
+      </div>
     </div>
 
     <footer v-if="snapshot && !bluetoothOpen" class="receiver-footer">

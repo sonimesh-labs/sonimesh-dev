@@ -14,8 +14,9 @@ vi.mock('./bridge', async importOriginal => ({
 }))
 import { PreviewDesktopBridge } from './bridge'
 import App from './App.vue'
+import { setLanguage } from './i18n'
 enableAutoUnmount(afterEach)
-afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren() })
+afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); setLanguage('system') })
 
 let snapshot: DesktopSnapshot
 const stopped: LabSnapshot = { running: false, status: 'Stopped', invitation: null }
@@ -452,19 +453,36 @@ describe('receiver app', () => {
     expect(wrapper.find('#connection-help').exists()).toBe(false)
     expect(document.activeElement).toBe(helpButton.element)
   })
-  it('focuses the language choice on opening and returns to its button on Escape', async () => {
+  it('opens the language menu directly from its toolbar button', async () => {
     const wrapper = mount(App, { attachTo: document.body })
     await flushPromises()
     const language = wrapper.get<HTMLButtonElement>('[aria-controls="language-settings"]')
     language.element.focus()
     await language.trigger('click')
-    const select = wrapper.get('#language-settings select')
-    expect(document.activeElement).toBe(select.element)
+    const menu = wrapper.get('#language-settings')
+    expect(menu.attributes('role')).toBe('menu')
+    expect(menu.findAll('[role=menuitemradio]')).toHaveLength(8)
+    const checked = menu.get('[aria-checked="true"]')
+    expect(checked.text()).toBe('Follow system language')
+    expect(document.activeElement).toBe(checked.element)
     expect(language.attributes('aria-expanded')).toBe('true')
-    await select.trigger('keydown', { key: 'Escape' })
+    await checked.trigger('keydown', { key: 'Escape' })
     expect(wrapper.find('#language-settings').exists()).toBe(false)
     expect(language.attributes('aria-expanded')).toBe('false')
     expect(document.activeElement).toBe(language.element)
+  })
+  it('selects a language from the menu without an extra dialog step', async () => {
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+    const language = wrapper.get<HTMLButtonElement>('[aria-controls="language-settings"]')
+    await language.trigger('click')
+    const japanese = wrapper.findAll('#language-settings [role=menuitemradio]').find(item => item.text() === '日本語')!
+    await japanese.trigger('click')
+    expect(wrapper.find('#language-settings').exists()).toBe(false)
+    expect(document.activeElement).toBe(language.element)
+    expect(document.documentElement.lang).toBe('ja')
+    await language.trigger('click')
+    expect(wrapper.findAll('#language-settings [role=menuitemradio]').find(item => item.text() === '日本語')!.attributes('aria-checked')).toBe('true')
   })
   it('closes language settings when pressing outside the popover', async () => {
     const wrapper = mount(App, { attachTo: document.body })

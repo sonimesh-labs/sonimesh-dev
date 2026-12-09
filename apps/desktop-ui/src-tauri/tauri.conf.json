@@ -11,9 +11,9 @@
     "windows": [
       {
         "title": "SoniMesh",
-        "width": 900,
-        "height": 680,
-        "minWidth": 520,
+        "width": 460,
+        "height": 720,
+        "minWidth": 380,
         "minHeight": 560,
         "center": true
       }
