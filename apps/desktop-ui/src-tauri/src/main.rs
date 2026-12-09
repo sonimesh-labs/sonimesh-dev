@@ -456,7 +456,15 @@ fn desktop_lab_hosts() -> Result<Vec<String>, String> {
     }
     #[cfg(not(windows))]
     {
-        Err("Desktop address listing is available on Windows only.".into())
+        let interfaces =
+            if_addrs::get_if_addrs().map_err(|_| "Could not list desktop addresses.".to_owned())?;
+        let addresses = interfaces
+            .into_iter()
+            .filter_map(|interface| match interface.ip() {
+                std::net::IpAddr::V4(address) => Some(address),
+                std::net::IpAddr::V6(_) => None,
+            });
+        Ok(usable_lab_addresses(addresses))
     }
 }
 

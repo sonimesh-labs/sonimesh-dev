@@ -11,7 +11,7 @@ use crate::{
     RenderSource, SampleFormat,
 };
 
-/// Optional CPAL/WASAPI output adapter for Windows feasibility measurements.
+/// Optional CPAL output adapter using the operating system's default host.
 ///
 /// Construction and all lifecycle methods belong to the control domain. The
 /// callback owns its render source and only touches preallocated memory and atoms.
@@ -61,7 +61,7 @@ impl CpalOutput {
             .collect()
     }
 
-    /// Probes the endpoint currently selected by the Windows default role.
+    /// Probes the endpoint currently selected as the system default.
     ///
     /// # Errors
     ///

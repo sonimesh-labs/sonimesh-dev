@@ -14,8 +14,12 @@ const OUTPUT_DRAIN_LIMIT: usize = 2048;
 const CONTROL_PORT_IN_USE: &str = "Listener exited: control TCP port is already in use. Choose another control port and start again.";
 const MEDIA_PORT_IN_USE: &str = "Listener exited: receiver UDP port is already in use. Choose another receiver UDP port and start again.";
 
+fn listener_filename() -> String {
+    format!("paired-audio-lab{}", std::env::consts::EXE_SUFFIX)
+}
+
 fn listener_path(probe_executable: &Path, debug_fallback: Option<&Path>) -> PathBuf {
-    let adjacent = probe_executable.with_file_name("paired-audio-lab.exe");
+    let adjacent = probe_executable.with_file_name(listener_filename());
     if adjacent.is_file() {
         adjacent
     } else {
@@ -199,8 +203,9 @@ impl Lab {
         if host.is_unspecified() || host.is_multicast() || host.is_broadcast() {
             return Err("Enter a unicast IPv4 address.".into());
         }
-        let fallback =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/paired-audio-lab.exe");
+        let fallback = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/debug")
+            .join(listener_filename());
         let probe_executable =
             std::env::current_exe().map_err(|_| "Could not locate the output probe executable.")?;
         let executable = listener_path(
@@ -908,7 +913,7 @@ mod tests {
         ));
         std::fs::create_dir_all(&directory).unwrap();
         let probe = directory.join("output-probe.exe");
-        let adjacent = directory.join("paired-audio-lab.exe");
+        let adjacent = directory.join(listener_filename());
         let fallback = directory.join("debug-listener.exe");
         assert_eq!(listener_path(&probe, Some(&fallback)), fallback);
         assert_eq!(listener_path(&probe, None), adjacent);

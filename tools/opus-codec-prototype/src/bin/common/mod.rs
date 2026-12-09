@@ -29,7 +29,7 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Mode, &'stat
     Ok(mode)
 }
 
-#[cfg(all(windows, feature = "playback"))]
+#[cfg(feature = "playback")]
 pub fn prepare_output(
     select_output: bool,
 ) -> Result<
@@ -40,7 +40,7 @@ pub fn prepare_output(
     Ok((output, selection))
 }
 
-#[cfg(all(windows, feature = "playback"))]
+#[cfg(feature = "playback")]
 pub fn prepare_output_with_default_choice(
     select_output: bool,
 ) -> Result<
@@ -95,7 +95,7 @@ pub fn prepare_output_with_default_choice(
     Ok((output, selection, follow_default))
 }
 
-#[cfg(any(test, all(windows, feature = "playback")))]
+#[cfg(any(test, feature = "playback"))]
 fn parse_choice(input: &str, count: usize) -> Result<usize, &'static str> {
     let value = input.trim();
     let index = if value.is_empty() {

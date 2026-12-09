@@ -1,11 +1,11 @@
 //! Paired Android-to-desktop UDP audio lab.
 //! The fixed ID and secret are public test data, never product credentials.
-#[cfg(all(windows, feature = "playback"))]
+#[cfg(feature = "playback")]
 #[allow(dead_code)]
 mod common;
-#[cfg(any(test, all(windows, feature = "playback")))]
+#[cfg(any(test, feature = "playback"))]
 mod default_output_probe;
-#[cfg(any(test, all(windows, feature = "playback")))]
+#[cfg(any(test, feature = "playback"))]
 mod lab_control;
 mod lab_decoder;
 mod lab_probe;
@@ -1047,10 +1047,10 @@ impl FrameDecoder for ObservedDecoder {
     }
 }
 
-#[cfg(all(windows, feature = "playback"))]
+#[cfg(feature = "playback")]
 struct Playback(Option<PlaybackState>);
 
-#[cfg(all(windows, feature = "playback"))]
+#[cfg(feature = "playback")]
 struct PlaybackState {
     controller: sonimesh_app::ReceiverOutputController<sonimesh_platform::CpalOutput, SAMPLES>,
     selection: sonimesh_app::OutputSelection,
@@ -1064,7 +1064,7 @@ struct PlaybackState {
     pending_switch: Option<lab_control::OutputRequest>,
 }
 
-#[cfg(all(windows, feature = "playback"))]
+#[cfg(feature = "playback")]
 impl PlaybackState {
     fn cancel_switch(&mut self) {
         self.active_session.store(0, Ordering::Release);
@@ -1080,10 +1080,10 @@ impl PlaybackState {
     }
 }
 
-#[cfg(not(all(windows, feature = "playback")))]
+#[cfg(not(feature = "playback"))]
 struct Playback;
 
-#[cfg(all(windows, feature = "playback"))]
+#[cfg(feature = "playback")]
 fn current_output_selection(
     output: &sonimesh_platform::CpalOutput,
     device: Option<&sonimesh_platform::OutputDeviceId>,
@@ -1103,14 +1103,14 @@ fn current_output_selection(
 }
 
 #[cfg_attr(
-    not(all(windows, feature = "playback")),
+    not(feature = "playback"),
     allow(clippy::unused_self, clippy::unnecessary_wraps)
 )]
 impl Playback {
     fn start_controls(&self, startup_buffer_ms: &Arc<AtomicU64>) -> LabResult<()> {
-        #[cfg(not(all(windows, feature = "playback")))]
+        #[cfg(not(feature = "playback"))]
         let _ = startup_buffer_ms;
-        #[cfg(all(windows, feature = "playback"))]
+        #[cfg(feature = "playback")]
         if let Some(state) = &self.0 {
             lab_control::start_console_control_with_output(
                 state.controller.gain_handle(),
@@ -1120,11 +1120,11 @@ impl Playback {
             );
             return Ok(());
         }
-        Err("console control requires Windows playback".into())
+        Err("console control requires active playback".into())
     }
 
     fn abort(&mut self) {
-        #[cfg(all(windows, feature = "playback"))]
+        #[cfg(feature = "playback")]
         if let Some(state) = &mut self.0 {
             state.cancel_switch();
             state.controller.stop();
@@ -1132,7 +1132,7 @@ impl Playback {
     }
 
     fn prepare(options: &Options) -> LabResult<Self> {
-        #[cfg(all(windows, feature = "playback"))]
+        #[cfg(feature = "playback")]
         {
             if options.play {
                 let (output, selection, follow_default) =
@@ -1210,17 +1210,17 @@ impl Playback {
             }
             Ok(Self(None))
         }
-        #[cfg(not(all(windows, feature = "playback")))]
+        #[cfg(not(feature = "playback"))]
         {
             if options.play {
-                return Err("--play requires Windows and the playback feature".into());
+                return Err("--play requires the playback feature".into());
             }
             Ok(Self)
         }
     }
 
     fn start(&mut self, receiver: &mut Receiver) -> LabResult<bool> {
-        #[cfg(all(windows, feature = "playback"))]
+        #[cfg(feature = "playback")]
         if let Some(PlaybackState {
             controller,
             selection,
@@ -1254,7 +1254,7 @@ impl Playback {
 
     #[allow(clippy::too_many_lines)] // Coordinates requests and recovery for one lab output.
     fn monitor(&mut self, receiver: &mut Receiver, retry_at: &mut Option<Instant>) -> bool {
-        #[cfg(all(windows, feature = "playback"))]
+        #[cfg(feature = "playback")]
         if let Some(PlaybackState {
             controller,
             selection,
@@ -1364,7 +1364,7 @@ impl Playback {
     }
 
     fn stop(&mut self) -> LabResult<()> {
-        #[cfg(all(windows, feature = "playback"))]
+        #[cfg(feature = "playback")]
         if let Some(state) = &mut self.0 {
             state.cancel_switch();
             let status = state.controller.output().status();
@@ -1386,7 +1386,7 @@ impl Playback {
     }
 }
 
-#[cfg(any(test, all(windows, feature = "playback")))]
+#[cfg(any(test, feature = "playback"))]
 fn switch_output<O: sonimesh_platform::AudioOutput>(
     output: &mut sonimesh_app::ReceiverOutputController<O, SAMPLES>,
     receiver: &mut Receiver,
@@ -1410,7 +1410,7 @@ fn switch_output<O: sonimesh_platform::AudioOutput>(
     ("recovering", true)
 }
 
-#[cfg(any(test, all(windows, feature = "playback")))]
+#[cfg(any(test, feature = "playback"))]
 fn maintain_output<O: sonimesh_platform::AudioOutput>(
     output: &mut sonimesh_app::ReceiverOutputController<O, SAMPLES>,
     receiver: &mut Receiver,
@@ -1445,7 +1445,7 @@ fn maintain_output<O: sonimesh_platform::AudioOutput>(
     retry_at.is_some()
 }
 
-#[cfg(any(test, all(windows, feature = "playback")))]
+#[cfg(any(test, feature = "playback"))]
 fn follow_default_output<O: sonimesh_platform::AudioOutput>(
     output: &mut sonimesh_app::ReceiverOutputController<O, SAMPLES>,
     receiver: &mut Receiver,
@@ -2163,9 +2163,9 @@ mod tests {
         }
     }
 
-    #[cfg(all(windows, feature = "playback"))]
+    #[cfg(feature = "playback")]
     #[test]
-    #[ignore = "requires a Windows default output device"]
+    #[ignore = "requires a default output device"]
     fn background_probe_resolves_real_default_output() {
         let mut worker = default_output_probe::DefaultOutputProbe::new(None, |target| {
             current_output_selection(&sonimesh_platform::CpalOutput::new(), target)
