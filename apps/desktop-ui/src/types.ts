@@ -161,6 +161,7 @@ export interface DesktopSnapshot {
     streamControls: boolean
     diagnostics: boolean
     outputTest?: boolean
+    bluetooth?: boolean
     lab?: boolean
   }
   lab?: LabSnapshot

@@ -40,6 +40,15 @@ beforeEach(async () => {
 })
 
 describe('receiver app', () => {
+  it('hides Bluetooth when the native platform does not support it', async () => {
+    snapshot.capabilities!.bluetooth = false
+    const wrapper = mount(App)
+    await flushPromises()
+    expect(wrapper.findAll('button').some(button => button.text() === 'Bluetooth')).toBe(false)
+    expect(bridge.bluetooth.sources).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('Ready for your phone')
+  })
+
   it('stops a pending local-network invitation before enabling Bluetooth and releases Bluetooth before returning', async () => {
     snapshot.lab = waiting
     const wrapper = mount(App)

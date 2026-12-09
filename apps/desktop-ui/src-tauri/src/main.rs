@@ -117,6 +117,7 @@ struct DesktopCapabilities {
     diagnostics: bool,
     output_test: bool,
     lab: bool,
+    bluetooth: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -237,6 +238,7 @@ impl DesktopSnapshot {
                 diagnostics: false,
                 output_test: true,
                 lab: true,
+                bluetooth: cfg!(windows),
             },
             preview_adapter: false,
             lab,
@@ -1031,6 +1033,7 @@ mod tests {
             diagnostics: false,
             output_test: true,
             lab: true,
+            bluetooth: cfg!(windows),
         };
         let encoded = serde_json::to_value(capabilities).unwrap();
 
@@ -1040,6 +1043,7 @@ mod tests {
         assert_eq!(encoded["diagnostics"], false);
         assert_eq!(encoded["outputTest"], true);
         assert_eq!(encoded["lab"], true);
+        assert_eq!(encoded["bluetooth"], cfg!(windows));
     }
 
     #[test]
@@ -1104,6 +1108,7 @@ mod tests {
                 diagnostics: false,
                 output_test: true,
                 lab: true,
+                bluetooth: cfg!(windows),
             },
             preview_adapter: false,
             lab: LabSnapshot::default(),

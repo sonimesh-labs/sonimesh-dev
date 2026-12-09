@@ -69,7 +69,7 @@ const outputValue = computed(() => {
 const actualOutput = computed(() => {
   const id = outputValue.value
   const devices = snapshot.value?.outputDevices ?? []
-  if (lab.value.running && !id) return t('Following Windows default output')
+  if (lab.value.running && !id) return t('Following system default output')
   return devices.find(device => device.id === (lab.value.running ? id : snapshot.value?.selectedOutputId))?.label
     ?? t(id ? 'Selected output unavailable' : 'No output connected')
 })
@@ -278,7 +278,7 @@ async function copyInvitation() {
       <div class="receiver-brand"><span class="brand-symbol"><DeviceIcon name="headphones" :size="21" /></span><strong>SoniMesh</strong></div>
       <div class="header-actions">
         <span class="build-label">{{ t(preview ? 'Interface preview' : 'Experimental') }}</span>
-        <button v-if="bluetooth && !preview && !bluetoothOpen" class="text-button" :disabled="working || labHostsBusy || lab.sessionActive" @click="openBluetooth">{{ t('Bluetooth') }}</button>
+        <button v-if="bluetooth && snapshot && snapshot.capabilities?.bluetooth !== false && !preview && !bluetoothOpen" class="text-button" :disabled="working || labHostsBusy || lab.sessionActive" @click="openBluetooth">{{ t('Bluetooth') }}</button>
         <button ref="languageButton" class="text-button" :aria-expanded="languageOpen" aria-controls="language-settings" @click="toggleLanguage">{{ t('Language') }}</button>
       </div>
     </header>
@@ -388,7 +388,7 @@ async function copyInvitation() {
       </footer>
       <section v-if="help" id="connection-help" class="receiver-card help-card" aria-labelledby="help-title" @keydown.esc.stop.prevent="closeHelp">
         <h2 id="help-title" ref="helpHeading" tabindex="-1">{{ t("Let’s get your audio connected") }}</h2>
-        <ol><li>{{ t("Keep both devices on the same local network.") }}</li><li>{{ t("On your phone, allow sharing and play audio in an app that supports capture.") }}</li><li>{{ t("Check phone audio mute, the selected output, and Windows volume.") }}</li></ol>
+        <ol><li>{{ t("Keep both devices on the same local network.") }}</li><li>{{ t("On your phone, allow sharing and play audio in an app that supports capture.") }}</li><li>{{ t("Check phone audio mute, the selected output, and system volume.") }}</li></ol>
         <div class="help-actions">
           <button class="button secondary" :disabled="working || preview" @click="refreshOutputDevices">{{ t("Refresh outputs") }}</button>
           <button v-if="snapshot.capabilities?.outputTest" class="button secondary" :disabled="working || lab.running || !snapshot.selectedOutputId" @click="testOutput">{{ t("Test output") }}</button>
