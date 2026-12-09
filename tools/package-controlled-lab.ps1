@@ -34,6 +34,7 @@ if (-not $OutputDirectory) {
 }
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Package output already exists.' }
+$OutputDirectory = $OutputDirectory.TrimEnd([char[]]@([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar))
 $output = (New-Item -ItemType Directory -Path ($OutputDirectory + '.staging-' + [guid]::NewGuid().ToString()) -ErrorAction Stop).FullName
 try {
     foreach ($name in $sources.Keys) {

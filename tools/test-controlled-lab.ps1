@@ -123,7 +123,7 @@ try {
     Assert-Rejected { & $packageScript -DesktopShell $executable -Listener $executable -AndroidApk $invalidApk -OutputDirectory $retryOutput } 'APK is missing AndroidManifest.xml.'
     if (Test-Path -LiteralPath $retryOutput) { throw 'Failed package left a final output directory.' }
     if (@(Get-ChildItem -LiteralPath $temporary -Filter '*.staging-*').Count -ne 0) { throw 'Failed package left staging files.' }
-    & $packageScript -DesktopShell $executable -Listener $executable -AndroidApk $apkPath -OutputDirectory $retryOutput | Out-Null
+    & $packageScript -DesktopShell $executable -Listener $executable -AndroidApk $apkPath -OutputDirectory ($retryOutput + [IO.Path]::DirectorySeparatorChar) | Out-Null
     Test-LabPackage $retryOutput
 
     $original = [IO.File]::ReadAllBytes((Join-Path $output 'README.txt'))
