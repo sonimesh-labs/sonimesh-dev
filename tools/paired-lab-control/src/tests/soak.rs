@@ -646,7 +646,8 @@ fn soak_report_paths_are_relative_to_the_repository_root() {
             .join("../..")
             .join(".dev/report.md")
     );
-    let absolute = PathBuf::from(r"C:\reports\soak.md");
+    let absolute = Path::new(env!("CARGO_MANIFEST_DIR")).join("soak.md");
+    assert!(absolute.is_absolute());
     assert_eq!(
         resolve_soak_report_path(absolute.to_str().unwrap()),
         absolute
