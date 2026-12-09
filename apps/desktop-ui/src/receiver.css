@@ -277,6 +277,16 @@ select, input:not([type="range"]), textarea {
   background: var(--surface);
   font-size: 12.5px;
 }
+.receiver-shell select {
+  appearance: none;
+  padding-right: 30px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2363716c' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 12px;
+}
+.receiver-shell select option { color: var(--ink); background: var(--surface); }
+.receiver-shell select:focus-visible { border-color: var(--accent); outline-offset: 1px; }
 select:hover:not(:disabled), input:not([type="range"]):hover:not(:disabled), textarea:hover:not(:disabled) { border-color: var(--line-strong); }
 input[aria-invalid="true"] { border-color: var(--danger); }
 .network-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 1px 0; }
@@ -287,6 +297,7 @@ input[aria-invalid="true"] { border-color: var(--danger); }
 .small-copy { color: var(--muted); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
 
 .output-card { display: grid; gap: 8px; }
+.output-card select { min-height: 38px; font-size: 13px; }
 .output-row { display: flex; align-items: center; gap: 9px; }
 .output-symbol { width: 32px; height: 32px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 8px; color: var(--accent); background: var(--accent-soft); }
 .output-row h2 { font-size: 12.5px; font-weight: 650; }
@@ -448,6 +459,9 @@ input[type="range"] { width: 100%; min-width: 0; height: 26px; margin: 0; accent
     --blue: #77a9ff;
     --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25);
     --shadow-popover: 0 16px 40px rgba(0, 0, 0, 0.45);
+  }
+  .receiver-shell select {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2398aaa3' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   }
   .button.primary { color: #0b2a22; }
   .connection-qr { background: #ffffff; }
