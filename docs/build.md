@@ -61,3 +61,8 @@ checks, including protocol vectors, Rust lint/tests, Android checks, UI checks,
 and finite fuzz runs. [Fuzz instructions](../fuzz/README.md) cover targeted local
 runs. Hardware-dependent tests require explicit device access; a software check
 does not establish audible playback or physical latency.
+
+Before running `python tools/check_ci_wiring.py` locally, install its YAML parser
+with `python -m pip install -r tools/requirements-ci.txt`. The checker inspects
+commands in required workflow steps; comments, step names, and explicitly
+disabled or non-blocking steps do not satisfy a build gate.

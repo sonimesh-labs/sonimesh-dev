@@ -8,10 +8,12 @@ Hardware-bound tools run their self-tests without requiring connected devices.
 
 from __future__ import annotations
 
-import re
+import shlex
 import sys
 import unittest
 from pathlib import Path
+
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CI_PATH = REPO_ROOT / ".github" / "workflows" / "ci.yml"
@@ -55,31 +57,106 @@ def discover_tools() -> list[str]:
     return sorted(path.name for path in (REPO_ROOT / "tools").glob("*.py"))
 
 
+class WorkflowLoader(yaml.BaseLoader):
+    """Read Actions scalars as strings, retaining the YAML key 'on'."""
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict:
+        mapping: dict = {}
+        for key_node, value_node in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            if not isinstance(key, str) or key in mapping:
+                raise ValueError(f"duplicate or invalid workflow key: {key!r}")
+            mapping[key] = self.construct_object(value_node, deep=deep)
+        return mapping
+
+
+def required_step(value: dict) -> bool:
+    """Exclude explicitly disabled or non-blocking jobs and steps."""
+    condition = "".join(str(value.get("if", "")).split()).lower()
+    return condition not in {"false", "${{false}}"} and str(
+        value.get("continue-on-error", "false")
+    ).lower() == "false"
+
+
+def workflow_commands(ci_text: str) -> list[list[str]]:
+    """Read direct commands from required run steps, not names or comments.
+
+    This is a wiring check for the repository's explicit command steps, not a
+    shell interpreter or a replacement for a workflow syntax validator.
+    """
+    workflow = yaml.load(ci_text, Loader=WorkflowLoader)
+    if not isinstance(workflow, dict) or not isinstance(workflow.get("jobs"), dict):
+        raise ValueError("workflow must contain a jobs mapping")
+    commands: list[list[str]] = []
+    for job in workflow["jobs"].values():
+        if not isinstance(job, dict):
+            raise ValueError("workflow job must be a mapping")
+        if not required_step(job):
+            continue
+        for step in job.get("steps", []):
+            if not isinstance(step, dict):
+                raise ValueError("workflow step must be a mapping")
+            if not required_step(step):
+                continue
+            for line in step.get("run", "").splitlines():
+                tokens = shlex.split(line, comments=True)
+                if tokens:
+                    commands.append(tokens)
+    return commands
+
+
+def requested_gradle_tasks(command: list[str]) -> set[str]:
+    """Only count tasks that this Gradle invocation will actually execute."""
+    if command[0] not in {"./gradlew", "./gradlew.bat"} or any(
+        option in command for option in ("--dry-run", "-m", "--help", "-h", "--tasks", "--version", "-v")
+    ):
+        return set()
+    requested: set[str] = set()
+    excluded: set[str] = set()
+    arguments = iter(command[1:])
+    for argument in arguments:
+        if argument in {"-x", "--exclude-task"}:
+            excluded.add(next(arguments, ""))
+        elif argument.startswith("--exclude-task="):
+            excluded.add(argument.split("=", 1)[1])
+        elif not argument.startswith("-"):
+            requested.add(argument)
+    return {task for task in requested if task not in excluded and task.rsplit(":", 1)[-1] not in excluded}
+
+
 def ci_wiring_errors(ci_text: str) -> list[str]:
     """Returns missing checker modes, stale references, and missing build gates."""
-    ci_text = ci_text.replace("\r", "")
+    try:
+        commands = workflow_commands(ci_text)
+    except (yaml.YAMLError, ValueError, TypeError, AttributeError) as error:
+        return [f"cannot inspect CI workflow: {error}"]
     tools = frozenset(discover_tools())
-    referenced = set(re.findall(r"python\s+tools/([\w.]+)", ci_text))
+    referenced = {
+        command[1].removeprefix("tools/")
+        for command in commands
+        if len(command) >= 2 and command[0] == "python" and command[1].startswith("tools/")
+    }
     errors: list[str] = []
     stale = sorted(referenced - tools)
     if stale:
         errors.append("CI references tools that do not exist: " + ", ".join(stale))
     for name in sorted(tools):
-        if not re.search(rf"python\s+tools/{re.escape(name)}\s+--self-test", ci_text):
+        if ["python", f"tools/{name}", "--self-test"] not in commands:
             errors.append(f"CI does not run {name} --self-test")
-        if name not in SELF_TEST_ONLY and not re.search(
-            rf"python\s+tools/{re.escape(name)}\s*$", ci_text, re.MULTILINE
-        ):
+        if name not in SELF_TEST_ONLY and ["python", f"tools/{name}"] not in commands:
             errors.append(f"CI does not run {name} in normal mode")
 
     for command in BUILD_COMMANDS:
-        if command not in ci_text:
+        required = shlex.split(command)
+        if not any(
+            tokens == required if required[0] == "cargo" else tokens[:len(required)] == required
+            for tokens in commands
+        ):
             errors.append(f"CI is missing build command: {command}")
     gradle_tasks = {
         token
-        for line in ci_text.splitlines()
-        if "gradlew" in line and not line.lstrip().startswith("#")
-        for token in line.split()
+        for command in commands
+        for token in requested_gradle_tasks(command)
     }
     for task in GRADLE_TASKS:
         if task not in gradle_tasks:
@@ -103,61 +180,141 @@ def main() -> int:
     return 0
 
 
-def wired_ci_text() -> str:
-    """Builds a fixture containing every checker mode and build gate."""
-    lines = ["run: |"]
+def wired_ci_document() -> dict:
+    """Builds a workflow fixture containing every checker mode and build gate."""
+    lines = []
     for name in discover_tools():
-        lines.append(f"  python tools/{name} --self-test")
+        lines.append(f"python tools/{name} --self-test")
         if name not in SELF_TEST_ONLY:
-            lines.append(f"  python tools/{name}")
-    lines.extend(f"run: {command}" for command in BUILD_COMMANDS)
-    lines.append("run: ./gradlew " + " ".join(GRADLE_TASKS) + " --no-daemon")
-    return "\n".join(lines) + "\n"
+            lines.append(f"python tools/{name}")
+    lines.extend(BUILD_COMMANDS)
+    lines.append("./gradlew " + " ".join(GRADLE_TASKS) + " --no-daemon")
+    return {"jobs": {"checks": {"runs-on": "ubuntu-latest", "steps": [{"run": "\n".join(lines) + "\n"}]}}}
+
+
+def wired_ci_text() -> str:
+    return yaml.safe_dump(wired_ci_document())
 
 
 class CiWiringTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.workflow = wired_ci_document()
+        self.job = self.workflow["jobs"]["checks"]
+        self.step = self.job["steps"][0]
+
+    def errors(self) -> list[str]:
+        return ci_wiring_errors(yaml.safe_dump(self.workflow))
+
     def test_accepts_a_fully_wired_ci_step(self) -> None:
         self.assertEqual(ci_wiring_errors(wired_ci_text()), [])
 
     def test_reports_a_missing_tool(self) -> None:
         missing = discover_tools()[0]
-        text = wired_ci_text().replace(f"python tools/{missing} --self-test", "")
-        self.assertIn(f"CI does not run {missing} --self-test", ci_wiring_errors(text))
+        self.step["run"] = self.step["run"].replace(f"python tools/{missing} --self-test", "")
+        self.assertIn(f"CI does not run {missing} --self-test", self.errors())
 
     def test_reports_a_missing_normal_mode(self) -> None:
         name = next(name for name in discover_tools() if name not in SELF_TEST_ONLY)
-        text = wired_ci_text().replace(f"  python tools/{name}\n", "")
-        self.assertIn(f"CI does not run {name} in normal mode", ci_wiring_errors(text))
+        self.step["run"] = self.step["run"].replace(f"python tools/{name}\n", "")
+        self.assertIn(f"CI does not run {name} in normal mode", self.errors())
 
     def test_reports_a_stale_ci_reference(self) -> None:
-        text = wired_ci_text() + "  python tools/check_removed.py --self-test\n"
+        self.step["run"] += "python tools/check_removed.py --self-test\n"
         self.assertIn(
             "CI references tools that do not exist: check_removed.py",
-            ci_wiring_errors(text),
+            self.errors(),
         )
 
     def test_hardware_bound_tools_still_require_self_tests(self) -> None:
         for name in SELF_TEST_ONLY:
             with self.subTest(name=name):
-                text = wired_ci_text().replace(f"  python tools/{name} --self-test\n", "")
-                self.assertIn(f"CI does not run {name} --self-test", ci_wiring_errors(text))
+                self.step["run"] = self.step["run"].replace(f"python tools/{name} --self-test\n", "")
+                self.assertIn(f"CI does not run {name} --self-test", self.errors())
 
     def test_reports_each_missing_build_command(self) -> None:
         for command in BUILD_COMMANDS:
             with self.subTest(command=command):
-                text = wired_ci_text().replace(f"run: {command}\n", "")
-                self.assertIn(f"CI is missing build command: {command}", ci_wiring_errors(text))
+                self.step["run"] = self.step["run"].replace(f"{command}\n", "")
+                self.assertIn(f"CI is missing build command: {command}", self.errors())
 
     def test_reports_each_missing_gradle_task(self) -> None:
         for task in GRADLE_TASKS:
             with self.subTest(task=task):
-                text = wired_ci_text().replace(f" {task} ", " ")
-                self.assertIn(f"CI is missing Gradle task: {task}", ci_wiring_errors(text))
+                self.step["run"] = self.step["run"].replace(f" {task} ", " ")
+                self.assertIn(f"CI is missing Gradle task: {task}", self.errors())
 
     def test_gradle_task_in_comment_does_not_satisfy_gate(self) -> None:
-        text = wired_ci_text().replace(" testDebugUnitTest ", " ")
-        text += "# ./gradlew testDebugUnitTest\n"
-        self.assertIn("CI is missing Gradle task: testDebugUnitTest", ci_wiring_errors(text))
+        self.step["run"] = self.step["run"].replace(" testDebugUnitTest ", " ")
+        self.step["run"] += "# ./gradlew testDebugUnitTest\n"
+        self.assertIn("CI is missing Gradle task: testDebugUnitTest", self.errors())
+
+    def test_comments_cannot_supply_any_build_gate(self) -> None:
+        for command in BUILD_COMMANDS:
+            self.step["run"] = self.step["run"].replace(command, "# " + command)
+        for command in BUILD_COMMANDS:
+            self.assertIn(f"CI is missing build command: {command}", self.errors())
+
+    def test_comment_cannot_supply_checker(self) -> None:
+        name = discover_tools()[0]
+        self.step["run"] = self.step["run"].replace(f"python tools/{name}", f"# python tools/{name}")
+        self.assertIn(f"CI does not run {name} --self-test", self.errors())
+
+    def test_step_name_and_env_are_not_commands(self) -> None:
+        self.step["name"] = self.step.pop("run")
+        self.step["env"] = {"EXAMPLE": self.step["name"]}
+        self.assertIn("CI is missing build command: npm test", self.errors())
+
+    def test_echo_is_not_a_build_gate(self) -> None:
+        self.step["run"] = self.step["run"].replace("npm test\n", 'echo "npm test"\n')
+        self.assertIn("CI is missing build command: npm test", self.errors())
+
+    def test_disabled_job_or_step_cannot_supply_gates(self) -> None:
+        for target in (self.job, self.step):
+            for condition in (False, "${{ false }}", "${{ false }}\n"):
+                with self.subTest(target=target is self.job, condition=condition):
+                    target["if"] = condition
+                    self.assertIn("CI is missing build command: npm test", self.errors())
+            del target["if"]
+
+    def test_optional_job_or_step_cannot_supply_gates(self) -> None:
+        for target in (self.job, self.step):
+            target["continue-on-error"] = True
+            self.assertIn("CI is missing build command: npm test", self.errors())
+            del target["continue-on-error"]
+
+    def test_inline_comments_and_report_arguments_are_allowed(self) -> None:
+        self.step["run"] = self.step["run"].replace("npm test\n", "npm test -- --reporter=junit # CI report\n")
+        self.assertEqual(self.errors(), [])
+
+    def test_crlf_and_folded_run_steps_are_supported(self) -> None:
+        self.assertEqual(ci_wiring_errors(wired_ci_text().replace("\n", "\r\n")), [])
+        self.assertEqual(workflow_commands("jobs:\n  test:\n    steps:\n      - run: >-\n          npm\n          test\n"), [["npm", "test"]])
+
+    def test_duplicate_yaml_keys_are_rejected(self) -> None:
+        self.assertIn("duplicate", ci_wiring_errors("jobs: {}\njobs: {}\n")[0])
+
+    def test_malformed_yaml_is_reported(self) -> None:
+        self.assertTrue(ci_wiring_errors("jobs: [")[0].startswith("cannot inspect CI workflow:"))
+
+    def test_cargo_building_without_running_tests_is_not_a_gate(self) -> None:
+        command = "cargo test --workspace --all-targets --all-features"
+        self.step["run"] = self.step["run"].replace(command, command + " --no-run")
+        self.assertIn(f"CI is missing build command: {command}", self.errors())
+
+    def test_excluded_gradle_task_is_not_a_gate(self) -> None:
+        original = self.step["run"]
+        for exclusion in ("-x testDebugUnitTest", "--exclude-task testDebugUnitTest", "--exclude-task=testDebugUnitTest"):
+            with self.subTest(exclusion=exclusion):
+                self.step["run"] = original.replace("--no-daemon", "--no-daemon " + exclusion)
+                self.assertIn("CI is missing Gradle task: testDebugUnitTest", self.errors())
+
+    def test_gradle_dry_run_is_not_a_gate(self) -> None:
+        self.step["run"] = self.step["run"].replace("--no-daemon", "--no-daemon --dry-run")
+        self.assertIn("CI is missing Gradle task: testDebugUnitTest", self.errors())
+
+    def test_stale_nested_checker_reference_is_reported(self) -> None:
+        self.step["run"] += "python tools/typo/check_ci_wiring.py\n"
+        self.assertIn("CI references tools that do not exist: typo/check_ci_wiring.py", self.errors())
 
 
 if __name__ == "__main__":
