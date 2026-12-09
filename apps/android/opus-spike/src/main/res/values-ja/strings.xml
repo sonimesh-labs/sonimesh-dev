@@ -6,7 +6,6 @@
     <string name="language_system">システムの言語に従う</string>
     <string name="language_busy">アプリの言語を変更する前に、共有を停止するか権限リクエストを完了してください。</string>
     <string name="sharing_error">共有を完了できませんでした。権限、ネットワーク、パソコンの出力を確認して再試行してください。</string>
-    <string name="experimental">実験版</string>
     <string name="welcome_title">スマートフォンの音声を、いつものヘッドホンで</string>
     <string name="welcome_detail">パソコンに接続したヘッドホンやスピーカーでスマートフォンの音声を聴けます。</string>
     <string name="ready_title">共有の準備ができました</string>
@@ -52,7 +51,6 @@
     <string name="phone_audio">このスマートフォンでも再生</string>
     <string name="phone_audio_hint">次の共有から適用されます。スマートフォンの再生には少し遅延が生じる場合があります。</string>
     <string name="close">完了</string>
-    <string name="lab_notice">実験版です。公開テスト用の認証情報を使用します。管理されたテストネットワークでのみ接続してください。</string>
     <string name="developer_tools">開発者ツール</string>
     <string name="back_to_sharing">共有画面に戻る</string>
     <string name="developer_notice">実験用の操作と観測です。ここでの変更は音声セッションに影響します。</string>

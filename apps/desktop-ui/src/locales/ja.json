@@ -200,8 +200,6 @@
   "Enter a valid IPv4 address.": "有効な IPv4 アドレスを入力してください。",
   "Enter ports from 0 to 65535.": "ポートを 0～65535 で入力してください。",
   "Evidence": "記録",
-  "Experimental": "実験版",
-  "Experimental build · uses a public test identity. Connect only on a controlled test network.": "実験版です。公開テスト用の認証情報を使用します。管理されたテストネットワークでのみ接続してください。",
   "Expire invitation": "招待を失効",
   "Expire preview invitation": "プレビュー招待を失効",
   "Explicit output choices are remembered for this app.": "このアプリで選択した出力を記憶します。",

@@ -97,7 +97,6 @@ internal class SharingView(
             if (activity.resources.configuration.fontScale >= 1.5f) orientation = LinearLayout.VERTICAL
         }
         header.addView(label(activity.getString(R.string.app_name), 20, ink, true), if (header.orientation == LinearLayout.HORIZONTAL) LinearLayout.LayoutParams(0, -2, 1f) else full())
-        header.addView(label(activity.getString(R.string.experimental), 12, muted))
         root.addView(header)
         val hero = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -145,7 +144,6 @@ internal class SharingView(
             footer.addView(languageButton, full(8))
         }
         root.addView(footer, full(12))
-        root.addView(label(activity.getString(R.string.lab_notice), 12, muted).apply { gravity = Gravity.CENTER }, full(8))
     }
 
     fun render(phase: SharingPhase, hasInvitation: Boolean, address: String, rawMessage: String, busy: Boolean, mutedSending: Boolean, phonePlayback: Boolean) {

@@ -145,7 +145,8 @@ describe('receiver app', () => {
       host: '192.168.1.5', startupBufferMs: 60, adaptive: false, mediaPort: 0, controlPort: 0, initialVolume: 60,
     })
     expect(wrapper.text()).toContain('Ready for your phone')
-    expect(wrapper.text()).toContain('public test identity')
+    expect(wrapper.text()).not.toContain('public test identity')
+    expect(wrapper.text()).not.toContain('Experimental')
     expect(wrapper.text()).not.toContain('Recent control replies')
     expect(wrapper.text()).not.toContain('Start listening')
     expect(wrapper.findAll('select')).toHaveLength(1)

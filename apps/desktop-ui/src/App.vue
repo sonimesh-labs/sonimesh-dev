@@ -277,7 +277,6 @@ async function copyInvitation() {
     <header class="receiver-header">
       <div class="receiver-brand"><span class="brand-symbol"><DeviceIcon name="headphones" :size="21" /></span><strong>SoniMesh</strong></div>
       <div class="header-actions">
-        <span class="build-label">{{ t(preview ? 'Interface preview' : 'Experimental') }}</span>
         <button v-if="bluetooth && snapshot && snapshot.capabilities?.bluetooth !== false && !preview && !bluetoothOpen" class="text-button" :disabled="working || labHostsBusy || lab.sessionActive" @click="openBluetooth">{{ t('Bluetooth') }}</button>
         <button ref="languageButton" class="text-button" :aria-expanded="languageOpen" aria-controls="language-settings" @click="toggleLanguage">{{ t('Language') }}</button>
       </div>
@@ -406,6 +405,5 @@ async function copyInvitation() {
         <select id="preview-state" v-model="previewState"><option value="waiting">{{ t("Waiting for phone") }}</option><option value="receiving">{{ t("Receiving") }}</option><option value="interrupted">{{ t("Interrupted") }}</option><option value="output">{{ t("Output unavailable") }}</option><option value="stopped">{{ t("Stopped") }}</option></select>
       </details>
     </template>
-    <p v-if="!preview && !bluetoothOpen" class="experiment-note">{{ t("Experimental build · uses a public test identity. Connect only on a controlled test network.") }}</p>
   </main>
 </template>

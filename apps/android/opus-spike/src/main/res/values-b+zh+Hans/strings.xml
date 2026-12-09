@@ -6,7 +6,6 @@
     <string name="language_system">跟随系统语言</string>
     <string name="language_busy">更改应用语言前，请先停止分享或完成权限请求。</string>
     <string name="sharing_error">未能完成分享，请检查权限、网络和电脑输出后重试。</string>
-    <string name="experimental">实验版</string>
     <string name="welcome_title">手机声音，随处聆听</string>
     <string name="welcome_detail">通过电脑连接的耳机或扬声器收听手机声音。</string>
     <string name="ready_title">准备好分享</string>
@@ -52,7 +51,6 @@
     <string name="phone_audio">同时在手机上播放</string>
     <string name="phone_audio_hint">下次分享时生效。手机播放可能略有延迟。</string>
     <string name="close">完成</string>
-    <string name="lab_notice">实验版本 · 使用公开测试身份，仅限受控测试网络。</string>
     <string name="developer_tools">开发工具</string>
     <string name="back_to_sharing">返回分享</string>
     <string name="developer_notice">实验控制与观测。此处的更改会影响音频会话。</string>

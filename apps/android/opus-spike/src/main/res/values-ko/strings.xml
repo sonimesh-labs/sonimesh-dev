@@ -6,7 +6,6 @@
     <string name="language_system">시스템 언어 사용</string>
     <string name="language_busy">앱 언어를 바꾸기 전에 공유를 중지하거나 권한 요청을 완료하세요.</string>
     <string name="sharing_error">공유를 완료하지 못했습니다. 권한, 네트워크 및 컴퓨터 출력을 확인하고 다시 시도하세요.</string>
-    <string name="experimental">실험 버전</string>
     <string name="welcome_title">휴대폰 소리를 내 헤드폰으로</string>
     <string name="welcome_detail">컴퓨터에 연결된 헤드폰이나 스피커로 휴대폰 소리를 들으세요.</string>
     <string name="ready_title">공유 준비 완료</string>
@@ -52,7 +51,6 @@
     <string name="phone_audio">이 휴대폰에서도 재생</string>
     <string name="phone_audio_hint">다음 공유부터 적용됩니다. 휴대폰 재생에 약간의 지연이 있을 수 있습니다.</string>
     <string name="close">완료</string>
-    <string name="lab_notice">실험 버전입니다. 공개 테스트 ID를 사용합니다. 통제된 테스트 네트워크에서만 연결하세요.</string>
     <string name="developer_tools">개발자 도구</string>
     <string name="back_to_sharing">공유로 돌아가기</string>
     <string name="developer_notice">실험용 제어 및 관측입니다. 여기서 변경한 내용은 오디오 세션에 영향을 줍니다.</string>

@@ -7,7 +7,6 @@
     <string name="language_system">Follow system language</string>
     <string name="language_busy">Stop sharing or finish the permission request before changing the app language.</string>
     <string name="sharing_error">Could not complete sharing. Check permissions, the network, and the computer output, then try again.</string>
-    <string name="experimental">Experimental</string>
     <string name="welcome_title">Your phone. Your headphones.</string>
     <string name="welcome_detail">Listen to your phone through the headphones or speakers connected to your computer.</string>
     <string name="ready_title">Ready to share</string>
@@ -53,7 +52,6 @@
     <string name="phone_audio">Also play on this phone</string>
     <string name="phone_audio_hint">Applies to the next session. Phone playback may be slightly delayed.</string>
     <string name="close">Done</string>
-    <string name="lab_notice">Experimental build · uses a public test identity. Connect only on a controlled test network.</string>
     <string name="developer_tools">Developer tools</string>
     <string name="back_to_sharing">Back to sharing</string>
     <string name="developer_notice">Experimental controls and observations. Changes here affect the audio session.</string>

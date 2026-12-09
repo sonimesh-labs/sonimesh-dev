@@ -6,7 +6,6 @@
     <string name="language_system">Usar el idioma del sistema</string>
     <string name="language_busy">Deja de compartir o completa la solicitud de permisos antes de cambiar el idioma.</string>
     <string name="sharing_error">No se pudo compartir. Comprueba los permisos, la red y la salida del equipo e inténtalo de nuevo.</string>
-    <string name="experimental">Experimental</string>
     <string name="welcome_title">Tu teléfono. Tus auriculares.</string>
     <string name="welcome_detail">Escucha el teléfono con los auriculares o altavoces conectados al equipo.</string>
     <string name="ready_title">Listo para compartir</string>
@@ -52,7 +51,6 @@
     <string name="phone_audio">Reproducir también en este teléfono</string>
     <string name="phone_audio_hint">Se aplica a la siguiente sesión. La reproducción en el teléfono puede tener un ligero retraso.</string>
     <string name="close">Listo</string>
-    <string name="lab_notice">Versión experimental con identidad pública de prueba. Conecta solo en una red de pruebas controlada.</string>
     <string name="developer_tools">Herramientas de desarrollo</string>
     <string name="back_to_sharing">Volver a compartir</string>
     <string name="developer_notice">Controles y observaciones experimentales. Los cambios afectan a la sesión de audio.</string>

@@ -200,8 +200,6 @@
   "Enter a valid IPv4 address.": "Introduce una dirección IPv4 válida.",
   "Enter ports from 0 to 65535.": "Introduce puertos entre 0 y 65535.",
   "Evidence": "Registro",
-  "Experimental": "Experimental",
-  "Experimental build · uses a public test identity. Connect only on a controlled test network.": "Versión experimental con identidad pública de prueba. Conecta solo en una red de pruebas controlada.",
   "Expire invitation": "Caducar invitación",
   "Expire preview invitation": "Caducar invitación de prueba",
   "Explicit output choices are remembered for this app.": "La aplicación recuerda las salidas elegidas.",

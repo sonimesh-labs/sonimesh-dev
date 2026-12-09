@@ -88,8 +88,6 @@ private val messageResources = mapOf(
     "Enter a paired control TCP port from 1 to 65535." to R.string.text_enter_a_paired_control_tcp_port_from_eca8e,
     "Enter a valid desktop IPv4 address for UDP." to R.string.text_enter_a_valid_desktop_ipv4_address_for_bd50a,
     "Enter a valid paired control IPv4 address." to R.string.text_enter_a_valid_paired_control_ipv4_address_f9e4e,
-    "Experimental" to R.string.experimental,
-    "Experimental build · uses a public test identity. Connect only on a controlled test network." to R.string.lab_notice,
     "Experimental controls and observations. Changes here affect the audio session." to R.string.developer_notice,
     "Finishing this session. Keep the app open for a moment." to R.string.stopping_detail,
     "Follow system language" to R.string.language_system,
