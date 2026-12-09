@@ -2387,7 +2387,7 @@ mod tests {
         let address = receiver.local_addr().unwrap();
         sender.send_to(&first.datagram, address).unwrap();
         assert!(matches!(
-            poll_media(&mut receiver).unwrap(),
+            wait_for_media(&mut receiver),
             Some(UdpPollOutcome::Processed { .. })
         ));
         let thread = std::thread::spawn(move || {
@@ -3144,7 +3144,7 @@ mod tests {
         };
         let first = sealer.seal(0, 0, &payload[..length]).unwrap();
         send(&first.datagram);
-        poll_media(&mut receiver).unwrap();
+        wait_for_media(&mut receiver);
         let mut consecutive_plc = 0;
         assert!(matches!(
             decode_live_playout(&mut receiver, &metrics, &mut consecutive_plc).unwrap(),
@@ -3157,7 +3157,7 @@ mod tests {
         ));
         let next = sealer.seal(0, 1920, &payload[..length]).unwrap();
         send(&next.datagram);
-        poll_media(&mut receiver).unwrap();
+        wait_for_media(&mut receiver);
         assert!(matches!(
             decode_live_playout(&mut receiver, &metrics, &mut consecutive_plc).unwrap(),
             Some(DecodeStep::Decoded { sequence: 2, .. })
@@ -3203,7 +3203,7 @@ mod tests {
         );
         assert_eq!(consecutive_plc, 0);
         assert_eq!(next_playout, None);
-        let Some(UdpPollOutcome::Processed { admission, .. }) = poll_media(&mut receiver).unwrap()
+        let Some(UdpPollOutcome::Processed { admission, .. }) = wait_for_media(&mut receiver)
         else {
             panic!("queued recovery packet was not received");
         };
@@ -3228,7 +3228,7 @@ mod tests {
         }
         let later = sealer.seal(0, 8 * 960, &payload[..length]).unwrap();
         send(&later.datagram);
-        poll_media(&mut receiver).unwrap();
+        wait_for_media(&mut receiver);
         for sequence in 4..8 {
             assert!(
                 matches!(decode_live_playout(&mut receiver, &metrics, &mut consecutive_plc).unwrap(), Some(DecodeStep::Concealed { sequence: actual, .. }) if actual == sequence)
@@ -3294,7 +3294,7 @@ mod tests {
         sender
             .send_to(&first.datagram, receiver.local_addr().unwrap())
             .unwrap();
-        poll_media(&mut receiver).unwrap();
+        wait_for_media(&mut receiver);
         let mut plc = 0;
         for _ in 0..3 {
             assert!(matches!(
@@ -3327,7 +3327,7 @@ mod tests {
         sender
             .send_to(&resumed.datagram, receiver.local_addr().unwrap())
             .unwrap();
-        poll_media(&mut receiver).unwrap();
+        wait_for_media(&mut receiver);
         assert!(matches!(
             decode_live_playout(&mut receiver, &metrics, &mut plc).unwrap(),
             Some(DecodeStep::NotReady)

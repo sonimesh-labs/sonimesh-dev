@@ -898,7 +898,6 @@ fn parse_metrics(line: &str) -> Option<(LabMetrics, Option<u16>)> {
 mod tests {
     use super::*;
 
-    #[path = "../soak.rs"]
     mod soak;
 
     #[test]

@@ -182,6 +182,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: desktop-native
+          cache-on-failure: true
           workspaces: |
             . -> target
             apps/desktop-ui/src-tauri -> target
@@ -271,6 +272,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: desktop-${{ matrix.platform }}
+          cache-on-failure: true
           workspaces: |
             . -> target
             apps/desktop-ui/src-tauri -> target
