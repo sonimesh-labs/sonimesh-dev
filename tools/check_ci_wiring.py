@@ -42,6 +42,10 @@ BUILD_COMMANDS = (
     "cargo +1.88.0 clippy --manifest-path tools/paired-lab-control/Cargo.toml --locked --all-targets --all-features -- -D warnings",
     "cargo +1.88.0 test --manifest-path tools/paired-lab-control/Cargo.toml --locked --all-targets --all-features",
     "./tools/build-windows-lab.ps1",
+    "python tools/build-desktop-lab.py",
+    "python tools/build-desktop-lab.py --bundle",
+    "python tools/package-desktop-lab.py --output dist-artifacts",
+    "python tools/verify-desktop-distribution.py --self-test",
     "./tools/test-controlled-lab.ps1 -SelfTest",
     "npm test",
     "npm run build",
@@ -60,13 +64,14 @@ GRADLE_TASKS = (
     ":discovery-spike:assembleDebugAndroidTest",
     ":tls-provider-spike:assembleDebugAndroidTest",
 )
-PACKAGE_DEPENDENCIES = frozenset({"checks", "rust", "desktop-ui", "desktop-native", "fuzz", "android"})
+PACKAGE_DEPENDENCIES = frozenset({"checks", "rust", "desktop-ui", "desktop-native", "desktop-unix", "fuzz", "android"})
 PACKAGE_CONDITION = "github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'"
 
 
 def discover_tools() -> list[str]:
     """Returns standalone public Python checkers; local tools stay outside CI."""
-    return sorted(path.name for path in (REPO_ROOT / "tools").glob("*.py"))
+    return sorted(path.name for path in (REPO_ROOT / "tools").glob("*.py")
+                  if path.name.startswith("check_") or path.name.endswith("_preflight.py"))
 
 
 class WorkflowLoader(yaml.BaseLoader):
@@ -151,7 +156,8 @@ def ci_wiring_errors(ci_text: str) -> list[str]:
         if len(command) >= 2 and command[0] == "python" and command[1].startswith("tools/")
     }
     errors: list[str] = []
-    stale = sorted(referenced - tools)
+    existing = {path.name for path in (REPO_ROOT / "tools").glob("*.py")}
+    stale = sorted(referenced - existing)
     if stale:
         errors.append("CI references tools that do not exist: " + ", ".join(stale))
     for name in sorted(tools):
@@ -164,7 +170,7 @@ def ci_wiring_errors(ci_text: str) -> list[str]:
         required = shlex.split(command)
         candidates = workflow_commands(ci_text, "desktop-ui") if required[0] == "npm" else commands
         if not any(
-            tokens == required if required[0] == "cargo" else tokens[:len(required)] == required
+            tokens == required if required[0] in {"cargo", "python"} else tokens[:len(required)] == required
             for tokens in candidates
         ):
             errors.append(f"CI is missing build command: {command}")

@@ -7,6 +7,29 @@ permissions:
   contents: read
 
 jobs:
+  desktop:
+    name: Verify ${{ matrix.platform }} package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [windows-x64, linux-x64, macos-arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Download same-run distribution candidate
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: candidate-${{ matrix.platform }}-${{ github.sha }}
+          path: dist-artifacts
+      - name: Verify distribution source and checksums
+        env:
+          COMMIT: ${{ github.sha }}
+          PLATFORM: ${{ matrix.platform }}
+        run: python tools/verify-desktop-distribution.py --path dist-artifacts --commit "$COMMIT" --platform "$PLATFORM"
   assemble:
     name: Assemble verified lab components
     runs-on: windows-latest
@@ -31,22 +54,84 @@ jobs:
             -Listener .dev/package-inputs/windows/paired-audio-lab.exe `
             -AndroidApk .dev/package-inputs/android/opus-spike-debug.apk `
             -OutputDirectory target/controlled-lab/ci
-      - name: Upload controlled lab test package
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: sonimesh-controlled-lab-${{ github.sha }}
-          path: target/controlled-lab/ci/
-          if-no-files-found: error
-          retention-days: 14
-      - name: Describe the package
+      - name: Prepare separate Android download
         shell: pwsh
         run: |
+          $android = Get-Content .dev/package-inputs/android/output-metadata.json -Raw | ConvertFrom-Json
+          if ($android.elements.Count -ne 1 -or $android.elements[0].outputFile -ne 'opus-spike-debug.apk') { throw 'Unexpected Android build metadata.' }
+          $version = $android.elements[0].versionName
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid Android version.' }
+          $shortCommit = $env:GITHUB_SHA.Substring(0, 7)
+          New-Item -ItemType Directory -Path .dev/android-distribution -ErrorAction Stop | Out-Null
+          $apk = ".dev/android-distribution/SoniMesh-$version-lab-$shortCommit-android-debug.apk"
+          Copy-Item .dev/package-inputs/android/opus-spike-debug.apk $apk -ErrorAction Stop
+          @{
+            schemaVersion = 1; distribution = 'controlled-lab'; commit = $env:GITHUB_SHA
+            workingTreeDirty = $false; version = $version; versionCode = $android.elements[0].versionCode
+            applicationId = $android.applicationId; variant = $android.variantName
+            packagedAtUtc = [DateTime]::UtcNow.ToString('o')
+          } | ConvertTo-Json | Set-Content .dev/android-distribution/BUILD-INFO.json -Encoding utf8NoBOM
           @(
-            '### Controlled lab test package'
-            ''
-            "Commit: $env:GITHUB_SHA"
-            ''
-            'Download sonimesh-controlled-lab from this run artifacts.'
-            'Includes the Windows x64 shell and listener, Android debug APK, instructions, BUILD-INFO.json, and SHA256SUMS.'
-            'All required checks passed before assembly. This remains an experimental package using the public lab identity; hardware playback is not established by CI.'
-          ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+            'SoniMesh experimental Android sender (Android 12 or newer).'
+            'Install the APK, then scan or paste an invitation from a matching desktop build.'
+            'Allow capture when prompted. Only permitted playback audio can be captured.'
+            'Use a controlled test network: this build uses a public test identity.'
+            'This APK uses a debug key that can change between CI runs.'
+            'If an update is rejected, uninstall the previous test APK first; this removes its settings.'
+          ) | Set-Content .dev/android-distribution/README.txt -Encoding utf8NoBOM
+          $hashes = @(Get-ChildItem .dev/android-distribution -File | Sort-Object Name | ForEach-Object {
+            $digest = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$digest  $($_.Name)"
+          })
+          $hashes | Set-Content .dev/android-distribution/SHA256SUMS -Encoding ASCII
+      - name: Stage verified combined package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: candidate-controlled-lab-${{ github.sha }}
+          path: target/controlled-lab/ci/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - name: Stage verified Android sender
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: candidate-android-${{ github.sha }}
+          path: .dev/android-distribution/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  publish:
+    name: Publish ${{ matrix.platform }} package
+    needs: [desktop, assemble]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [windows-x64, linux-x64, macos-arm64, android, controlled-lab]
+    steps:
+      - name: Download verified same-run candidate
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: candidate-${{ matrix.platform }}-${{ github.sha }}
+          path: distribution
+      - name: Upload final package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sonimesh-${{ matrix.platform }}-${{ github.sha }}
+          path: distribution/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Describe the package
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          {
+            echo "### SoniMesh $PLATFORM experimental package"
+            echo "Commit: $GITHUB_SHA"
+            echo 'All build, test, and package validation jobs passed before publication.'
+            echo 'Download the matching sonimesh artifact from this run within 14 days.'
+            echo 'Public lab identity; software checks do not establish physical audio playback.'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,14 +1,15 @@
 # SoniMesh
 
 SoniMesh is a small local audio bridge for listening to phone media through
-the headphones or speakers connected to a Windows PC.
+the headphones or speakers connected to a desktop computer.
 
 The project is experimental. The current build provides a controlled audio lab;
-it is not ready for everyday use or public distribution.
+it is not ready for everyday use. CI provides experimental installation packages.
 
 ## Scope
 
 - One Android phone and one Windows 11 PC on the same local network.
+- Experimental Linux x64 and Apple Silicon macOS receivers for the same network workflow.
 - Playback audio that Android and the source application allow to be captured.
 - One computer output, with volume and mute controls for the received audio.
 - An explicit connection and start/stop workflow.
@@ -20,7 +21,22 @@ media, and calls cannot be captured over the local network.
 
 ## Try the experimental build
 
-There is no supported release package yet. On Windows, install the prerequisites
+For a prebuilt test package, open GitHub Actions, select a successful `core-ci`
+run on `main`, and download the artifact for your platform:
+
+| Artifact prefix | Downloads |
+| --- | --- |
+| `sonimesh-windows-x64-` | Windows installer and portable ZIP |
+| `sonimesh-linux-x64-` | Ubuntu 24.04 `.deb` and portable tar.gz |
+| `sonimesh-macos-arm64-` | Apple Silicon `.dmg` and `.app` in tar.gz |
+| `sonimesh-android-` | Android debug APK |
+| `sonimesh-controlled-lab-` | Original Windows portable files plus Android APK |
+
+Packages are kept for 14 days. See the [build guide](docs/build.md#ci-test-packages)
+for installation, requirements, and checksum verification. Linux and macOS are
+experimental targets; CI does not validate physical audio playback.
+
+To build the complete Windows/Android lab locally, install the prerequisites
 in the [build guide](docs/build.md), then run from the repository root:
 
 ```powershell
@@ -36,11 +52,6 @@ and the [usage guide](docs/usage.md).
 
 The lab uses a public test identity. Use it only on a controlled test network;
 its invitation is not production authentication.
-
-For a prebuilt test package, open GitHub Actions, select a successful `core-ci`
-run on `main`, and download the `sonimesh-controlled-lab-<commit>` artifact.
-Packages are kept for 14 days. See the [build guide](docs/build.md#ci-test-packages)
-for manual builds, contents, and verification.
 
 ## Documentation
 

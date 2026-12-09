@@ -13,6 +13,10 @@ Use the checked-in lockfiles and Gradle wrapper.
 - Java 21, Android SDK platform 36, and Build Tools 35.0.0 for Android;
   the discovery experiment additionally uses platform 37.0.
 - Windows 11 with WebView2 for the desktop shell and Windows playback.
+- Python 3.12 for desktop build and packaging helpers.
+- Linux x64: Ubuntu 24.04, a C/C++ toolchain, `pkg-config`, `libasound2-dev`,
+  `libwebkit2gtk-4.1-dev`, `libappindicator3-dev`, `librsvg2-dev`, and `patchelf`.
+- macOS: Apple Silicon, macOS 12+, and Xcode command line tools. CI builds on macOS 15.
 
 Configure the Android SDK through your environment or ignored local settings.
 Do not commit local paths, signing credentials, or keys.
@@ -32,6 +36,22 @@ The script prints a new directory under `target/controlled-lab/`. It contains
 the desktop shell, playback listener, Android debug lab APK, and instructions.
 This is a controlled test package using a public test identity, not a release.
 
+To build a native desktop installer on Windows x64, Linux x64, or macOS ARM64,
+install the UI dependencies with `npm ci` in `apps/desktop-ui`, then run:
+
+```text
+python tools/build-desktop-lab.py
+python tools/build-desktop-lab.py --bundle
+python tools/package-desktop-lab.py --output dist-artifacts
+```
+
+The first command compiles the UI, shell, and adjacent playback component. The
+second packages those binaries using the pinned Tauri CLI. The last collects the
+installer, portable archive, source metadata, and checksums into a new directory;
+choose a new output path if it already exists. Local metadata records uncommitted
+changes; only clean CI builds qualify for final Actions artifacts. Builds are
+native to each host; Windows ARM64 and Intel macOS are not included.
+
 ## Check a change
 
 Run checks for the area changed. For example:
@@ -43,7 +63,7 @@ python tools/check_doc_links.py
 ```
 
 For the desktop UI, run `npm test` and `npm run build` in `apps/desktop-ui`.
-The Windows shell and lab control library are standalone Cargo workspaces, so
+The desktop shell and lab control library are standalone Cargo workspaces, so
 the root workspace checks do not include their own tests. After building the UI,
 also run:
 
@@ -52,9 +72,9 @@ cargo +1.88.0 test --manifest-path apps/desktop-ui/src-tauri/Cargo.toml --locked
 cargo +1.88.0 test --manifest-path tools/paired-lab-control/Cargo.toml --locked --all-targets --all-features
 ```
 
-CI additionally formats and lints both workspaces and builds the Windows release
-components with `./tools/build-windows-lab.ps1`. Hardware-dependent ignored tests
-remain opt-in.
+CI additionally formats and lints both workspaces and builds native desktop
+components. `./tools/build-windows-lab.ps1` remains the Windows wrapper for the
+shared build command. Hardware-dependent ignored tests remain opt-in.
 
 For Android, run `./gradlew lintDebug testDebugUnitTest assembleDebug` in
 `apps/android` (use `.\gradlew.bat` on Windows).
@@ -88,17 +108,43 @@ tests fail; fuzz crash inputs are uploaded on failure.
 
 ## CI test packages
 
-Successful `main` pushes and manual `core-ci` runs produce a downloadable
-`sonimesh-controlled-lab-<full commit>` artifact. To request a build, select
+Successful `main` pushes and manual `core-ci` runs produce separate desktop and
+Android downloads plus the original `sonimesh-controlled-lab-<full commit>`
+artifact. To request a build, select
 **Actions → core-ci → Run workflow** and choose the branch. Pull requests run
-the same checks and Windows release compilation but do not publish a lab package.
+the same checks, native builds, and installer smoke tests without publishing final packages.
 
 The [packaging workflow](../.github/workflows/package.yml) can only be called by
 another workflow. The CI caller waits for repository checks, both Rust and UI
-platforms, Android, native Windows, and fuzz to pass, then assembles components
+platforms, Android, all three native desktop targets, and fuzz to pass, then assembles components
 from that same run. It does not retrieve a separate run's latest artifacts.
 
-Download and extract the final artifact within 14 days. Keep these files together:
+Download and extract the final artifact within 14 days. Each desktop artifact is
+named `sonimesh-<platform>-<full commit>` and contains an installer, portable
+archive, `README.txt`, `BUILD-INFO.json`, and `SHA256SUMS`. Filenames include the
+version, short commit, and platform. Verify all four hashes before installing.
+
+| Platform | Installation and runtime requirements |
+| --- | --- |
+| `windows-x64` | Run `*-setup.exe` on Windows 11. Installs for the current user; downloads WebView2 if absent. The portable ZIP requires WebView2 already installed. Keep both EXEs together. |
+| `linux-x64` | On Ubuntu 24.04, run `sudo apt install ./SoniMesh-*.deb`. The tar.gz uses the same system libraries and is not a self-contained AppImage. |
+| `macos-arm64` | Open the DMG and copy SoniMesh to Applications, or extract the portable tar.gz. Requires Apple Silicon and macOS 12+. The app is ad-hoc signed, without Apple notarization; macOS may block opening it. |
+| Android | Install the APK from `sonimesh-android-<full commit>` on Android 12+. Download a desktop package from the same run. |
+
+Desktop validation can also be run from this checkout:
+
+```text
+python tools/verify-desktop-distribution.py --path path/to/package --commit FULL_COMMIT --platform windows-x64
+```
+
+This checks the platform, source commit, clean checkout metadata, exact filenames,
+and hashes. CI additionally installs, reinstalls the same version, and uninstalls
+the Windows installer; installs the Linux deb and checks GUI startup under Xvfb;
+and verifies the macOS app signature. Each native job executes the bundled
+listener. These are software smoke tests, not cross-version upgrade or physical
+audio tests. Bluetooth reception remains Windows-only.
+
+The combined `sonimesh-controlled-lab-<full commit>` artifact retains these files:
 
 - `sonimesh-desktop-shell.exe` and `paired-audio-lab.exe`: Windows x64 release builds.
 - `opus-spike-debug.apk`: the Android experimental sender.
@@ -119,10 +165,9 @@ devices. The listener is a command-line executable that the shell starts without
 a console window. The packaging scripts' regressions run with
 `./tools/test-controlled-lab.ps1 -SelfTest` in CI.
 
-The Windows executables are unsigned and Android uses a debug signing key. A key
+The Windows executables and installer are unsigned and Android uses a debug signing key. A key
 may differ between CI runs; if Android rejects an update, uninstall the previous
 test APK first (which removes its saved settings). These are controlled lab
 packages using the public test identity, not signed releases or proof of audible
-playback. Intermediate `windows-lab-*` and `android-lab-*` artifacts are build
-components retained for seven days; use the final `sonimesh-controlled-lab-*`
-artifact when trying the complete workflow.
+playback. Intermediate `windows-lab-*`, `android-lab-*`, and `candidate-*` artifacts
+are build components retained for seven days; choose final `sonimesh-*` artifacts.
