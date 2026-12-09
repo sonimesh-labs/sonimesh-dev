@@ -204,15 +204,16 @@ jobs:
         if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Path target/ci-windows -ErrorAction Stop | Out-Null
-          Copy-Item -LiteralPath apps/desktop-ui/src-tauri/target/release/sonimesh-desktop-shell.exe -Destination target/ci-windows -ErrorAction Stop
-          Copy-Item -LiteralPath target/release/paired-audio-lab.exe -Destination target/ci-windows -ErrorAction Stop
+          $staging = Join-Path $env:RUNNER_TEMP 'sonimesh-windows-lab'
+          New-Item -ItemType Directory -Path $staging -ErrorAction Stop | Out-Null
+          Copy-Item -LiteralPath apps/desktop-ui/src-tauri/target/release/sonimesh-desktop-shell.exe -Destination $staging -ErrorAction Stop
+          Copy-Item -LiteralPath target/release/paired-audio-lab.exe -Destination $staging -ErrorAction Stop
       - name: Upload Windows lab components
         if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-lab-${{ github.sha }}
-          path: target/ci-windows/
+          path: ${{ runner.temp }}/sonimesh-windows-lab/
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
