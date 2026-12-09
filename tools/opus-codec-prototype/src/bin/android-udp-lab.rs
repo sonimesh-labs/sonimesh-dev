@@ -1,4 +1,6 @@
 //! Controlled-network UDP lab. ADB bootstrap is not authenticated pairing.
+// Unix uses only the CLI parser here; paired-audio-lab uses the playback helpers.
+#[cfg_attr(not(windows), allow(dead_code))]
 mod common;
 mod lab_control;
 mod lab_decoder;

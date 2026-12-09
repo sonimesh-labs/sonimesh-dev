@@ -55,3 +55,6 @@ try {
 } finally {
     if (Test-Path -LiteralPath $destination) { Remove-Item -LiteralPath $destination -Recurse -Force }
 }
+
+# The invalid-argument probe deliberately exits nonzero; do not leak it to CI.
+exit 0

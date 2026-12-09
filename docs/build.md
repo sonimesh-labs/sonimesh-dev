@@ -51,6 +51,8 @@ installer, portable archive, source metadata, and checksums into a new directory
 choose a new output path if it already exists. Local metadata records uncommitted
 changes; only clean CI builds qualify for final Actions artifacts. Builds are
 native to each host; Windows ARM64 and Intel macOS are not included.
+Run the complete sequence again after changing the source or switching branches;
+the collection command does not rebuild existing binaries or installers.
 
 ## Check a change
 

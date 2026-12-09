@@ -1973,6 +1973,21 @@ mod tests {
         RenderSource, SampleFormat,
     };
 
+    fn wait_for_media(receiver: &mut Receiver) -> Option<UdpPollOutcome> {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let outcome = poll_media(receiver).unwrap();
+            if !matches!(outcome, Some(UdpPollOutcome::Empty)) {
+                return outcome;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "loopback datagram was not received"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     #[test]
     fn injected_start_rejections_exhaust_after_twelve_three_attempt_sessions() {
         let mut remaining = 36;
@@ -2246,7 +2261,7 @@ mod tests {
             for packet in [&first, &third] {
                 sender.send_to(&packet.datagram, address).unwrap();
                 assert!(matches!(
-                    poll_media(&mut receiver).unwrap(),
+                    wait_for_media(&mut receiver),
                     Some(UdpPollOutcome::Processed { .. })
                 ));
             }
@@ -2318,7 +2333,7 @@ mod tests {
         let packet = sealer.seal(0, 40 * 960, &payload[..size]).unwrap();
         sender.send_to(&packet.datagram, address).unwrap();
         assert!(matches!(
-            poll_media(&mut receiver).unwrap(),
+            wait_for_media(&mut receiver),
             Some(UdpPollOutcome::Processed { .. })
         ));
         assert!(matches!(

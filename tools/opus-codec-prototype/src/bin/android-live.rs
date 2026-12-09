@@ -1,4 +1,6 @@
 //! Loopback-only ADB audio lab; this is not the SoniMesh wire protocol.
+// Unix uses only the CLI parser here; paired-audio-lab uses the playback helpers.
+#[cfg_attr(not(windows), allow(dead_code))]
 mod common;
 
 use std::{
