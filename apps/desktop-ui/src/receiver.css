@@ -447,8 +447,8 @@ input[type="range"] { width: 100%; min-width: 0; height: 26px; margin: 0; accent
 .modal-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 .modal-heading h2 { font-size: 15.5px; font-weight: 650; letter-spacing: -0.01em; }
 .icon-button {
-  width: 26px;
-  height: 26px;
+  width: 32px;
+  height: 32px;
   flex: 0 0 auto;
   display: grid;
   place-items: center;
@@ -497,7 +497,7 @@ input[type="range"] { width: 100%; min-width: 0; height: 26px; margin: 0; accent
 .toast-copy { flex: 1; min-width: 0; line-height: 1.45; }
 .toast-copy strong { display: block; margin-bottom: 1px; color: var(--ink-soft); font-weight: 650; }
 .toast-copy p { margin: 0; color: var(--ink-soft); overflow-wrap: anywhere; }
-.toast-close { width: 21px; height: 21px; flex: 0 0 auto; display: grid; place-items: center; padding: 0; border: 0; border-radius: 4px; color: var(--muted-quiet); background: transparent; }
+.toast-close { width: 28px; height: 28px; flex: 0 0 auto; display: grid; place-items: center; padding: 0; border: 0; border-radius: 5px; color: var(--muted-quiet); background: transparent; }
 .toast-close:hover { color: var(--ink); background: var(--surface-soft); }
 .toast-enter-active, .toast-leave-active { transition: opacity 150ms ease, transform 150ms ease; }
 .toast-enter-from, .toast-leave-to { opacity: 0; transform: translateY(5px); }

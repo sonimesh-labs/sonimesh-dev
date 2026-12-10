@@ -470,6 +470,25 @@ describe('receiver app', () => {
     expect(wrapper.find('#connection-help').exists()).toBe(false)
     expect(document.activeElement).toBe(helpButton.element)
   })
+  it('keeps keyboard focus inside the help dialog and wraps at both ends', async () => {
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'No sound? Get help')!.trigger('click')
+    const dialog = wrapper.get('#connection-help')
+    const controls = dialog.findAll('button, a[href]')
+    const first = controls[0]!
+    const last = controls[controls.length - 1]!
+    const firstElement = first.element as HTMLElement
+    const lastElement = last.element as HTMLElement
+
+    lastElement.focus()
+    await last.trigger('keydown', { key: 'Tab' })
+    expect(document.activeElement).toBe(firstElement)
+
+    firstElement.focus()
+    await first.trigger('keydown', { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(lastElement)
+  })
   it('opens the language menu directly from its toolbar button', async () => {
     const wrapper = mount(App, { attachTo: document.body })
     await flushPromises()

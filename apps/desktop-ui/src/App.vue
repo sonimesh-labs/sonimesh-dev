@@ -36,6 +36,7 @@ const languageButton = ref<HTMLButtonElement | null>(null)
 const localNetworkButton = ref<HTMLButtonElement | null>(null)
 const bluetoothView = ref<InstanceType<typeof BluetoothReceiver> | null>(null)
 const languageSettings = ref<HTMLElement | null>(null)
+const helpDialog = ref<HTMLElement | null>(null)
 const helpHeading = ref<HTMLElement | null>(null)
 const addressInput = ref<HTMLInputElement | null>(null)
 const connectionHeading = ref<HTMLElement | null>(null)
@@ -224,6 +225,24 @@ function onLanguageKeydown(event: KeyboardEvent) {
 
 function closeHelp() { help.value = false; helpButton.value?.focus() }
 function closeLanguage() { languageOpen.value = false; languageButton.value?.focus() }
+
+function onHelpKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') { event.preventDefault(); closeHelp(); return }
+  if (event.key !== 'Tab') return
+  const focusable = Array.from(helpDialog.value?.querySelectorAll<HTMLElement>(
+    'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+  ) ?? []).filter(element => element.getAttribute('aria-hidden') !== 'true')
+  if (!focusable.length) { event.preventDefault(); helpHeading.value?.focus(); return }
+  const first = focusable[0]!
+  const last = focusable[focusable.length - 1]!
+  if (event.shiftKey && (document.activeElement === first || !helpDialog.value?.contains(document.activeElement))) {
+    event.preventDefault()
+    last.focus()
+  } else if (!event.shiftKey && (document.activeElement === last || !helpDialog.value?.contains(document.activeElement))) {
+    event.preventDefault()
+    first.focus()
+  }
+}
 
 function closeLanguageOnOutsidePress(event: Event) {
   const target = event.target
@@ -531,7 +550,7 @@ async function copyInvitation() {
     </footer>
 
     <div v-if="help && snapshot && !bluetoothOpen" class="modal-backdrop" @click.self="closeHelp">
-      <section id="connection-help" class="modal-card help-card" role="dialog" aria-modal="true" aria-labelledby="help-title" @keydown.esc.stop.prevent="closeHelp">
+      <section id="connection-help" ref="helpDialog" class="modal-card help-card" role="dialog" aria-modal="true" aria-labelledby="help-title" @keydown="onHelpKeydown">
         <header class="modal-heading">
           <h2 id="help-title" ref="helpHeading" tabindex="-1">{{ t("Let’s get your audio connected") }}</h2>
           <button class="icon-button" :aria-label="t('Close help')" :title="t('Close help')" @click="closeHelp"><X :size="16" aria-hidden="true" /></button>
