@@ -15,6 +15,7 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.widget.Button
 import android.widget.ImageView
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -33,19 +34,20 @@ internal class SharingView(
     private val onSettings: () -> Unit,
 ) {
     private val dark = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-    private val ink = Color.parseColor(if (dark) "#E4EEEA" else "#182C29")
-    private val muted = Color.parseColor(if (dark) "#A5B8AF" else "#60706B")
-    private val surface = Color.parseColor(if (dark) "#1B2723" else "#FFFFFF")
-    private val canvas = Color.parseColor(if (dark) "#121B19" else "#F3F6F4")
-    private val accent = Color.parseColor(if (dark) "#73D6B8" else "#087968")
-    private val soft = Color.parseColor(if (dark) "#263D34" else "#E5F3ED")
-    private val attention = Color.parseColor(if (dark) "#F2D4A4" else "#895016")
-    private val attentionSurface = Color.parseColor(if (dark) "#3F321F" else "#FFF0DC")
-    private val onAccent = Color.parseColor(if (dark) "#102D23" else "#FFFFFF")
+    private val ink = Color.parseColor(if (dark) "#E7EFEB" else "#17211E")
+    private val muted = Color.parseColor(if (dark) "#98AAA3" else "#63716C")
+    private val surface = Color.parseColor(if (dark) "#18221E" else "#FFFFFF")
+    private val surfaceSoft = Color.parseColor(if (dark) "#1E2925" else "#F4F7F5")
+    private val canvas = Color.parseColor(if (dark) "#101714" else "#EEF1EF")
+    private val accent = Color.parseColor(if (dark) "#5CCFB4" else "#0C7A69")
+    private val soft = Color.parseColor(if (dark) "#1D3A32" else "#E3F2ED")
+    private val attention = Color.parseColor(if (dark) "#E8BD7E" else "#9A5A12")
+    private val attentionSurface = Color.parseColor(if (dark) "#3A2E1B" else "#FFF2DC")
+    private val onAccent = Color.parseColor(if (dark) "#0B2A22" else "#FFFFFF")
     private val root = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
         val gutter = if (activity.resources.configuration.screenWidthDp >= 600) 64 else 20
-        setPadding(dp(gutter), dp(16), dp(gutter), dp(24))
+        setPadding(dp(gutter), dp(8), dp(gutter), dp(16))
     }
     val view = ScrollView(activity).apply {
         isFillViewport = true
@@ -59,9 +61,9 @@ internal class SharingView(
             insets
         }
     }
-    private val title = label("", 24, ink, true)
-    private val detail = label("", 15, muted)
-    private val target = label("", 17, ink, true)
+    private val title = label("", 18, ink, true)
+    private val detail = label("", 14, muted)
+    private val target = label("", 14, ink, true)
     private val targetHint = label("", 13, muted)
     private val message = label("", 14, muted)
     private val primary = button(R.string.connect_computer, true, onPrimary)
@@ -73,8 +75,8 @@ internal class SharingView(
     private val statusIcon = ImageView(activity).apply {
         setImageResource(R.drawable.ic_computer)
         imageTintList = ColorStateList.valueOf(accent)
-        setPadding(dp(14), dp(14), dp(14), dp(14))
-        background = rounded(soft, 18)
+        setPadding(dp(8), dp(8), dp(8), dp(8))
+        background = rounded(soft, 10)
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
     private val progress = ProgressBar(activity).apply {
@@ -92,58 +94,67 @@ internal class SharingView(
     private var renderedPhase: SharingPhase? = null
 
     init {
-        val header = LinearLayout(activity).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            if (activity.resources.configuration.fontScale >= 1.5f) orientation = LinearLayout.VERTICAL
+        val header = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
+        val brand = ImageView(activity).apply {
+            setImageResource(R.drawable.ic_headphones)
+            imageTintList = ColorStateList.valueOf(onAccent)
+            background = rounded(accent, 8)
+            contentDescription = null
         }
-        header.addView(label(activity.getString(R.string.app_name), 20, ink, true), if (header.orientation == LinearLayout.HORIZONTAL) LinearLayout.LayoutParams(0, -2, 1f) else full())
-        root.addView(header)
+        header.addView(brand, LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(9) })
+        header.addView(label(activity.getString(R.string.app_name), 15, ink, true), LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(ImageButton(activity).apply {
+            contentDescription = activity.getString(R.string.language)
+            setImageResource(R.drawable.ic_globe)
+            imageTintList = ColorStateList.valueOf(muted)
+            background = RippleDrawable(ColorStateList.valueOf(if (dark) 0x2473D6B8 else 0x24087968), rounded(Color.TRANSPARENT, 8), rounded(surface, 8))
+            scaleType = ImageView.ScaleType.CENTER
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            stateListAnimator = null
+            setOnClickListener { AppLanguage.choose(activity, !active) }
+        }, LinearLayout.LayoutParams(dp(44), dp(44)))
+        root.addView(header, full())
         val hero = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(20), dp(24), dp(20), dp(20))
-            background = rounded(surface, 20)
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            background = rounded(surface, 14)
         }
-        hero.addView(statusVisual, LinearLayout.LayoutParams(dp(60), dp(60)).apply { bottomMargin = dp(16) })
-        title.gravity = Gravity.CENTER
+        val statusHeading = LinearLayout(activity).apply {
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        statusHeading.addView(statusVisual, LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(10) })
+        val statusCopy = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        title.gravity = Gravity.START
         title.isAccessibilityHeading = true
         title.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        detail.gravity = Gravity.CENTER
-        hero.addView(title, full())
-        hero.addView(detail, full(8))
+        detail.gravity = Gravity.START
+        statusCopy.addView(title, full())
+        statusCopy.addView(detail, full(3))
+        statusHeading.addView(statusCopy, LinearLayout.LayoutParams(0, -2, 1f))
+        hero.addView(statusHeading)
         destination.apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(soft, 14)
-            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = rounded(surfaceSoft, 9)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             isScreenReaderFocusable = true
         }
-        destination.addView(label(activity.getString(R.string.target_caption), 11, muted, true))
-        destination.addView(target, full(8))
-        destination.addView(targetHint, full(6))
-        hero.addView(destination, full(20))
+        destination.addView(label(activity.getString(R.string.target_caption), 10, muted, true))
+        destination.addView(target, full(4))
+        destination.addView(targetHint, full(3))
+        hero.addView(destination, full(14))
         message.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         message.setPadding(dp(14), dp(12), dp(14), dp(12))
         hero.addView(message, full(16))
-        hero.addView(primary, full(20))
-        hero.addView(settings, full(8))
-        hero.addView(unmute, full(8))
-        hero.addView(paste, full(8))
-        hero.addView(change, full(8))
-        root.addView(hero, full(20))
-        val footer = LinearLayout(activity).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            if (activity.resources.configuration.fontScale >= 1.3f || activity.resources.configuration.screenWidthDp < 360) orientation = LinearLayout.VERTICAL
-        }
+        hero.addView(primary, full(14))
+        hero.addView(settings, full(6))
+        hero.addView(unmute, full(6))
+        hero.addView(paste, full(6))
+        hero.addView(change, full(6))
+        root.addView(hero, full(10))
+        val footer = LinearLayout(activity).apply { gravity = Gravity.BOTTOM }
         val helpButton = button(R.string.help_action, false) { showHelp() }
-        val languageButton = button(R.string.language, false) { AppLanguage.choose(activity, !active) }
-        if (footer.orientation == LinearLayout.HORIZONTAL) {
-            footer.addView(helpButton, LinearLayout.LayoutParams(0, -2, 1f))
-            footer.addView(languageButton, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) })
-        } else {
-            footer.addView(helpButton, full())
-            footer.addView(languageButton, full(8))
-        }
-        root.addView(footer, full(12))
+        footer.addView(helpButton, full())
+        root.addView(footer, LinearLayout.LayoutParams(-1, 0, 1f))
     }
 
     fun render(phase: SharingPhase, hasInvitation: Boolean, address: String, rawMessage: String, busy: Boolean, mutedSending: Boolean, phonePlayback: Boolean) {
