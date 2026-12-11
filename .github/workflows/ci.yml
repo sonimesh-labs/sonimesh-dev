@@ -259,7 +259,7 @@ jobs:
         include:
           - os: ubuntu-24.04
             platform: linux-x64
-          - os: macos-15
+          - os: macos-latest
             platform: macos-arm64
     steps:
       - uses: actions/checkout@v4
