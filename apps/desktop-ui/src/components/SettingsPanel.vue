@@ -43,6 +43,7 @@ const canTestOutput = computed(() => Boolean(
   && !props.snapshot.lab?.running,
 ))
 const settingsBusy = computed(() => props.autostartBusy || props.hideOnAutostartBusy)
+const hideOnAutostartDisabled = computed(() => settingsBusy.value || !props.settings?.autostartEnabled)
 
 function focusableElements() {
   return Array.from(dialog.value?.querySelectorAll<HTMLElement>(
@@ -162,7 +163,7 @@ watch(() => props.open, async open => {
             </button>
           </div>
 
-          <div class="settings-row">
+          <div class="settings-row" :class="{ 'is-disabled': hideOnAutostartDisabled }">
             <div class="settings-row-copy">
               <span id="hide-on-autostart-label">{{ t('Hide to tray after startup') }}</span>
               <p id="hide-on-autostart-description">{{ t('Only applies when startup is enabled. Closing the window always hides it to the tray.') }}</p>
@@ -174,7 +175,7 @@ watch(() => props.open, async open => {
               :aria-checked="Boolean(settings?.hideOnAutostart)"
               aria-labelledby="hide-on-autostart-label"
               aria-describedby="hide-on-autostart-description"
-              :disabled="settingsBusy || !settings?.autostartEnabled"
+              :disabled="hideOnAutostartDisabled"
               @click="emit('setHideOnAutostart', !settings?.hideOnAutostart)"
             >
               <span class="switch-track" aria-hidden="true"><span /></span>
@@ -255,6 +256,7 @@ watch(() => props.open, async open => {
 .settings-section-heading h3, .settings-about h3 { color: var(--ink); font-size: 12.5px; font-weight: 700; }
 .settings-section-heading p, .settings-about p { margin-top: 2px; color: var(--muted); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
 .settings-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.settings-row.is-disabled .settings-row-copy { opacity: 0.62; }
 .settings-row-copy { min-width: 0; }
 .settings-row-copy > span { color: var(--ink-soft); font-size: 12px; font-weight: 650; line-height: 1.35; }
 .settings-row-copy p, .settings-note, .settings-inline-action span { margin-top: 2px; color: var(--muted); font-size: 10.5px; line-height: 1.45; }
@@ -267,6 +269,7 @@ watch(() => props.open, async open => {
 .settings-switch[aria-checked="true"] .switch-track { border-color: var(--accent); background: var(--accent); }
 .settings-switch[aria-checked="true"] .switch-track span { background: #fff; transform: translateX(14px); }
 .settings-switch:focus-visible { outline: 3px solid rgba(54, 200, 182, 0.32); outline-offset: 2px; }
+.settings-switch:disabled { cursor: not-allowed; opacity: 0.5; }
 .settings-field { display: grid; gap: 5px; color: var(--ink-soft); font-size: 11.5px; font-weight: 650; }
 .settings-field select { width: 100%; min-height: 38px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--surface); }
 .settings-actions { display: flex; flex-wrap: wrap; gap: 7px; }

@@ -1291,6 +1291,10 @@ fn tray_tooltip(presentation: &TrayPresentation) -> String {
     format!("SoniMesh — {}", tray_status_text(presentation))
 }
 
+fn tray_mute_available(presentation: &TrayPresentation) -> bool {
+    presentation.source == TraySource::LocalNetwork && presentation.muted.is_some()
+}
+
 fn build_tray_menu(
     app: &AppHandle,
     presentation: &TrayPresentation,
@@ -1309,8 +1313,7 @@ fn build_tray_menu(
         true,
         None::<&str>,
     )?;
-    let mute = (presentation.source == TraySource::LocalNetwork
-        && presentation.status == TrayStatus::Connected)
+    let mute = tray_mute_available(presentation)
         .then(|| {
             MenuItem::with_id(
                 app,
@@ -1320,7 +1323,7 @@ fn build_tray_menu(
                 } else {
                     &presentation.labels.mute
                 },
-                presentation.muted.is_some(),
+                true,
                 None::<&str>,
             )
         })
@@ -1771,13 +1774,13 @@ fn main() {
 mod tests {
     use super::{
         DesktopCapabilities, DesktopPreferences, DesktopSnapshot, OutputDevice, OutputInventory,
-        OutputTestTone, TraySource, TrayStatus, autostart_command, begin_exit,
+        OutputTestTone, TrayPresentation, TraySource, TrayStatus, autostart_command, begin_exit,
         close_request_hides_window, is_autostart_args, load_desktop_preferences,
         load_selected_output, local_network_tray_state, persist_output_preference,
         refresh_output_selection, release_failed_exit, resolve_output_selection,
         save_desktop_preferences, save_selected_output, select_available_output,
-        startup_should_hide, startup_should_repair_autostart, usable_lab_addresses,
-        validate_lab_output_id,
+        startup_should_hide, startup_should_repair_autostart, tray_mute_available,
+        usable_lab_addresses, validate_lab_output_id,
     };
     use sonimesh_paired_lab_control::LabSnapshot;
     use sonimesh_platform::RenderSource;
@@ -1865,6 +1868,23 @@ mod tests {
             local_network_tray_state(&lab),
             (TrayStatus::Error, TraySource::LocalNetwork, Some(true))
         );
+    }
+
+    #[test]
+    fn tray_mute_stays_available_during_a_recoverable_action_error() {
+        let presentation = TrayPresentation {
+            status: TrayStatus::Error,
+            source: TraySource::LocalNetwork,
+            muted: Some(false),
+            ..TrayPresentation::default()
+        };
+
+        assert!(tray_mute_available(&presentation));
+        assert!(!tray_mute_available(&TrayPresentation {
+            source: TraySource::Bluetooth,
+            ..presentation
+        }));
+        assert!(!tray_mute_available(&TrayPresentation::default()));
     }
 
     #[test]

@@ -121,6 +121,15 @@ describe('SettingsPanel', () => {
     expect(wrapper.emitted('setHideOnAutostart')).toEqual([[true]])
   })
 
+  it('visually marks the dependent hide preference as disabled when startup is off', async () => {
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    const hideOnAutostart = wrapper.get('[role="switch"][aria-labelledby="hide-on-autostart-label"]')
+    expect(hideOnAutostart.attributes('disabled')).toBeDefined()
+    expect(hideOnAutostart.element.closest('.settings-row')?.classList.contains('is-disabled')).toBe(true)
+  })
+
   it('disables all switches while either settings mutation is pending', async () => {
     const wrapper = mountPanel({
       settings: settings({ autostartEnabled: true }),
