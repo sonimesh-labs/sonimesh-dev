@@ -565,11 +565,9 @@ fn desktop_set_autostart(
     state: tauri::State<'_, DesktopPreferencesState>,
     enabled: bool,
 ) -> Result<DesktopSettingsView, String> {
+    let preferences = current_desktop_preferences(&state)?;
     let autostart_enabled = set_autostart(&app, enabled)?;
-    Ok(desktop_settings_view(
-        &current_desktop_preferences(&state)?,
-        autostart_enabled,
-    ))
+    Ok(desktop_settings_view(&preferences, autostart_enabled))
 }
 
 #[tauri::command]
@@ -1463,8 +1461,14 @@ fn lab_status_is_error(status: &str) -> bool {
 }
 
 fn local_network_tray_state(lab: &LabSnapshot) -> (TrayStatus, TraySource, Option<bool>) {
+    let source = if lab.running || lab.session_active {
+        TraySource::LocalNetwork
+    } else {
+        TraySource::None
+    };
+    let muted = if lab.session_active { lab.muted } else { None };
     if lab_status_is_error(&lab.status) {
-        (TrayStatus::Error, TraySource::None, None)
+        (TrayStatus::Error, source, muted)
     } else if lab.session_active {
         (TrayStatus::Connected, TraySource::LocalNetwork, lab.muted)
     } else if lab.running {
@@ -1562,8 +1566,12 @@ fn toggle_tray_mute(app: &AppHandle) {
     let Some(state) = app.try_state::<Mutex<ShellState>>() else {
         return;
     };
-    let Ok(mut state) = state.try_lock() else {
-        return;
+    let mut state = match state.try_lock() {
+        Ok(state) => state,
+        Err(_) => {
+            mark_tray_action_failed(app);
+            return;
+        }
     };
     let lab = state.lab.refresh();
     let Some(muted) = lab.muted.filter(|_| lab.session_active) else {
@@ -1841,7 +1849,21 @@ mod tests {
 
         assert_eq!(
             local_network_tray_state(&lab),
-            (TrayStatus::Error, TraySource::None, None)
+            (TrayStatus::Error, TraySource::LocalNetwork, None)
+        );
+    }
+
+    #[test]
+    fn tray_error_keeps_active_session_controls_available() {
+        let mut lab = LabSnapshot::default();
+        lab.running = true;
+        lab.session_active = true;
+        lab.muted = Some(true);
+        lab.status = "Session failed; waiting for Android".into();
+
+        assert_eq!(
+            local_network_tray_state(&lab),
+            (TrayStatus::Error, TraySource::LocalNetwork, Some(true))
         );
     }
 
@@ -1864,6 +1886,12 @@ mod tests {
 
         std::fs::create_dir_all(&directory).unwrap();
         std::fs::write(&path, b"not json").unwrap();
+        assert_eq!(
+            load_desktop_preferences(&path),
+            DesktopPreferences::default()
+        );
+
+        std::fs::write(&path, br#"{"hideOnAutostart":false,"trayLocale":"ja"}"#).unwrap();
         assert_eq!(
             load_desktop_preferences(&path),
             DesktopPreferences::default()
