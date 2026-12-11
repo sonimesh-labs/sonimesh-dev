@@ -17,7 +17,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # Reusable calls inherit the caller's workflow name, so scope this group by
+  # responsibility instead of github.workflow to avoid caller self-cancellation.
+  group: sonimesh-validation-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:

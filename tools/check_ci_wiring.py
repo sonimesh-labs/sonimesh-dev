@@ -67,6 +67,12 @@ GRADLE_TASKS = (
 )
 VALIDATION_WORKFLOW = "./.github/workflows/validate.yml"
 PACKAGE_WORKFLOW = "./.github/workflows/package.yml"
+VALIDATION_NAME = "Validation CI"
+BUILD_NAME = "Build CI"
+VALIDATION_CONCURRENCY_GROUP = (
+    "sonimesh-validation-${{ github.event.pull_request.number || github.ref }}"
+)
+BUILD_CONCURRENCY_GROUP = "sonimesh-build-${{ github.ref }}"
 
 
 def discover_tools() -> list[str]:
@@ -169,6 +175,25 @@ def ci_trigger_errors(workflow: dict) -> list[str]:
     return errors
 
 
+def workflow_concurrency_errors(
+    workflow: dict, expected_name: str, expected_group: str, label: str
+) -> list[str]:
+    """Require stable names and responsibility-scoped self-cancellation groups."""
+    errors: list[str] = []
+    if workflow.get("name") != expected_name:
+        errors.append(f"{label} must be named {expected_name}")
+
+    concurrency = workflow.get("concurrency")
+    if not isinstance(concurrency, dict):
+        errors.append(f"{label} must declare workflow concurrency")
+    else:
+        if concurrency.get("group") != expected_group:
+            errors.append(f"{label} concurrency group must be {expected_group}")
+        if str(concurrency.get("cancel-in-progress", "")).lower() != "true":
+            errors.append(f"{label} must cancel superseded runs")
+    return errors
+
+
 def ci_wiring_errors(ci_text: str) -> list[str]:
     """Returns missing checker modes, stale references, and missing build gates."""
     try:
@@ -210,6 +235,11 @@ def ci_wiring_errors(ci_text: str) -> list[str]:
             errors.append(f"CI is missing Gradle task: {task}")
     workflow = yaml.load(ci_text, Loader=WorkflowLoader)
     errors.extend(ci_trigger_errors(workflow))
+    errors.extend(
+        workflow_concurrency_errors(
+            workflow, VALIDATION_NAME, VALIDATION_CONCURRENCY_GROUP, "Validation CI"
+        )
+    )
     return errors
 
 
@@ -223,6 +253,11 @@ def build_wiring_errors(build_text: str) -> list[str]:
         return ["build workflow must contain a jobs mapping"]
 
     errors: list[str] = []
+    errors.extend(
+        workflow_concurrency_errors(
+            workflow, BUILD_NAME, BUILD_CONCURRENCY_GROUP, "Build CI"
+        )
+    )
     triggers = workflow.get("on")
     if not isinstance(triggers, dict) or set(triggers) != {"workflow_dispatch"}:
         errors.append("Build workflow must be manual-only")
@@ -281,6 +316,7 @@ def wired_ci_document() -> dict:
     lines.extend(BUILD_COMMANDS)
     lines.append("./gradlew " + " ".join(GRADLE_TASKS) + " --no-daemon")
     return {
+        "name": VALIDATION_NAME,
         "on": {
             "push": {"branches": ["main"]},
             "pull_request": None,
@@ -291,6 +327,10 @@ def wired_ci_document() -> dict:
                 }
             },
         },
+        "concurrency": {
+            "group": VALIDATION_CONCURRENCY_GROUP,
+            "cancel-in-progress": True,
+        },
         "jobs": {
             "desktop-ui": {"runs-on": "ubuntu-latest", "steps": [{"run": "\n".join(lines) + "\n"}]},
         },
@@ -299,7 +339,12 @@ def wired_ci_document() -> dict:
 
 def wired_build_document() -> dict:
     return {
+        "name": BUILD_NAME,
         "on": {"workflow_dispatch": None},
+        "concurrency": {
+            "group": BUILD_CONCURRENCY_GROUP,
+            "cancel-in-progress": True,
+        },
         "jobs": {
             "validation": {"uses": VALIDATION_WORKFLOW, "with": {"publish_artifacts": True}},
             "package": {"needs": ["validation"], "uses": PACKAGE_WORKFLOW},
@@ -426,6 +471,26 @@ class CiWiringTests(unittest.TestCase):
     def test_ci_does_not_publish_artifacts_by_default(self) -> None:
         self.workflow["on"]["workflow_call"]["inputs"]["publish_artifacts"]["default"] = True
         self.assertIn("CI must not publish artifacts by default", self.errors())
+
+    def test_validation_concurrency_group_is_responsibility_scoped(self) -> None:
+        self.workflow["concurrency"]["group"] = "Validation CI-${{ github.ref }}"
+        self.assertIn(
+            f"Validation CI concurrency group must be {VALIDATION_CONCURRENCY_GROUP}",
+            self.errors(),
+        )
+
+    def test_build_and_validation_concurrency_groups_are_distinct(self) -> None:
+        self.build["concurrency"]["group"] = VALIDATION_CONCURRENCY_GROUP
+        self.assertIn(
+            f"Build CI concurrency group must be {BUILD_CONCURRENCY_GROUP}",
+            self.build_errors(),
+        )
+
+    def test_workflow_display_names_are_stable(self) -> None:
+        self.workflow["name"] = "CI"
+        self.build["name"] = "Release"
+        self.assertIn("Validation CI must be named Validation CI", self.errors())
+        self.assertIn("Build CI must be named Build CI", self.build_errors())
 
     def test_cargo_building_without_running_tests_is_not_a_gate(self) -> None:
         command = "cargo test --locked --workspace --all-targets --all-features"

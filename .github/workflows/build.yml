@@ -7,7 +7,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # A called reusable workflow inherits this workflow name. Keep the manual
+  # build group distinct so validation cannot cancel its own caller.
+  group: sonimesh-build-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
