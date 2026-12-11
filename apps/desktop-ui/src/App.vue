@@ -33,11 +33,14 @@ const bluetoothOpen = ref(false)
 const bluetoothPhase = ref<BluetoothPlaybackState>('idle')
 const switchingBluetooth = ref(false)
 const languageOpen = ref(false)
+const outputOpen = ref(false)
 const helpButton = ref<HTMLButtonElement | null>(null)
 const languageButton = ref<HTMLButtonElement | null>(null)
+const outputButton = ref<HTMLButtonElement | null>(null)
 const localNetworkButton = ref<HTMLButtonElement | null>(null)
 const bluetoothView = ref<InstanceType<typeof BluetoothReceiver> | null>(null)
 const languageSettings = ref<HTMLElement | null>(null)
+const outputSettings = ref<HTMLElement | null>(null)
 const helpDialog = ref<HTMLElement | null>(null)
 const helpHeading = ref<HTMLElement | null>(null)
 const addressInput = ref<HTMLInputElement | null>(null)
@@ -90,6 +93,7 @@ function notify(kind: ToastKind, message: string, options: { title?: string, dur
 onBeforeUnmount(() => {
   disposed = true
   document.removeEventListener('pointerdown', closeLanguageOnOutsidePress)
+  document.removeEventListener('pointerdown', closeOutputOnOutsidePress)
   for (const toast of toasts.value) clearTimeout(toast.timer)
 })
 
@@ -146,6 +150,7 @@ const actualOutput = computed(() => {
   return devices.find(device => device.id === (lab.value.running ? id : snapshot.value?.selectedOutputId))?.label
     ?? t(id ? 'Selected output unavailable' : 'No output connected')
 })
+const outputMenuName = computed(() => bluetoothOpen.value ? t('Bluetooth system playback') : actualOutput.value)
 const switchMessage = computed(() => {
   const status = lab.value.outputSwitch?.status
   if (status === 'pending') return 'Switching output…'
@@ -175,12 +180,18 @@ watch(() => lab.value.sessionActive, active => {
     connectionOptions.value = false
     help.value = false
     languageOpen.value = false
+    outputOpen.value = false
   }
 })
 
 watch(languageOpen, open => {
   if (open) document.addEventListener('pointerdown', closeLanguageOnOutsidePress)
   else document.removeEventListener('pointerdown', closeLanguageOnOutsidePress)
+})
+
+watch(outputOpen, open => {
+  if (open) document.addEventListener('pointerdown', closeOutputOnOutsidePress)
+  else document.removeEventListener('pointerdown', closeOutputOnOutsidePress)
 })
 
 watch(controlError, message => {
@@ -198,11 +209,13 @@ watch(switchMessage, message => {
 async function toggleHelp() {
   help.value = !help.value
   languageOpen.value = false
+  outputOpen.value = false
   if (help.value) { await nextTick(); helpHeading.value?.focus() }
 }
 
 async function toggleLanguage() {
   if (languageOpen.value) { closeLanguage(); return }
+  outputOpen.value = false
   languageOpen.value = true
   const selected = languageItems.value.findIndex(item => item.value === languagePreference.value)
   languageFocusIndex.value = Math.max(selected, 0)
@@ -239,6 +252,26 @@ function onLanguageKeydown(event: KeyboardEvent) {
 function closeHelp() { help.value = false; helpButton.value?.focus() }
 function closeLanguage() { languageOpen.value = false; languageButton.value?.focus() }
 
+async function toggleOutput() {
+  if (outputOpen.value) { closeOutput(); return }
+  languageOpen.value = false
+  outputOpen.value = true
+  await nextTick()
+  outputSettings.value?.querySelector<HTMLElement>('select, button')?.focus()
+}
+
+function closeOutput(restoreFocus = true) {
+  outputOpen.value = false
+  if (restoreFocus) outputButton.value?.focus()
+}
+
+function onOutputKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    closeOutput()
+  }
+}
+
 function onHelpKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') { event.preventDefault(); closeHelp(); return }
   if (event.key !== 'Tab') return
@@ -263,6 +296,21 @@ function closeLanguageOnOutsidePress(event: Event) {
   languageOpen.value = false
 }
 
+function closeOutputOnOutsidePress(event: Event) {
+  const target = event.target
+  if (target instanceof Node && (outputSettings.value?.contains(target) || outputButton.value?.contains(target))) return
+  closeOutput(false)
+}
+
+async function openWindowsSoundSettings() {
+  try {
+    await desktopBridge.openSoundSettings()
+    closeOutput(false)
+  } catch (error) {
+    notify('error', userError(error instanceof Error ? error.message : String(error)), { title: t('Audio output') })
+  }
+}
+
 async function openBluetooth() {
   if (working.value || labHostsBusy.value || lab.value.sessionActive) return
   switchingBluetooth.value = true
@@ -273,6 +321,7 @@ async function openBluetooth() {
     }
     help.value = false
     languageOpen.value = false
+    outputOpen.value = false
     connectionOptions.value = false
     bluetoothPhase.value = 'idle'
     bluetoothOpen.value = true
@@ -282,6 +331,7 @@ async function openBluetooth() {
 }
 
 async function closeBluetooth() {
+  outputOpen.value = false
   bluetoothPhase.value = 'idle'
   bluetoothOpen.value = false
   await nextTick()
@@ -444,6 +494,38 @@ async function copyInvitation() {
             <DeviceIcon name="bluetooth" :size="14" /><span>{{ t('Bluetooth') }}</span>
           </button>
         </div>
+        <div v-if="snapshot" class="output-anchor">
+          <button ref="outputButton" class="toolbar-action compact" :class="{ 'is-open': outputOpen }" :aria-expanded="outputOpen" aria-haspopup="dialog" aria-controls="output-settings" :aria-label="`${t('Audio output')}: ${outputMenuName}`" :title="t('Audio output')" @click="toggleOutput">
+            <DeviceIcon name="headphones" :size="17" />
+          </button>
+          <div v-show="outputOpen" id="output-settings" ref="outputSettings" class="app-menu output-menu" role="dialog" :aria-label="t('Audio output')" @keydown="onOutputKeydown">
+            <div class="output-menu-heading">
+              <div>
+                <strong>{{ t("Audio output") }}</strong>
+                <p class="actual-output">{{ outputMenuName }}</p>
+              </div>
+              <button v-if="!bluetoothOpen" class="text-button" :disabled="working || preview" @click="refreshOutputDevices">{{ t("Refresh outputs") }}</button>
+            </div>
+            <template v-if="!bluetoothOpen">
+              <label class="sr-only" for="receiver-output">{{ t("Audio output") }}</label>
+              <select id="receiver-output" :value="outputValue" :disabled="working || labHostsBusy || (choosingNetwork && lab.running) || Boolean(snapshotError) || lab.outputSwitch?.status === 'pending'" @change="changeOutput">
+                <option value="">{{ t("Follow system default") }}</option>
+                <option v-for="device in snapshot.outputDevices" :key="device.id" :value="device.id">{{ device.label }}</option>
+                <option v-if="outputValue && !snapshot.outputDevices.some(device => device.id === outputValue)" :value="outputValue">{{ t("Selected output unavailable") }}</option>
+              </select>
+              <p v-if="lab.running && !lab.sessionActive" class="small-copy">{{ t("Changing the output creates a new connection code.") }}</p>
+              <p v-if="switchMessage === 'Switching output…'" class="small-copy" role="status">{{ t(switchMessage) }}</p>
+              <div v-if="outputInventoryError || !snapshot.outputDevices.length" class="output-notice" :role="outputInventoryError ? 'alert' : 'status'">
+                <p class="small-copy">{{ t(outputInventoryError || 'No output devices found. Connect an output device, then refresh.') }}</p>
+              </div>
+              <p v-if="!lab.running && snapshot.output.selectionFallback" class="small-copy">{{ t("Your saved output is unavailable. Using {p0}.", { p0: actualOutput }) }}</p>
+            </template>
+            <template v-else>
+              <p class="small-copy">{{ t("Bluetooth uses the Windows playback device. Choose it in Windows sound settings.") }}</p>
+              <button class="button secondary output-settings-button" @click="openWindowsSoundSettings">{{ t("Open Windows sound settings") }}</button>
+            </template>
+          </div>
+        </div>
         <div class="language-anchor">
           <button ref="languageButton" class="toolbar-action compact" :class="{ 'is-open': languageOpen }" :aria-expanded="languageOpen" aria-haspopup="menu" aria-controls="language-settings" :aria-label="t('Language')" :title="t('Language')" @click="toggleLanguage">
             <Globe :size="17" aria-hidden="true" />
@@ -528,16 +610,8 @@ async function copyInvitation() {
             <button v-if="lab.running" class="text-button disconnect" :disabled="working" @click="disconnect">{{ t(lab.sessionActive ? 'Disconnect phone' : 'Stop waiting') }}</button>
           </section>
         </template>
-        <section v-if="snapshot && !bluetoothOpen" class="receiver-card output-card" aria-labelledby="output-title">
-          <div class="output-row"><span class="output-symbol"><DeviceIcon name="headphones" :size="18" /></span><div><h2 id="output-title">{{ t("Audio output") }}</h2><p class="actual-output">{{ actualOutput }}</p></div></div>
-          <label class="sr-only" for="receiver-output">{{ t("Audio output") }}</label>
-          <select id="receiver-output" :value="outputValue" :disabled="working || labHostsBusy || (choosingNetwork && lab.running) || Boolean(snapshotError) || lab.outputSwitch?.status === 'pending'" @change="changeOutput">
-            <option value="">{{ t("Follow system default") }}</option>
-            <option v-for="device in snapshot.outputDevices" :key="device.id" :value="device.id">{{ device.label }}</option>
-            <option v-if="outputValue && !snapshot.outputDevices.some(device => device.id === outputValue)" :value="outputValue">{{ t("Selected output unavailable") }}</option>
-          </select>
-          <p v-if="lab.running && !lab.sessionActive" class="small-copy">{{ t("Changing the output creates a new connection code.") }}</p>
-          <p v-if="switchMessage === 'Switching output…'" class="small-copy" role="status">{{ t(switchMessage) }}</p>
+        <section v-if="snapshot && !bluetoothOpen && (lab.sessionActive || outputInventoryError || !snapshot.outputDevices.length || snapshot.output.selectionFallback)" class="receiver-card output-card" :aria-labelledby="outputInventoryError || !snapshot.outputDevices.length ? 'output-title' : undefined" :aria-label="outputInventoryError || !snapshot.outputDevices.length ? undefined : t('Audio output')">
+          <div v-if="outputInventoryError || !snapshot.outputDevices.length" class="output-row"><span class="output-symbol"><DeviceIcon name="headphones" :size="18" /></span><div><h2 id="output-title">{{ t("Audio output") }}</h2><p class="actual-output">{{ actualOutput }}</p></div></div>
           <div v-if="outputInventoryError || !snapshot.outputDevices.length" class="output-notice" :role="outputInventoryError ? 'alert' : 'status'"><p class="small-copy">{{ t(outputInventoryError || 'No output devices found. Connect an output device, then refresh.') }}</p><button class="text-button" :disabled="working || preview" @click="refreshOutputDevices">{{ t("Refresh outputs") }}</button></div>
           <p v-if="!lab.running && snapshot.output.selectionFallback" class="small-copy">{{ t("Your saved output is unavailable. Using {p0}.", { p0: actualOutput }) }}</p>
 

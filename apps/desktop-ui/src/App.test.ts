@@ -6,7 +6,7 @@ import { receiverState, invitationPayload } from './receiver-state'
 const bridge = vi.hoisted(() => ({
   snapshot: vi.fn(), labHosts: vi.fn(), labStart: vi.fn(), labStop: vi.fn(),
   labControl: vi.fn(), labSwitchOutput: vi.fn(), selectOutput: vi.fn(),
-  refreshOutputDevices: vi.fn(), testOutput: vi.fn(),
+  refreshOutputDevices: vi.fn(), openSoundSettings: vi.fn(), testOutput: vi.fn(),
   bluetooth: { openSettings: vi.fn(), sources: vi.fn(), connect: vi.fn(), status: vi.fn(), retry: vi.fn(), disconnect: vi.fn() },
 }))
 vi.mock('./bridge', async importOriginal => ({
@@ -33,6 +33,7 @@ beforeEach(async () => {
   bridge.labHosts.mockResolvedValue(['192.168.1.5'])
   bridge.labStart.mockResolvedValue(waiting)
   bridge.labStop.mockResolvedValue(stopped)
+  bridge.openSoundSettings.mockResolvedValue(undefined)
   bridge.bluetooth.sources.mockResolvedValue({ generation: 4, names: ['Test phone'], ids: ['test-id'] })
   bridge.bluetooth.status.mockResolvedValue('idle')
   bridge.bluetooth.connect.mockResolvedValue('waiting')
@@ -48,6 +49,35 @@ describe('receiver app', () => {
     expect(wrapper.findAll('button').some(button => button.text() === 'Bluetooth')).toBe(false)
     expect(bridge.bluetooth.sources).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('Ready for your phone')
+  })
+
+  it('opens the audio output switcher from the toolbar', async () => {
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+    const outputButton = wrapper.get('.output-anchor .toolbar-action')
+
+    expect(wrapper.get('#output-settings').isVisible()).toBe(false)
+    await outputButton.trigger('click')
+    expect(wrapper.get('#output-settings').isVisible()).toBe(true)
+    expect(wrapper.get('#receiver-output').isVisible()).toBe(true)
+
+    await wrapper.get('#output-settings').trigger('keydown', { key: 'Escape' })
+    expect(wrapper.get('#output-settings').isVisible()).toBe(false)
+    expect(document.activeElement).toBe(outputButton.element)
+  })
+
+  it('opens Windows sound settings for Bluetooth output', async () => {
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+    const button = (label: string) => wrapper.findAll('button').find(item => item.text() === label)!
+
+    await button('Bluetooth').trigger('click')
+    await flushPromises()
+    await wrapper.get('.output-anchor .toolbar-action').trigger('click')
+
+    expect(wrapper.get('#output-settings').text()).toContain('Bluetooth uses the Windows playback device')
+    await button('Open Windows sound settings').trigger('click')
+    expect(bridge.openSoundSettings).toHaveBeenCalledOnce()
   })
 
   it('stops a pending local-network invitation before enabling Bluetooth and releases Bluetooth before returning', async () => {

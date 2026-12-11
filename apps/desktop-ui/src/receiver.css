@@ -133,7 +133,7 @@ button, a, select, input, textarea { transition: background-color 140ms ease, bo
 .toolbar-action:hover:not(:disabled) { background: var(--surface-soft); border-color: var(--line); }
 .toolbar-action.compact { width: 32px; padding: 0; }
 .toolbar-action.is-open { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
-.language-anchor { position: relative; }
+.language-anchor, .output-anchor { position: relative; }
 
 .app-menu {
   position: absolute;
@@ -167,6 +167,21 @@ button, a, select, input, textarea { transition: background-color 140ms ease, bo
 .menu-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--surface-soft); }
 .menu-item[aria-checked="true"] { color: var(--accent); font-weight: 600; }
 .menu-item svg { flex: 0 0 auto; }
+
+.output-menu {
+  right: -34px;
+  width: min(286px, calc(100vw - 20px));
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+}
+.output-menu-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.output-menu-heading > div { min-width: 0; }
+.output-menu-heading strong { font-size: 12.5px; font-weight: 650; }
+.output-menu-heading .text-button { flex: 0 0 auto; }
+.output-menu select { min-height: 36px; font-size: 12.5px; }
+.output-menu .output-notice { padding: 0; border: 0; background: transparent; }
+.output-settings-button { width: 100%; }
 
 .receiver-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; }
 .receiver-stack {

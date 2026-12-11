@@ -25,6 +25,8 @@ export interface DesktopBridge {
   selectOutput(deviceId: string | null): Promise<DesktopSnapshot>
   /** Re-enumerates desktop output devices and returns the updated snapshot. */
   refreshOutputDevices(): Promise<DesktopSnapshot>
+  /** Opens the Windows sound settings page used to choose the Bluetooth playback device. */
+  openSoundSettings(): Promise<void>
   /** Plays a short test tone through the currently selected desktop output. */
   testOutput(): Promise<void>
   labStart?(options: {

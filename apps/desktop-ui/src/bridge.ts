@@ -137,6 +137,10 @@ export class PreviewDesktopBridge implements DesktopBridge {
     return this.copy()
   }
 
+  async openSoundSettings(): Promise<void> {
+    return
+  }
+
   async testOutput(): Promise<void> {
     throw new Error('Output testing is available only in the desktop shell')
   }

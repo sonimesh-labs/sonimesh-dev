@@ -291,6 +291,22 @@ fn desktop_snapshot(state: tauri::State<'_, Mutex<ShellState>>) -> Result<Deskto
 }
 
 #[tauri::command]
+fn desktop_open_sound_settings() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        return std::process::Command::new("explorer.exe")
+            .arg("ms-settings:sound")
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| error.to_string());
+    }
+    #[cfg(not(windows))]
+    {
+        Err("Windows sound settings are available on Windows.".into())
+    }
+}
+
+#[tauri::command]
 fn desktop_select_output(
     state: tauri::State<'_, Mutex<ShellState>>,
     device_id: Option<String>,
@@ -692,6 +708,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             desktop_snapshot,
+            desktop_open_sound_settings,
             desktop_select_output,
             desktop_refresh_output_devices,
             desktop_test_output,

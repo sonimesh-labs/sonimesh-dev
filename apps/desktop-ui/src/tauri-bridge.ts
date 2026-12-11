@@ -44,6 +44,10 @@ export class TauriDesktopBridge implements DesktopBridge {
     return this.call('desktop_refresh_output_devices')
   }
 
+  openSoundSettings(): Promise<void> {
+    return this.invoke<void>('desktop_open_sound_settings')
+  }
+
   testOutput(): Promise<void> {
     return this.invoke<void>('desktop_test_output')
   }
