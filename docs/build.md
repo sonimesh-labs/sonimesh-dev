@@ -114,11 +114,16 @@ inputs are uploaded on failure.
 ## Manual CI test packages
 
 Packages are built only by a manual **Actions → Build CI → Run workflow** run.
-The build first calls `Validation CI` with artifact publishing enabled,
-then calls the [packaging workflow](../.github/workflows/package.yml) only after
-all repository checks, Rust and UI platforms, Android, all three native desktop
-targets, and fuzz pass. Components come from that same run; it does not retrieve
-artifacts from another run.
+The build first calls `Validation CI` with artifact publishing enabled, then
+calls the [packaging workflow](../.github/workflows/package.yml) only after all
+applicable repository checks, Rust and UI platforms, native desktop targets, and
+fuzz pass. Components come from that same run; it does not retrieve artifacts
+from another run.
+
+The `include_macos` manual input defaults to `true`. Keep it enabled for a
+complete package. Disable it only when hosted macOS runners are unavailable;
+that run omits both macOS validation and the macOS package while retaining every
+gate for the other published platforms.
 
 The completed build provides separate desktop and Android downloads plus the
 original `sonimesh-controlled-lab-<full commit>` artifact. Pull requests and

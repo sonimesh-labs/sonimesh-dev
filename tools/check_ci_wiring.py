@@ -18,6 +18,7 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CI_PATH = REPO_ROOT / ".github" / "workflows" / "validate.yml"
 BUILD_PATH = REPO_ROOT / ".github" / "workflows" / "build.yml"
+PACKAGE_PATH = REPO_ROOT / ".github" / "workflows" / "package.yml"
 
 SELF_TEST_ONLY = frozenset(
     {
@@ -69,6 +70,8 @@ VALIDATION_WORKFLOW = "./.github/workflows/validate.yml"
 PACKAGE_WORKFLOW = "./.github/workflows/package.yml"
 VALIDATION_NAME = "Validation CI"
 BUILD_NAME = "Build CI"
+PACKAGE_NAME = "Package CI"
+INCLUDE_MACOS_VALUE = "${{ inputs.include_macos }}"
 VALIDATION_CONCURRENCY_GROUP = (
     "sonimesh-validation-${{ github.event.pull_request.number || github.ref }}"
 )
@@ -150,6 +153,31 @@ def requested_gradle_tasks(command: list[str]) -> set[str]:
     return {task for task in requested if task not in excluded and task.rsplit(":", 1)[-1] not in excluded}
 
 
+def boolean_input_errors(
+    workflow: dict, trigger: str, input_name: str, label: str, expected_default: bool = True
+) -> list[str]:
+    """Require an explicitly typed and defaulted boolean workflow input."""
+    triggers = workflow.get("on")
+    trigger_definition = triggers.get(trigger) if isinstance(triggers, dict) else None
+    inputs = trigger_definition.get("inputs") if isinstance(trigger_definition, dict) else None
+    definition = inputs.get(input_name) if isinstance(inputs, dict) else None
+    label = f"{label} {trigger} input {input_name}"
+    if not isinstance(definition, dict) or str(definition.get("type", "")).lower() != "boolean":
+        return [f"{label} must be boolean"]
+    if str(definition.get("default", "")).lower() != str(expected_default).lower():
+        return [f"{label} must default to {str(expected_default).lower()}"]
+    return []
+
+
+def matrix_references_input(workflow: dict, job_id: str, input_expression: str) -> bool:
+    """Return whether a job's matrix depends on the named workflow input."""
+    jobs = workflow.get("jobs")
+    job = jobs.get(job_id) if isinstance(jobs, dict) else None
+    strategy = job.get("strategy") if isinstance(job, dict) else None
+    matrix = strategy.get("matrix") if isinstance(strategy, dict) else None
+    return input_expression in yaml.safe_dump(matrix)
+
+
 def ci_trigger_errors(workflow: dict) -> list[str]:
     """Keep routine CI limited to merge validation rather than packaging."""
     triggers = workflow.get("on")
@@ -172,6 +200,16 @@ def ci_trigger_errors(workflow: dict) -> list[str]:
         errors.append("CI workflow_call input publish_artifacts must be boolean")
     elif str(publish.get("default", "")).lower() != "false":
         errors.append("CI must not publish artifacts by default")
+    errors.extend(
+        boolean_input_errors(
+            workflow, "workflow_dispatch", "include_macos", "Validation CI"
+        )
+    )
+    errors.extend(
+        boolean_input_errors(
+            workflow, "workflow_call", "include_macos", "Validation CI"
+        )
+    )
     return errors
 
 
@@ -240,6 +278,8 @@ def ci_wiring_errors(ci_text: str) -> list[str]:
             workflow, VALIDATION_NAME, VALIDATION_CONCURRENCY_GROUP, "Validation CI"
         )
     )
+    if not matrix_references_input(workflow, "desktop-unix", "inputs.include_macos"):
+        errors.append("Validation CI desktop matrix must gate macOS with include_macos")
     return errors
 
 
@@ -258,6 +298,11 @@ def build_wiring_errors(build_text: str) -> list[str]:
             workflow, BUILD_NAME, BUILD_CONCURRENCY_GROUP, "Build CI"
         )
     )
+    errors.extend(
+        boolean_input_errors(
+            workflow, "workflow_dispatch", "include_macos", "Build CI"
+        )
+    )
     triggers = workflow.get("on")
     if not isinstance(triggers, dict) or set(triggers) != {"workflow_dispatch"}:
         errors.append("Build workflow must be manual-only")
@@ -273,6 +318,9 @@ def build_wiring_errors(build_text: str) -> list[str]:
         publish = inputs.get("publish_artifacts") if isinstance(inputs, dict) else None
         if str(publish).lower() != "true":
             errors.append("Build validation must publish artifacts")
+        include_macos = inputs.get("include_macos") if isinstance(inputs, dict) else None
+        if include_macos != INCLUDE_MACOS_VALUE:
+            errors.append("Build validation must forward include_macos")
 
     package = jobs.get("package")
     if not isinstance(package, dict) or not required_step(package):
@@ -286,6 +334,36 @@ def build_wiring_errors(build_text: str) -> list[str]:
             errors.append("Build workflow must call the reusable package workflow")
         if "if" in package:
             errors.append("Build packaging must not bypass validation with a condition")
+        inputs = package.get("with")
+        include_macos = inputs.get("include_macos") if isinstance(inputs, dict) else None
+        if include_macos != INCLUDE_MACOS_VALUE:
+            errors.append("Build packaging must forward include_macos")
+    return errors
+
+
+def package_wiring_errors(package_text: str) -> list[str]:
+    """Keep optional macOS publication behind one explicit reusable input."""
+    try:
+        workflow = yaml.load(package_text, Loader=WorkflowLoader)
+    except (yaml.YAMLError, ValueError, TypeError, AttributeError) as error:
+        return [f"cannot inspect package workflow: {error}"]
+    if not isinstance(workflow, dict) or not isinstance(workflow.get("jobs"), dict):
+        return ["package workflow must contain a jobs mapping"]
+
+    errors: list[str] = []
+    if workflow.get("name") != PACKAGE_NAME:
+        errors.append(f"Package workflow must be named {PACKAGE_NAME}")
+    triggers = workflow.get("on")
+    if not isinstance(triggers, dict) or set(triggers) != {"workflow_call"}:
+        errors.append("Package workflow must remain reusable-only")
+    errors.extend(
+        boolean_input_errors(
+            workflow, "workflow_call", "include_macos", "Package CI"
+        )
+    )
+    for job_id in ("desktop", "publish"):
+        if not matrix_references_input(workflow, job_id, "inputs.include_macos"):
+            errors.append(f"Package CI {job_id} matrix must gate macOS with include_macos")
     return errors
 
 
@@ -293,10 +371,15 @@ def main() -> int:
     try:
         ci_text = CI_PATH.read_text(encoding="utf-8")
         build_text = BUILD_PATH.read_text(encoding="utf-8")
+        package_text = PACKAGE_PATH.read_text(encoding="utf-8")
     except OSError as error:
         print(f"cannot read CI workflows: {error}", file=sys.stderr)
         return 2
-    errors = ci_wiring_errors(ci_text) + build_wiring_errors(build_text)
+    errors = (
+        ci_wiring_errors(ci_text)
+        + build_wiring_errors(build_text)
+        + package_wiring_errors(package_text)
+    )
     for error in errors:
         print(error, file=sys.stderr)
     if errors:
@@ -320,10 +403,19 @@ def wired_ci_document() -> dict:
         "on": {
             "push": {"branches": ["main"]},
             "pull_request": None,
-            "workflow_dispatch": None,
+            "workflow_dispatch": {
+                "inputs": {
+                    "include_macos": {
+                        "required": False,
+                        "type": "boolean",
+                        "default": True,
+                    }
+                }
+            },
             "workflow_call": {
                 "inputs": {
-                    "publish_artifacts": {"required": False, "type": "boolean", "default": False}
+                    "publish_artifacts": {"required": False, "type": "boolean", "default": False},
+                    "include_macos": {"required": False, "type": "boolean", "default": True},
                 }
             },
         },
@@ -333,6 +425,13 @@ def wired_ci_document() -> dict:
         },
         "jobs": {
             "desktop-ui": {"runs-on": "ubuntu-latest", "steps": [{"run": "\n".join(lines) + "\n"}]},
+            "desktop-unix": {
+                "strategy": {
+                    "matrix": {
+                        "include": "${{ fromJSON(inputs.include_macos && '[]' || '[]') }}"
+                    }
+                }
+            },
         },
     }
 
@@ -340,14 +439,56 @@ def wired_ci_document() -> dict:
 def wired_build_document() -> dict:
     return {
         "name": BUILD_NAME,
-        "on": {"workflow_dispatch": None},
+        "on": {
+            "workflow_dispatch": {
+                "inputs": {
+                    "include_macos": {
+                        "required": False,
+                        "type": "boolean",
+                        "default": True,
+                    }
+                }
+            }
+        },
         "concurrency": {
             "group": BUILD_CONCURRENCY_GROUP,
             "cancel-in-progress": True,
         },
         "jobs": {
-            "validation": {"uses": VALIDATION_WORKFLOW, "with": {"publish_artifacts": True}},
-            "package": {"needs": ["validation"], "uses": PACKAGE_WORKFLOW},
+            "validation": {
+                "uses": VALIDATION_WORKFLOW,
+                "with": {
+                    "publish_artifacts": True,
+                    "include_macos": INCLUDE_MACOS_VALUE,
+                },
+            },
+            "package": {
+                "needs": ["validation"],
+                "uses": PACKAGE_WORKFLOW,
+                "with": {"include_macos": INCLUDE_MACOS_VALUE},
+            },
+        },
+    }
+
+
+def wired_package_document() -> dict:
+    matrix = "${{ fromJSON(inputs.include_macos && '[]' || '[]') }}"
+    return {
+        "name": PACKAGE_NAME,
+        "on": {
+            "workflow_call": {
+                "inputs": {
+                    "include_macos": {
+                        "required": False,
+                        "type": "boolean",
+                        "default": True,
+                    }
+                }
+            }
+        },
+        "jobs": {
+            "desktop": {"strategy": {"matrix": {"platform": matrix}}},
+            "publish": {"strategy": {"matrix": {"platform": matrix}}},
         },
     }
 
@@ -360,10 +501,15 @@ def wired_build_text() -> str:
     return yaml.safe_dump(wired_build_document())
 
 
+def wired_package_text() -> str:
+    return yaml.safe_dump(wired_package_document())
+
+
 class CiWiringTests(unittest.TestCase):
     def setUp(self) -> None:
         self.workflow = wired_ci_document()
         self.build = wired_build_document()
+        self.package = wired_package_document()
         self.job = self.workflow["jobs"]["desktop-ui"]
         self.step = self.job["steps"][0]
 
@@ -372,6 +518,9 @@ class CiWiringTests(unittest.TestCase):
 
     def build_errors(self) -> list[str]:
         return build_wiring_errors(yaml.safe_dump(self.build))
+
+    def package_errors(self) -> list[str]:
+        return package_wiring_errors(yaml.safe_dump(self.package))
 
     def test_accepts_a_fully_wired_ci_step(self) -> None:
         self.assertEqual(ci_wiring_errors(wired_ci_text()), [])
@@ -472,6 +621,20 @@ class CiWiringTests(unittest.TestCase):
         self.workflow["on"]["workflow_call"]["inputs"]["publish_artifacts"]["default"] = True
         self.assertIn("CI must not publish artifacts by default", self.errors())
 
+    def test_validation_include_macos_defaults_on(self) -> None:
+        self.workflow["on"]["workflow_call"]["inputs"]["include_macos"]["default"] = False
+        self.assertIn(
+            "Validation CI workflow_call input include_macos must default to true",
+            self.errors(),
+        )
+
+    def test_validation_desktop_matrix_can_omit_macos(self) -> None:
+        self.workflow["jobs"]["desktop-unix"]["strategy"]["matrix"]["include"] = "[]"
+        self.assertIn(
+            "Validation CI desktop matrix must gate macOS with include_macos",
+            self.errors(),
+        )
+
     def test_validation_concurrency_group_is_responsibility_scoped(self) -> None:
         self.workflow["concurrency"]["group"] = "Validation CI-${{ github.ref }}"
         self.assertIn(
@@ -520,6 +683,13 @@ class CiWiringTests(unittest.TestCase):
         self.build["jobs"]["validation"]["with"]["publish_artifacts"] = False
         self.assertIn("Build validation must publish artifacts", self.build_errors())
 
+    def test_build_must_forward_include_macos_to_both_reusable_workflows(self) -> None:
+        self.build["jobs"]["validation"]["with"]["include_macos"] = True
+        self.build["jobs"]["package"]["with"]["include_macos"] = False
+        errors = self.build_errors()
+        self.assertIn("Build validation must forward include_macos", errors)
+        self.assertIn("Build packaging must forward include_macos", errors)
+
     def test_build_package_must_depend_on_validation(self) -> None:
         self.build["jobs"]["package"]["needs"] = []
         self.assertIn("Build packaging must depend on validation", self.build_errors())
@@ -530,6 +700,29 @@ class CiWiringTests(unittest.TestCase):
 
     def test_build_workflow_fixture_is_valid(self) -> None:
         self.assertEqual(build_wiring_errors(wired_build_text()), [])
+
+    def test_package_include_macos_defaults_on(self) -> None:
+        self.package["on"]["workflow_call"]["inputs"]["include_macos"]["default"] = False
+        self.assertIn(
+            "Package CI workflow_call input include_macos must default to true",
+            self.package_errors(),
+        )
+
+    def test_package_matrices_gate_macos(self) -> None:
+        self.package["jobs"]["desktop"]["strategy"]["matrix"]["platform"] = "[]"
+        self.package["jobs"]["publish"]["strategy"]["matrix"]["platform"] = "[]"
+        errors = self.package_errors()
+        self.assertIn(
+            "Package CI desktop matrix must gate macOS with include_macos",
+            errors,
+        )
+        self.assertIn(
+            "Package CI publish matrix must gate macOS with include_macos",
+            errors,
+        )
+
+    def test_package_workflow_fixture_is_valid(self) -> None:
+        self.assertEqual(package_wiring_errors(wired_package_text()), [])
 
     def test_native_ui_build_does_not_replace_the_ui_matrix_build(self) -> None:
         self.step["run"] = self.step["run"].replace("npm run build\n", "")

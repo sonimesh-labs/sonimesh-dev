@@ -2,6 +2,12 @@ name: Build CI
 
 on:
   workflow_dispatch:
+    inputs:
+      include_macos:
+        description: Include macOS validation and package artifacts
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -18,8 +24,11 @@ jobs:
     uses: ./.github/workflows/validate.yml
     with:
       publish_artifacts: true
+      include_macos: ${{ inputs.include_macos }}
 
   package:
     name: Package controlled lab build
     needs: validation
     uses: ./.github/workflows/package.yml
+    with:
+      include_macos: ${{ inputs.include_macos }}

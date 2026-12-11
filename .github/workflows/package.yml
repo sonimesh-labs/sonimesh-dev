@@ -2,6 +2,12 @@ name: Package CI
 
 on:
   workflow_call:
+    inputs:
+      include_macos:
+        description: Include macOS package verification and publication
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -14,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [windows-x64, linux-x64, macos-arm64]
+        platform: ${{ fromJSON(inputs.include_macos && '["windows-x64","linux-x64","macos-arm64"]' || '["windows-x64","linux-x64"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -109,7 +115,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [windows-x64, linux-x64, macos-arm64, android, controlled-lab]
+        platform: ${{ fromJSON(inputs.include_macos && '["windows-x64","linux-x64","macos-arm64","android","controlled-lab"]' || '["windows-x64","linux-x64","android","controlled-lab"]') }}
     steps:
       - name: Download verified same-run candidate
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -127,11 +133,15 @@ jobs:
       - name: Describe the package
         env:
           PLATFORM: ${{ matrix.platform }}
+          INCLUDE_MACOS: ${{ inputs.include_macos }}
         run: |
           {
             echo "### SoniMesh $PLATFORM experimental package"
             echo "Commit: $GITHUB_SHA"
-            echo 'All build, test, and package validation jobs passed before publication.'
+            echo 'All applicable build, test, and package validation jobs passed before publication.'
             echo 'Download the matching sonimesh artifact from this run within 14 days.'
             echo 'Public lab identity; software checks do not establish physical audio playback.'
+            if [ "$INCLUDE_MACOS" = "false" ]; then
+              echo 'macOS artifacts were excluded by the manual include_macos input.'
+            fi
           } >> "$GITHUB_STEP_SUMMARY"

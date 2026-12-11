@@ -32,6 +32,10 @@ For a prebuilt test package, open GitHub Actions, run the
 | `sonimesh-android-` | Android debug APK |
 | `sonimesh-controlled-lab-` | Original Windows portable files plus Android APK |
 
+Keep the workflow's `include_macos` input enabled for a complete package. Disable
+it only when hosted macOS runners are unavailable; the run then publishes the
+other platforms without a macOS artifact.
+
 Packages are kept for 14 days. See the [build guide](docs/build.md#ci-test-packages)
 for installation, requirements, and checksum verification. Linux and macOS are
 experimental targets; CI does not validate physical audio playback.
