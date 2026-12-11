@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { createDesktopBridge, PreviewDesktopBridge, TauriDesktopBridge } from './bridge'
 import type { DesktopBridgeInvoke } from './bridge'
+import { listenForDesktopOpenSettings } from './tauri-bridge'
 import type { DesktopSnapshot } from './types'
 
 function snapshot(): DesktopSnapshot {
@@ -97,6 +98,12 @@ describe('TauriDesktopBridge', () => {
 
     await bridge.startWindowDrag()
     await bridge.hideWindow()
+    await bridge.startupContext()
+    await bridge.getSettings()
+    await bridge.setAutostart(true)
+    await bridge.setHideOnAutostart(false)
+    await bridge.syncTrayLocale('ja')
+    await bridge.openStartupSettings()
     await bridge.snapshot()
     await bridge.startStream()
     await bridge.selectOutput('speakers')
@@ -120,6 +127,12 @@ describe('TauriDesktopBridge', () => {
     expect(calls).toEqual([
       ['desktop_window_start_drag', undefined],
       ['desktop_window_hide', undefined],
+      ['desktop_startup_context', undefined],
+      ['desktop_get_settings', undefined],
+      ['desktop_set_autostart', { enabled: true }],
+      ['desktop_set_hide_on_autostart', { enabled: false }],
+      ['desktop_sync_tray_locale', { locale: 'ja' }],
+      ['desktop_open_startup_settings', undefined],
       ['desktop_snapshot', undefined],
       ['desktop_start_stream', undefined],
       ['desktop_select_output', { deviceId: 'speakers' }],
@@ -155,5 +168,32 @@ describe('TauriDesktopBridge', () => {
 
     await expect(bridge.simulateMetricsBurst()).rejects.toThrow('preview adapter')
     await expect(bridge.resetPreview()).rejects.toThrow('preview adapter')
+  })
+
+  it('listens for the tray settings event and returns its unlisten function', async () => {
+    const previous = window.__TAURI__
+    const unlisten = vi.fn()
+    const handler = vi.fn()
+    const listen = vi.fn().mockResolvedValue(unlisten)
+    window.__TAURI__ = { core: { invoke: vi.fn() }, event: { listen } }
+
+    try {
+      await expect(listenForDesktopOpenSettings(handler)).resolves.toBe(unlisten)
+      expect(listen).toHaveBeenCalledWith('desktop-open-settings', handler)
+    } finally {
+      window.__TAURI__ = previous
+    }
+  })
+
+  it('treats missing Tauri events as a harmless no-op', async () => {
+    const previous = window.__TAURI__
+    window.__TAURI__ = undefined
+
+    try {
+      const unlisten = await listenForDesktopOpenSettings(vi.fn())
+      expect(() => unlisten()).not.toThrow()
+    } finally {
+      window.__TAURI__ = previous
+    }
   })
 })

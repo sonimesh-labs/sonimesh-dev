@@ -17,11 +17,28 @@ export interface BluetoothReceiver {
   disconnect(): Promise<void>
 }
 
+export interface StartupContext {
+  fromAutostart: boolean
+}
+
+export interface DesktopSettings {
+  autostartEnabled: boolean
+  hideOnAutostart: boolean
+  trayLocale: string
+  appVersion: string
+}
+
 export interface DesktopBridge {
   readonly bluetooth?: BluetoothReceiver
   /** Native window controls are exposed only by the Tauri shell. */
   startWindowDrag?(): Promise<void>
   hideWindow?(): Promise<void>
+  startupContext(): Promise<StartupContext>
+  getSettings(): Promise<DesktopSettings>
+  setAutostart(enabled: boolean): Promise<DesktopSettings>
+  setHideOnAutostart(enabled: boolean): Promise<DesktopSettings>
+  syncTrayLocale(locale: string): Promise<void>
+  openStartupSettings(): Promise<void>
   snapshot(): Promise<DesktopSnapshot>
   startStream(): Promise<DesktopSnapshot>
   stopStream(): Promise<DesktopSnapshot>
@@ -77,3 +94,18 @@ export interface DesktopBridge {
 
 /** Minimal Tauri v2 IPC surface kept injectable for browser and unit tests. */
 export type DesktopBridgeInvoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>
+
+export interface TauriGlobalRuntime {
+  core: {
+    invoke: DesktopBridgeInvoke
+  }
+  event?: {
+    listen(event: string, handler: () => void): Promise<() => void>
+  }
+}
+
+declare global {
+  interface Window {
+    __TAURI__?: TauriGlobalRuntime
+  }
+}

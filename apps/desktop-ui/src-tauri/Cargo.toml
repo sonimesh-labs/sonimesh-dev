@@ -18,9 +18,12 @@ serde_json = "1"
 sonimesh-platform = { path = "../../../crates/sonimesh-platform", features = ["bluetooth-playback", "cpal-output"] }
 sonimesh-paired-lab-control = { path = "../../../tools/paired-lab-control" }
 tauri = { version = "=2.11.6", features = ["image-ico", "tray-icon"] }
+tauri-plugin-autostart = "=2.5.1"
 tauri-plugin-single-instance = "=2.4.5"
+tempfile = "=3.27.0"
 
 [target.'cfg(windows)'.dependencies]
+winreg = "=0.55.0"
 windows = { version = "0.62.2", features = ["Networking_Connectivity"] }
 
 [target.'cfg(not(windows))'.dependencies]

@@ -2,6 +2,9 @@ import type {
   BluetoothReceiver,
   DesktopBridge,
   DesktopBridgeInvoke,
+  DesktopSettings,
+  StartupContext,
+  TauriGlobalRuntime,
 } from './bridge-contract'
 import type { DesktopSnapshot, JitterMode, LabSnapshot } from './types'
 
@@ -21,6 +24,30 @@ export class TauriDesktopBridge implements DesktopBridge {
 
   hideWindow(): Promise<void> {
     return this.invoke<void>('desktop_window_hide')
+  }
+
+  startupContext(): Promise<StartupContext> {
+    return this.invoke<StartupContext>('desktop_startup_context')
+  }
+
+  getSettings(): Promise<DesktopSettings> {
+    return this.invoke<DesktopSettings>('desktop_get_settings')
+  }
+
+  setAutostart(enabled: boolean): Promise<DesktopSettings> {
+    return this.invoke<DesktopSettings>('desktop_set_autostart', { enabled })
+  }
+
+  setHideOnAutostart(enabled: boolean): Promise<DesktopSettings> {
+    return this.invoke<DesktopSettings>('desktop_set_hide_on_autostart', { enabled })
+  }
+
+  syncTrayLocale(locale: string): Promise<void> {
+    return this.invoke<void>('desktop_sync_tray_locale', { locale })
+  }
+
+  openStartupSettings(): Promise<void> {
+    return this.invoke<void>('desktop_open_startup_settings')
   }
 
   readonly bluetooth: BluetoothReceiver = {
@@ -161,21 +188,17 @@ export class TauriDesktopBridge implements DesktopBridge {
   }
 }
 
-interface TauriGlobalRuntime {
-  core: {
-    invoke: DesktopBridgeInvoke
-  }
-}
-
-declare global {
-  interface Window {
-    __TAURI__?: TauriGlobalRuntime
-  }
-}
-
 /** Returns the shell invoke function with its Tauri core context preserved. */
 export function tauriGlobalInvoke(): DesktopBridgeInvoke | undefined {
   if (typeof window === 'undefined') return undefined
   const runtime = window.__TAURI__
   return runtime?.core.invoke.bind(runtime.core)
+}
+
+/** Registers a Tauri shell event listener and returns its unlisten function. */
+export async function listenForDesktopOpenSettings(handler: () => void): Promise<() => void> {
+  if (typeof window === 'undefined') return () => {}
+  const event = window.__TAURI__?.event
+  if (!event) return () => {}
+  return event.listen('desktop-open-settings', handler)
 }

@@ -1,16 +1,18 @@
 <script setup lang="ts">
-import { languagePreference, languages, percent, setLanguage, t, userError } from './i18n'
+import { locale, percent, t, userError } from './i18n'
 import BluetoothReceiver from './components/BluetoothReceiver.vue'
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import SettingsPanel from './components/SettingsPanel.vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import QRCode from 'qrcode'
-import { Check as CheckIcon, CircleAlert, CircleCheck, Globe, Info, X } from '@lucide/vue'
+import { CircleAlert, CircleCheck, Info, X } from '@lucide/vue'
 import DeviceIcon from './components/DeviceIcon.vue'
 import { useDesktopState } from './useDesktopState'
 import { invitationPayload, receiverState } from './receiver-state'
 import { validateUnicastIpv4 } from './ipv4'
 import type { LabSnapshot } from './types'
-import type { BluetoothPlaybackState } from './bridge-contract'
+import type { BluetoothPlaybackState, DesktopSettings, StartupContext } from './bridge-contract'
 import { desktopBridge } from './bridge'
+import { listenForDesktopOpenSettings } from './tauri-bridge'
 import brandMarkSmallUrl from './assets/brand-mark-small.svg'
 
 type ToastKind = 'info' | 'success' | 'error'
@@ -33,14 +35,18 @@ const bluetooth = desktopBridge.bluetooth
 const bluetoothOpen = ref(false)
 const bluetoothPhase = ref<BluetoothPlaybackState>('idle')
 const switchingBluetooth = ref(false)
-const languageOpen = ref(false)
 const outputOpen = ref(false)
+const settingsOpen = ref(false)
+const settings = ref<DesktopSettings | null>(null)
+const settingsError = ref<string | null>(null)
+const autostartBusy = ref(false)
+const hideOnAutostartBusy = ref(false)
+const startupContext = ref<StartupContext | null>(null)
 const helpButton = ref<HTMLButtonElement | null>(null)
-const languageButton = ref<HTMLButtonElement | null>(null)
 const outputButton = ref<HTMLButtonElement | null>(null)
+const settingsButton = ref<HTMLButtonElement | null>(null)
 const localNetworkButton = ref<HTMLButtonElement | null>(null)
 const bluetoothView = ref<InstanceType<typeof BluetoothReceiver> | null>(null)
-const languageSettings = ref<HTMLElement | null>(null)
 const outputSettings = ref<HTMLElement | null>(null)
 const helpDialog = ref<HTMLElement | null>(null)
 const helpHeading = ref<HTMLElement | null>(null)
@@ -61,6 +67,7 @@ const windowActionBusy = ref(false)
 const MAX_TOASTS = 3
 let toastSequence = 0
 let disposed = false
+let unlistenOpenSettings: (() => void) | null = null
 function hasCustomWindowChrome() {
   if (typeof navigator === 'undefined'
     || typeof desktopBridge.startWindowDrag !== 'function'
@@ -72,12 +79,6 @@ function hasCustomWindowChrome() {
   }
 }
 const customWindowChrome = hasCustomWindowChrome()
-
-const languageItems = computed(() => [
-  { value: 'system', label: t('Follow system language') },
-  ...Object.entries(languages).map(([value, label]) => ({ value, label })),
-])
-const languageFocusIndex = ref(0)
 
 function dismissToast(id: number) {
   const index = toasts.value.findIndex(toast => toast.id === id)
@@ -126,8 +127,8 @@ function startDesktopWindowDrag(event: MouseEvent) {
 
 onBeforeUnmount(() => {
   disposed = true
-  document.removeEventListener('pointerdown', closeLanguageOnOutsidePress)
   document.removeEventListener('pointerdown', closeOutputOnOutsidePress)
+  unlistenOpenSettings?.()
   for (const toast of toasts.value) clearTimeout(toast.timer)
 })
 
@@ -213,20 +214,20 @@ watch(() => lab.value.sessionActive, active => {
     if (connectionOptions.value) host.value = invitationHost.value
     connectionOptions.value = false
     help.value = false
-    languageOpen.value = false
     outputOpen.value = false
   }
-})
-
-watch(languageOpen, open => {
-  if (open) document.addEventListener('pointerdown', closeLanguageOnOutsidePress)
-  else document.removeEventListener('pointerdown', closeLanguageOnOutsidePress)
 })
 
 watch(outputOpen, open => {
   if (open) document.addEventListener('pointerdown', closeOutputOnOutsidePress)
   else document.removeEventListener('pointerdown', closeOutputOnOutsidePress)
 })
+
+watch(locale, value => {
+  void desktopBridge.syncTrayLocale(value).catch(() => {
+    // The window's language remains usable if the tray cannot be localized immediately.
+  })
+}, { immediate: true })
 
 watch(controlError, message => {
   if (!message) return
@@ -242,53 +243,104 @@ watch(switchMessage, message => {
 
 async function toggleHelp() {
   help.value = !help.value
-  languageOpen.value = false
   outputOpen.value = false
+  settingsOpen.value = false
   if (help.value) { await nextTick(); helpHeading.value?.focus() }
 }
 
-async function toggleLanguage() {
-  if (languageOpen.value) { closeLanguage(); return }
-  outputOpen.value = false
-  languageOpen.value = true
-  const selected = languageItems.value.findIndex(item => item.value === languagePreference.value)
-  languageFocusIndex.value = Math.max(selected, 0)
-  await nextTick()
-  menuItems()[languageFocusIndex.value]?.focus()
-}
-
-function chooseLanguage(value: string) {
-  setLanguage(value)
-  closeLanguage()
-}
-
-function menuItems(): HTMLElement[] {
-  return Array.from(languageSettings.value?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? [])
-}
-
-function focusLanguageItem(index: number) {
-  const items = menuItems()
-  if (!items.length) return
-  const bounded = (index + items.length) % items.length
-  languageFocusIndex.value = bounded
-  items[bounded]?.focus()
-}
-
-function onLanguageKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape') { event.preventDefault(); closeLanguage(); return }
-  if (event.key === 'Tab') { languageOpen.value = false; languageButton.value?.focus(); return }
-  if (event.key === 'ArrowDown') { event.preventDefault(); focusLanguageItem(languageFocusIndex.value + 1); return }
-  if (event.key === 'ArrowUp') { event.preventDefault(); focusLanguageItem(languageFocusIndex.value - 1); return }
-  if (event.key === 'Home') { event.preventDefault(); focusLanguageItem(0); return }
-  if (event.key === 'End') { event.preventDefault(); focusLanguageItem(languageItems.value.length - 1) }
-}
-
 function closeHelp() { help.value = false; helpButton.value?.focus() }
-function closeLanguage() { languageOpen.value = false; languageButton.value?.focus() }
+
+function closeSettings() {
+  settingsOpen.value = false
+  void nextTick(() => settingsButton.value?.focus())
+}
+
+async function openSettings() {
+  outputOpen.value = false
+  help.value = false
+  settingsOpen.value = true
+  settingsError.value = null
+  await loadSettings()
+}
+
+async function loadSettings() {
+  try {
+    settings.value = await desktopBridge.getSettings()
+  } catch (error) {
+    settingsError.value = settingsFailureMessage(error)
+  }
+}
+
+function settingsFailureMessage(error: unknown) {
+  const message = typeof error === 'string' ? error : error instanceof Error ? error.message : ''
+  return userError(message) || t('The action could not be completed. Check the connection and audio output, then try again.')
+}
+
+async function setAutostart(enabled: boolean) {
+  if (autostartBusy.value) return
+  autostartBusy.value = true
+  settingsError.value = null
+  try {
+    settings.value = await desktopBridge.setAutostart(enabled)
+  } catch (error) {
+    const message = settingsFailureMessage(error)
+    settingsError.value = message
+    notify('error', message, { title: t('Startup and background'), duration: 8000 })
+  } finally {
+    autostartBusy.value = false
+  }
+}
+
+async function setHideOnAutostart(enabled: boolean) {
+  if (hideOnAutostartBusy.value) return
+  hideOnAutostartBusy.value = true
+  settingsError.value = null
+  try {
+    settings.value = await desktopBridge.setHideOnAutostart(enabled)
+  } catch (error) {
+    const message = settingsFailureMessage(error)
+    settingsError.value = message
+    notify('error', message, { title: t('Startup and background'), duration: 8000 })
+  } finally {
+    hideOnAutostartBusy.value = false
+  }
+}
+
+async function openStartupSettings() {
+  try {
+    await desktopBridge.openStartupSettings()
+  } catch (error) {
+    notify('error', settingsFailureMessage(error), { title: t('Startup and background') })
+  }
+}
+
+async function openHelpFromSettings() {
+  settingsOpen.value = false
+  help.value = true
+  await nextTick()
+  helpHeading.value?.focus()
+}
+
+onMounted(() => {
+  void desktopBridge.startupContext().then(context => {
+    if (!disposed) startupContext.value = context
+  }).catch(() => {
+    if (!disposed) startupContext.value = { fromAutostart: false }
+  })
+  void loadSettings()
+  void listenForDesktopOpenSettings(() => {
+    void openSettings()
+  }).then(unlisten => {
+    if (disposed) unlisten()
+    else unlistenOpenSettings = unlisten
+  }).catch(() => {
+    // The tray event is only available in the desktop shell.
+  })
+})
 
 async function toggleOutput() {
   if (outputOpen.value) { closeOutput(); return }
-  languageOpen.value = false
+  settingsOpen.value = false
   outputOpen.value = true
   await nextTick()
   outputSettings.value?.querySelector<HTMLElement>('select, button')?.focus()
@@ -324,12 +376,6 @@ function onHelpKeydown(event: KeyboardEvent) {
   }
 }
 
-function closeLanguageOnOutsidePress(event: Event) {
-  const target = event.target
-  if (target instanceof Node && (languageSettings.value?.contains(target) || languageButton.value?.contains(target))) return
-  languageOpen.value = false
-}
-
 function closeOutputOnOutsidePress(event: Event) {
   const target = event.target
   if (target instanceof Node && (outputSettings.value?.contains(target) || outputButton.value?.contains(target))) return
@@ -354,7 +400,6 @@ async function openBluetooth() {
       if (disposed || lab.value.running || controlError.value) return
     }
     help.value = false
-    languageOpen.value = false
     outputOpen.value = false
     connectionOptions.value = false
     bluetoothPhase.value = 'idle'
@@ -397,7 +442,7 @@ watch(payload, async (value, _previous, onCleanup) => {
   } catch { if (!cancelled) qrFailed.value = true }
 }, { immediate: true })
 
-async function prepare(restartHost = '') {
+async function prepare(restartHost = '', fromAutostart = false) {
   if (working.value || labHostsBusy.value || !available.value || lab.value.sessionActive || !snapshot.value?.outputDevices.length) return
   if (preview.value) { previewState.value = 'waiting'; return }
   const previousFocus = document.activeElement as HTMLElement | null
@@ -407,14 +452,20 @@ async function prepare(restartHost = '') {
     if (!restartHost && (!host.value || (!choosingNetwork.value && !lab.value.running))) {
       await refreshLabHosts()
       if (disposed || lab.value.sessionActive || snapshotError.value) return
-      if (labHostsError.value || (host.value ? !labHosts.value.includes(host.value) : labHosts.value.length !== 1)) {
+      if (fromAutostart) {
+        if (labHostsError.value || !labHosts.value.length) return
+        if (!host.value || !labHosts.value.includes(host.value)) host.value = labHosts.value[0]!
+      } else if (labHostsError.value || (host.value ? !labHosts.value.includes(host.value) : labHosts.value.length !== 1)) {
         host.value = ''
         connectionOptions.value = true
         return
       }
       if (!host.value) host.value = labHosts.value[0]!
     }
-    if (!restartHost && !hostValid.value) { connectionOptions.value = true; return }
+    if (!restartHost && !hostValid.value) {
+      if (!fromAutostart) connectionOptions.value = true
+      return
+    }
     if (lab.value.running) {
       await labStop()
       if (disposed || lab.value.running || controlError.value) return
@@ -435,10 +486,12 @@ async function prepare(restartHost = '') {
   }
 }
 
-watch(snapshot, (next) => {
-  if (!next || next.previewAdapter || attempted.value || bluetoothOpen.value) return
+watch(() => [snapshot.value, startupContext.value] as const, ([next, context]) => {
+  if (!next || !context || next.previewAdapter || attempted.value || bluetoothOpen.value) return
   attempted.value = true
-  if (next.capabilities?.lab && !next.lab?.running && (!next.lab || next.lab.status === 'Stopped') && next.outputDevices.length) void prepare()
+  if (next.capabilities?.lab && !next.lab?.running && (!next.lab || next.lab.status === 'Stopped') && next.outputDevices.length) {
+    void prepare('', context.fromAutostart)
+  }
 })
 
 async function disconnect() {
@@ -453,8 +506,11 @@ async function disconnect() {
   }
 }
 async function changeOutput(event: Event) {
+  await changeOutputTo((event.target as HTMLSelectElement).value || null)
+}
+
+async function changeOutputTo(id: string | null) {
   if (working.value || labHostsBusy.value) return
-  const id = (event.target as HTMLSelectElement).value || null
   if (preview.value) { previewOutput.value = id ?? ''; return }
   if (lab.value.sessionActive) await labSwitchOutput(id)
   else {
@@ -568,17 +624,9 @@ async function copyInvitation() {
             </template>
           </div>
         </div>
-        <div class="language-anchor">
-          <button ref="languageButton" class="toolbar-action compact" :class="{ 'is-open': languageOpen }" :aria-expanded="languageOpen" aria-haspopup="menu" aria-controls="language-settings" :aria-label="t('Language')" :title="t('Language')" @click="toggleLanguage">
-            <Globe :size="17" aria-hidden="true" />
-          </button>
-          <div v-if="languageOpen" id="language-settings" ref="languageSettings" class="app-menu" role="menu" :aria-label="t('Language')" @keydown="onLanguageKeydown">
-            <button v-for="(item, index) in languageItems" :key="item.value" class="menu-item" type="button" role="menuitemradio" :aria-checked="languagePreference === item.value" :tabindex="languageFocusIndex === index ? 0 : -1" @focus="languageFocusIndex = index" @click="chooseLanguage(item.value)">
-              <span>{{ item.label }}</span>
-              <CheckIcon v-if="languagePreference === item.value" :size="15" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
+        <button ref="settingsButton" class="toolbar-action compact" :class="{ 'is-open': settingsOpen }" :aria-expanded="settingsOpen" aria-haspopup="dialog" aria-controls="settings-dialog" :aria-label="t('Settings')" :title="t('Settings')" @click="openSettings">
+          <DeviceIcon name="settings" :size="17" />
+        </button>
       </div>
     </header>
 
@@ -698,6 +746,31 @@ async function copyInvitation() {
         <p class="developer-link"><a class="text-button" href="?tools=1">{{ t("Developer tools") }}</a></p>
       </section>
     </div>
+
+    <SettingsPanel
+      :open="settingsOpen"
+      :settings="settings"
+      :snapshot="snapshot"
+      :actual-output="actualOutput"
+      :output-value="outputValue"
+      :bluetooth-open="bluetoothOpen"
+      :autostart-busy="autostartBusy"
+      :hide-on-autostart-busy="hideOnAutostartBusy"
+      :output-busy="working"
+      :output-inventory-error="outputInventoryError"
+      :output-test-status="outputTestStatus"
+      :settings-error="settingsError"
+      @close="closeSettings"
+      @set-autostart="setAutostart"
+      @set-hide-on-autostart="setHideOnAutostart"
+      @select-output="changeOutputTo"
+      @refresh-outputs="refreshOutputDevices"
+      @test-output="testOutput"
+      @open-sound-settings="openWindowsSoundSettings"
+      @open-startup-settings="openStartupSettings"
+      @reload-settings="loadSettings"
+      @open-help="openHelpFromSettings"
+    />
 
     <TransitionGroup name="toast" tag="div" class="toast-stack" role="region" aria-live="polite" :aria-label="t('Notifications')">
       <div v-for="toast in toasts" :key="toast.id" class="toast" :class="`toast-${toast.kind}`" :role="toast.kind === 'error' ? 'alert' : 'status'">

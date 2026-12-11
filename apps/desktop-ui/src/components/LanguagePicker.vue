@@ -17,6 +17,6 @@ withDefaults(defineProps<{ hideLabel?: boolean }>(), { hideLabel: false })
 <style scoped>
 .language-picker { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin: 16px 0; font-size: 13px; }
 .language-picker select { flex: 1 1 180px; min-width: 0; max-width: 100%; font: inherit; padding: 10px; border: 1px solid var(--line, #60706b); border-radius: 10px; background: var(--surface, Canvas); color: inherit; }
-.language-picker-compact { margin: 0; }
-.language-picker-compact select { flex-basis: 100%; }
+.language-picker-compact { margin: 0; font-size: 12.5px; }
+.language-picker-compact select { flex-basis: 100%; min-height: 38px; padding: 7px 10px; border-radius: 8px; }
 </style>

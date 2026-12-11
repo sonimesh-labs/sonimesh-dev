@@ -25,6 +25,17 @@ impl ReceiverState {
 }
 
 impl BluetoothReceiver {
+    pub fn observed_status(&self) -> Option<PlaybackState> {
+        if self.0.closing.load(Ordering::Acquire) {
+            return None;
+        }
+        self.0.bluetooth.try_lock().ok()?.status().ok()
+    }
+
+    pub async fn disconnect_reversible(&self) -> Result<(), String> {
+        self.run(Bluetooth::disconnect).await
+    }
+
     pub fn idle_guard(&self) -> Result<MutexGuard<'_, Bluetooth>, String> {
         let mut guard = self
             .0

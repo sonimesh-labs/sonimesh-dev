@@ -8,6 +8,8 @@ const bridge = vi.hoisted(() => ({
   labControl: vi.fn(), labSwitchOutput: vi.fn(), selectOutput: vi.fn(),
   refreshOutputDevices: vi.fn(), openSoundSettings: vi.fn(), testOutput: vi.fn(),
   startWindowDrag: vi.fn(), hideWindow: vi.fn(),
+  startupContext: vi.fn(), getSettings: vi.fn(), setAutostart: vi.fn(),
+  setHideOnAutostart: vi.fn(), syncTrayLocale: vi.fn(), openStartupSettings: vi.fn(),
   bluetooth: { openSettings: vi.fn(), sources: vi.fn(), connect: vi.fn(), status: vi.fn(), retry: vi.fn(), disconnect: vi.fn() },
 }))
 vi.mock('./bridge', async importOriginal => ({
@@ -37,6 +39,18 @@ beforeEach(async () => {
   bridge.openSoundSettings.mockResolvedValue(undefined)
   bridge.startWindowDrag.mockResolvedValue(undefined)
   bridge.hideWindow.mockResolvedValue(undefined)
+  bridge.startupContext.mockResolvedValue({ fromAutostart: false })
+  bridge.getSettings.mockResolvedValue({
+    autostartEnabled: false, hideOnAutostart: true, trayLocale: 'en', appVersion: '0.1.0',
+  })
+  bridge.setAutostart.mockImplementation(async (enabled: boolean) => ({
+    autostartEnabled: enabled, hideOnAutostart: true, trayLocale: 'en', appVersion: '0.1.0',
+  }))
+  bridge.setHideOnAutostart.mockImplementation(async (enabled: boolean) => ({
+    autostartEnabled: true, hideOnAutostart: enabled, trayLocale: 'en', appVersion: '0.1.0',
+  }))
+  bridge.syncTrayLocale.mockResolvedValue(undefined)
+  bridge.openStartupSettings.mockResolvedValue(undefined)
   bridge.bluetooth.sources.mockResolvedValue({ generation: 4, names: ['Test phone'], ids: ['test-id'] })
   bridge.bluetooth.status.mockResolvedValue('idle')
   bridge.bluetooth.connect.mockResolvedValue('waiting')
@@ -45,6 +59,25 @@ beforeEach(async () => {
 })
 
 describe('receiver app', () => {
+  it('starts only the LAN receiver waiting after login autostart', async () => {
+    bridge.startupContext.mockResolvedValue({ fromAutostart: true })
+    const wrapper = mount(App)
+    await flushPromises()
+
+    expect(bridge.labStart).toHaveBeenCalledWith({
+      host: '192.168.1.5',
+      startupBufferMs: 60,
+      adaptive: false,
+      mediaPort: 0,
+      controlPort: 0,
+      initialVolume: 60,
+    })
+    expect(bridge.bluetooth.sources).not.toHaveBeenCalled()
+    expect(bridge.bluetooth.connect).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('Waiting for phone')
+    expect(wrapper.text()).toContain('Ready for your phone')
+  })
+
   it('hides Bluetooth when the native platform does not support it', async () => {
     snapshot.capabilities!.bluetooth = false
     const wrapper = mount(App)
@@ -220,7 +253,7 @@ describe('receiver app', () => {
     let finishStop!: (value: LabSnapshot) => void
     bridge.labStop.mockImplementationOnce(() => new Promise<LabSnapshot>(resolve => { finishStop = resolve }))
     await disconnect.trigger('click')
-    const language = wrapper.get<HTMLButtonElement>('[aria-controls="language-settings"]').element
+    const language = wrapper.get<HTMLButtonElement>('[aria-controls="settings-dialog"]').element
     if (focusedControl === 'language') language.focus()
     finishStop(stopped)
     await flushPromises()
@@ -424,7 +457,7 @@ describe('receiver app', () => {
       expect(wrapper.find('#connection-options').exists()).toBe(false)
       expect(wrapper.get('#connection-title').text()).toBe('Connection status unavailable')
       expect(document.activeElement).toBe(wrapper.get('#connection-title').element)
-      const languageButton = wrapper.get<HTMLButtonElement>('[aria-controls="language-settings"]').element
+      const languageButton = wrapper.get<HTMLButtonElement>('[aria-controls="settings-dialog"]').element
       languageButton.focus()
       snapshot.lab = waiting
       bridge.snapshot.mockResolvedValue(snapshot)
@@ -454,7 +487,7 @@ describe('receiver app', () => {
       await wrapper.get('#connection-address').setValue('192.168.1.8')
       const focusedElement = focusedControl === 'network'
         ? wrapper.get<HTMLInputElement>('#connection-address').element
-        : wrapper.get<HTMLButtonElement>('[aria-controls="language-settings"]').element
+        : wrapper.get<HTMLButtonElement>('[aria-controls="settings-dialog"]').element
       focusedElement.focus()
       snapshot = { ...snapshot, lab: receiving }
       await vi.advanceTimersByTimeAsync(1000)
@@ -573,45 +606,110 @@ describe('receiver app', () => {
     await first.trigger('keydown', { key: 'Tab', shiftKey: true })
     expect(document.activeElement).toBe(lastElement)
   })
-  it('opens the language menu directly from its toolbar button', async () => {
+  it('opens the settings panel from the toolbar and restores focus on Escape', async () => {
     const wrapper = mount(App, { attachTo: document.body })
     await flushPromises()
-    const language = wrapper.get<HTMLButtonElement>('[aria-controls="language-settings"]')
-    language.element.focus()
-    await language.trigger('click')
-    const menu = wrapper.get('#language-settings')
-    expect(menu.attributes('role')).toBe('menu')
-    expect(menu.findAll('[role=menuitemradio]')).toHaveLength(8)
-    const checked = menu.get('[aria-checked="true"]')
-    expect(checked.text()).toBe('Follow system language')
-    expect(document.activeElement).toBe(checked.element)
-    expect(language.attributes('aria-expanded')).toBe('true')
-    await checked.trigger('keydown', { key: 'Escape' })
-    expect(wrapper.find('#language-settings').exists()).toBe(false)
-    expect(language.attributes('aria-expanded')).toBe('false')
-    expect(document.activeElement).toBe(language.element)
+    const settings = wrapper.get<HTMLButtonElement>('[aria-controls="settings-dialog"]')
+    await settings.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('#settings-dialog').attributes('role')).toBe('dialog')
+    expect(document.activeElement).toBe(wrapper.get('#settings-title').element)
+    expect(settings.attributes('aria-expanded')).toBe('true')
+    await wrapper.get('#settings-dialog').trigger('keydown', { key: 'Escape' })
+    expect(wrapper.find('#settings-dialog').exists()).toBe(false)
+    expect(settings.attributes('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(settings.element)
   })
-  it('selects a language from the menu without an extra dialog step', async () => {
+
+  it('selects a language inside settings without closing the panel', async () => {
     const wrapper = mount(App, { attachTo: document.body })
     await flushPromises()
-    const language = wrapper.get<HTMLButtonElement>('[aria-controls="language-settings"]')
-    await language.trigger('click')
-    const japanese = wrapper.findAll('#language-settings [role=menuitemradio]').find(item => item.text() === '日本語')!
-    await japanese.trigger('click')
-    expect(wrapper.find('#language-settings').exists()).toBe(false)
-    expect(document.activeElement).toBe(language.element)
+    await wrapper.get('[aria-controls="settings-dialog"]').trigger('click')
+    await flushPromises()
+    const language = wrapper.get('#settings-dialog select[aria-label="Language"]')
+    await language.setValue('ja')
+    expect(wrapper.find('#settings-dialog').exists()).toBe(true)
     expect(document.documentElement.lang).toBe('ja')
-    await language.trigger('click')
-    expect(wrapper.findAll('#language-settings [role=menuitemradio]').find(item => item.text() === '日本語')!.attributes('aria-checked')).toBe('true')
+    expect((language.element as HTMLSelectElement).value).toBe('ja')
   })
-  it('closes language settings when pressing outside the popover', async () => {
+
+  it('closes settings when pressing the backdrop', async () => {
     const wrapper = mount(App, { attachTo: document.body })
     await flushPromises()
-    await wrapper.get('[aria-controls="language-settings"]').trigger('click')
-    expect(wrapper.find('#language-settings').exists()).toBe(true)
-    await wrapper.get('.connection-card').trigger('pointerdown')
-    expect(wrapper.find('#language-settings').exists()).toBe(false)
+    await wrapper.get('[aria-controls="settings-dialog"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('#settings-dialog').exists()).toBe(true)
+    await wrapper.get('.settings-backdrop').trigger('click')
+    expect(wrapper.find('#settings-dialog').exists()).toBe(false)
   })
+
+  it('applies an autostart change without closing settings', async () => {
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+    await wrapper.get('[aria-controls="settings-dialog"]').trigger('click')
+    await flushPromises()
+    const autostart = wrapper.get('[role="switch"][aria-labelledby="autostart-label"]')
+
+    await autostart.trigger('click')
+    await flushPromises()
+
+    expect(bridge.setAutostart).toHaveBeenCalledWith(true)
+    expect(autostart.attributes('aria-checked')).toBe('true')
+    expect(wrapper.find('#settings-dialog').exists()).toBe(true)
+  })
+
+  it('keeps the previous autostart value and shows a recoverable error on failure', async () => {
+    bridge.setAutostart.mockRejectedValueOnce(new Error('registry unavailable'))
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+    await wrapper.get('[aria-controls="settings-dialog"]').trigger('click')
+    await flushPromises()
+    const autostart = wrapper.get('[role="switch"][aria-labelledby="autostart-label"]')
+
+    await autostart.trigger('click')
+    await flushPromises()
+
+    expect(autostart.attributes('aria-checked')).toBe('false')
+    expect(wrapper.find('#settings-dialog [role="alert"]').exists()).toBe(true)
+    expect(wrapper.findAll('button').some(button => button.text() === 'Try again')).toBe(true)
+  })
+
+  it('uses the main output selection path from settings', async () => {
+    bridge.selectOutput.mockResolvedValue({ ...snapshot, selectedOutputId: 'usb' })
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+    await wrapper.get('[aria-controls="settings-dialog"]').trigger('click')
+    await flushPromises()
+
+    await wrapper.get('#settings-dialog .settings-field select').setValue('usb')
+    await flushPromises()
+
+    expect(bridge.selectOutput).toHaveBeenCalledWith('usb')
+  })
+
+  it('opens settings when the tray emits its settings command', async () => {
+    const previous = window.__TAURI__
+    let openSettings: (() => void) | undefined
+    const listen = vi.fn(async (_event: string, handler: () => void) => {
+      openSettings = handler
+      return vi.fn()
+    })
+    window.__TAURI__ = { core: { invoke: vi.fn() }, event: { listen } }
+
+    try {
+      const wrapper = mount(App, { attachTo: document.body })
+      await flushPromises()
+      expect(listen).toHaveBeenCalledWith('desktop-open-settings', expect.any(Function))
+
+      openSettings!()
+      await flushPromises()
+
+      expect(wrapper.find('#settings-dialog').exists()).toBe(true)
+    } finally {
+      window.__TAURI__ = previous
+    }
+  })
+
   it('allows retrying output selection after an earlier failure', async () => {
     bridge.labHosts.mockResolvedValue([])
     bridge.selectOutput.mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce(snapshot)

@@ -14,12 +14,6 @@ interface OutputDevice {
   isDefault: boolean
 }
 
-declare global {
-  interface Window {
-    __TAURI__?: { core: { invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> } }
-  }
-}
-
 const devices = ref<OutputDevice[]>([])
 const deviceLabels = computed(() => devices.value.map((device, index) => {
   const matches = devices.value.flatMap((candidate, candidateIndex) => candidate.label === device.label ? [candidateIndex] : [])

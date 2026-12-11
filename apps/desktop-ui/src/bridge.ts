@@ -76,6 +76,13 @@ const INITIAL_PREVIEW_SNAPSHOT: DesktopSnapshot = {
 }
 
 export class PreviewDesktopBridge implements DesktopBridge {
+  private settingsState = {
+    autostartEnabled: false,
+    hideOnAutostart: true,
+    trayLocale: 'en',
+    appVersion: '0.1.0',
+  }
+
   private pairingExpiresAtMillis: number | null = null
 
   /** Last observed wall-clock instant while the preview invitation was active. */
@@ -93,6 +100,32 @@ export class PreviewDesktopBridge implements DesktopBridge {
   private nextExportSequence = 0
 
   private snapshotState: DesktopSnapshot = structuredClone(INITIAL_PREVIEW_SNAPSHOT)
+
+  async startupContext() {
+    return { fromAutostart: false }
+  }
+
+  async getSettings() {
+    return { ...this.settingsState }
+  }
+
+  async setAutostart(enabled: boolean) {
+    this.settingsState.autostartEnabled = enabled
+    return { ...this.settingsState }
+  }
+
+  async setHideOnAutostart(enabled: boolean) {
+    this.settingsState.hideOnAutostart = enabled
+    return { ...this.settingsState }
+  }
+
+  async syncTrayLocale(locale: string) {
+    this.settingsState.trayLocale = locale
+  }
+
+  async openStartupSettings() {
+    return
+  }
 
   async snapshot(): Promise<DesktopSnapshot> {
     return this.copy()

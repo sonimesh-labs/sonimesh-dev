@@ -3,12 +3,14 @@
 mod bluetooth_receiver;
 
 use bluetooth_receiver::BluetoothReceiver;
+use sonimesh_platform::bluetooth::PlaybackState;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
+use std::{collections::HashMap, io::Write};
 
 use serde::{Deserialize, Serialize};
 use sonimesh_paired_lab_control::{Lab, LabSnapshot};
@@ -20,9 +22,19 @@ use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
+use tauri_plugin_autostart::ManagerExt;
 
+const AUTOSTART_ARG: &str = "--autostart";
 const MAIN_WINDOW_LABEL: &str = "main";
 const TRAY_ID: &str = "sonimesh-tray";
+const DESKTOP_PREFERENCES_FILE: &str = "desktop-preferences.json";
+const DESKTOP_PREFERENCES_SCHEMA_VERSION: u32 = 1;
+const TRAY_OPEN_ID: &str = "tray_open";
+const TRAY_TOGGLE_MUTE_ID: &str = "tray_toggle_mute";
+const TRAY_STOP_ID: &str = "tray_stop";
+const TRAY_SOUND_SETTINGS_ID: &str = "tray_sound_settings";
+const TRAY_SETTINGS_ID: &str = "tray_settings";
+const TRAY_EXIT_ID: &str = "tray_exit";
 
 struct ShellState {
     output: CpalOutput,
@@ -40,41 +52,58 @@ struct LifecycleState {
     cleanup_started: AtomicBool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TrayStatus {
     Waiting,
+    Connected,
+    Stopped,
+    Error,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum TraySource {
+    #[default]
+    None,
+    LocalNetwork,
+    Bluetooth,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct TrayLabels {
     waiting: String,
+    connected: String,
+    stopped: String,
+    error: String,
     open: String,
+    mute: String,
+    unmute: String,
+    stop_receiving: String,
+    sound_settings: String,
     settings: String,
     exit: String,
 }
 
 impl Default for TrayLabels {
     fn default() -> Self {
-        Self {
-            waiting: "Waiting for phone".into(),
-            open: "Open SoniMesh".into(),
-            settings: "Settings…".into(),
-            exit: "Exit SoniMesh".into(),
-        }
+        tray_labels("en")
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct TrayPresentation {
     labels: TrayLabels,
     status: TrayStatus,
+    source: TraySource,
+    muted: Option<bool>,
 }
 
 impl Default for TrayPresentation {
     fn default() -> Self {
         Self {
             labels: TrayLabels::default(),
-            status: TrayStatus::Waiting,
+            status: TrayStatus::Stopped,
+            source: TraySource::None,
+            muted: None,
         }
     }
 }
@@ -82,6 +111,48 @@ impl Default for TrayPresentation {
 #[derive(Default)]
 struct TrayState {
     presentation: Mutex<TrayPresentation>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+struct DesktopPreferences {
+    schema_version: u32,
+    hide_on_autostart: bool,
+    tray_locale: String,
+}
+
+impl Default for DesktopPreferences {
+    fn default() -> Self {
+        Self {
+            schema_version: DESKTOP_PREFERENCES_SCHEMA_VERSION,
+            hide_on_autostart: true,
+            tray_locale: "en".into(),
+        }
+    }
+}
+
+struct DesktopPreferencesState {
+    path: PathBuf,
+    preferences: Mutex<DesktopPreferences>,
+}
+
+struct StartupContext {
+    from_autostart: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StartupContextView {
+    from_autostart: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopSettingsView {
+    autostart_enabled: bool,
+    hide_on_autostart: bool,
+    tray_locale: String,
+    app_version: &'static str,
 }
 
 #[derive(Default)]
@@ -342,6 +413,201 @@ impl StreamMetrics {
     }
 }
 
+fn normalize_tray_locale(locale: &str) -> String {
+    match locale {
+        "zh-Hans" | "zh-Hant" | "ja" | "ko" | "es" | "pt-BR" => locale.to_owned(),
+        _ => "en".to_owned(),
+    }
+}
+
+fn load_desktop_preferences(path: &Path) -> DesktopPreferences {
+    let Ok(bytes) = fs::read(path) else {
+        return DesktopPreferences::default();
+    };
+    let Ok(mut preferences) = serde_json::from_slice::<DesktopPreferences>(&bytes) else {
+        return DesktopPreferences::default();
+    };
+    if preferences.schema_version != DESKTOP_PREFERENCES_SCHEMA_VERSION {
+        return DesktopPreferences::default();
+    }
+    preferences.tray_locale = normalize_tray_locale(&preferences.tray_locale);
+    preferences
+}
+
+fn save_desktop_preferences(path: &Path, preferences: &DesktopPreferences) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| "The desktop settings path is invalid.".to_owned())?;
+    fs::create_dir_all(parent)
+        .map_err(|error| format!("Could not create desktop settings: {error}"))?;
+    let bytes = serde_json::to_vec_pretty(preferences)
+        .map_err(|error| format!("Could not encode desktop settings: {error}"))?;
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)
+        .map_err(|error| format!("Could not prepare desktop settings: {error}"))?;
+    temporary
+        .write_all(&bytes)
+        .and_then(|()| temporary.as_file_mut().sync_all())
+        .map_err(|error| format!("Could not write desktop settings: {error}"))?;
+    temporary
+        .persist(path)
+        .map(|_| ())
+        .map_err(|error| format!("Could not replace desktop settings: {}", error.error))
+}
+
+fn catalog_for_locale(locale: &str) -> Option<&'static str> {
+    match locale {
+        "zh-Hans" => Some(include_str!("../../src/locales/zh-Hans.json")),
+        "zh-Hant" => Some(include_str!("../../src/locales/zh-Hant.json")),
+        "ja" => Some(include_str!("../../src/locales/ja.json")),
+        "ko" => Some(include_str!("../../src/locales/ko.json")),
+        "es" => Some(include_str!("../../src/locales/es.json")),
+        "pt-BR" => Some(include_str!("../../src/locales/pt-BR.json")),
+        _ => None,
+    }
+}
+
+fn tray_labels(locale: &str) -> TrayLabels {
+    let values = catalog_for_locale(locale)
+        .and_then(|catalog| serde_json::from_str::<HashMap<String, String>>(catalog).ok())
+        .unwrap_or_default();
+    let label = |key: &str, fallback: &str| {
+        values
+            .get(key)
+            .cloned()
+            .unwrap_or_else(|| fallback.to_owned())
+    };
+    TrayLabels {
+        waiting: label("Waiting for phone", "Waiting for phone"),
+        connected: label("Connected", "Connected"),
+        stopped: label("Stopped", "Stopped"),
+        error: label("Operation failed", "Operation failed"),
+        open: label("Open SoniMesh", "Open SoniMesh"),
+        mute: label("Mute", "Mute"),
+        unmute: label("Unmute", "Unmute"),
+        stop_receiving: label("Stop receiving", "Stop receiving"),
+        sound_settings: label("Open Windows sound settings", "Open Windows sound settings"),
+        settings: label("Settings…", "Settings…"),
+        exit: label("Exit SoniMesh", "Exit SoniMesh"),
+    }
+}
+
+fn desktop_settings_view(
+    app: &AppHandle,
+    preferences: &DesktopPreferences,
+) -> Result<DesktopSettingsView, String> {
+    let autostart_enabled = query_autostart(app)?;
+    Ok(DesktopSettingsView {
+        autostart_enabled,
+        hide_on_autostart: preferences.hide_on_autostart,
+        tray_locale: preferences.tray_locale.clone(),
+        app_version: env!("CARGO_PKG_VERSION"),
+    })
+}
+
+fn current_desktop_preferences(
+    state: &DesktopPreferencesState,
+) -> Result<DesktopPreferences, String> {
+    state
+        .preferences
+        .lock()
+        .map(|preferences| preferences.clone())
+        .map_err(|_| "Desktop settings are unavailable.".to_owned())
+}
+
+fn replace_desktop_preferences(
+    state: &DesktopPreferencesState,
+    preferences: DesktopPreferences,
+) -> Result<(), String> {
+    save_desktop_preferences(&state.path, &preferences)?;
+    *state
+        .preferences
+        .lock()
+        .map_err(|_| "Desktop settings are unavailable.".to_owned())? = preferences;
+    Ok(())
+}
+
+#[tauri::command]
+fn desktop_startup_context(context: tauri::State<'_, StartupContext>) -> StartupContextView {
+    StartupContextView {
+        from_autostart: context.from_autostart,
+    }
+}
+
+#[tauri::command]
+fn desktop_get_settings(
+    app: AppHandle,
+    state: tauri::State<'_, DesktopPreferencesState>,
+) -> Result<DesktopSettingsView, String> {
+    desktop_settings_view(&app, &current_desktop_preferences(&state)?)
+}
+
+#[tauri::command]
+fn desktop_set_autostart(
+    app: AppHandle,
+    state: tauri::State<'_, DesktopPreferencesState>,
+    enabled: bool,
+) -> Result<DesktopSettingsView, String> {
+    if enabled {
+        enable_autostart(&app)?;
+    } else {
+        disable_autostart(&app)?;
+    }
+    desktop_settings_view(&app, &current_desktop_preferences(&state)?)
+}
+
+#[tauri::command]
+fn desktop_set_hide_on_autostart(
+    app: AppHandle,
+    state: tauri::State<'_, DesktopPreferencesState>,
+    enabled: bool,
+) -> Result<DesktopSettingsView, String> {
+    let mut preferences = current_desktop_preferences(&state)?;
+    preferences.hide_on_autostart = enabled;
+    replace_desktop_preferences(&state, preferences)?;
+    desktop_settings_view(&app, &current_desktop_preferences(&state)?)
+}
+
+#[tauri::command]
+fn desktop_sync_tray_locale(
+    app: AppHandle,
+    state: tauri::State<'_, DesktopPreferencesState>,
+    locale: String,
+) -> Result<(), String> {
+    let mut preferences = current_desktop_preferences(&state)?;
+    preferences.tray_locale = normalize_tray_locale(&locale);
+    replace_desktop_preferences(&state, preferences)?;
+    let labels = tray_labels(&current_desktop_preferences(&state)?.tray_locale);
+    {
+        let tray_state = app.state::<TrayState>();
+        let mut presentation = tray_state
+            .presentation
+            .lock()
+            .map_err(|_| "Tray state is unavailable.".to_owned())?;
+        if presentation.labels == labels {
+            return Ok(());
+        }
+        presentation.labels = labels;
+    }
+    refresh_tray(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn desktop_open_startup_settings() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg("ms-settings:startupapps")
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        Err("Windows startup settings are available on Windows.".into())
+    }
+}
+
 #[tauri::command]
 fn desktop_snapshot(state: tauri::State<'_, Mutex<ShellState>>) -> Result<DesktopSnapshot, String> {
     let mut state = state.lock().map_err(|_| "Desktop state is unavailable.")?;
@@ -350,6 +616,10 @@ fn desktop_snapshot(state: tauri::State<'_, Mutex<ShellState>>) -> Result<Deskto
 
 #[tauri::command]
 fn desktop_open_sound_settings() -> Result<(), String> {
+    open_windows_sound_settings()
+}
+
+fn open_windows_sound_settings() -> Result<(), String> {
     #[cfg(windows)]
     {
         std::process::Command::new("explorer.exe")
@@ -362,6 +632,71 @@ fn desktop_open_sound_settings() -> Result<(), String> {
     {
         Err("Windows sound settings are available on Windows.".into())
     }
+}
+
+fn query_autostart(app: &AppHandle) -> Result<bool, String> {
+    app.autolaunch()
+        .is_enabled()
+        .map_err(|error| format!("Could not read the desktop startup setting: {error}"))
+}
+
+fn enable_autostart(app: &AppHandle) -> Result<(), String> {
+    let manager = app.autolaunch();
+    manager
+        .enable()
+        .map_err(|error| format!("Could not enable startup: {error}"))?;
+    if let Err(error) = repair_autostart_command() {
+        let _ = manager.disable();
+        return Err(error);
+    }
+    if !query_autostart(app)? {
+        let _ = manager.disable();
+        return Err("Windows did not keep the SoniMesh startup setting enabled.".into());
+    }
+    Ok(())
+}
+
+fn disable_autostart(app: &AppHandle) -> Result<(), String> {
+    if !query_autostart(app)? {
+        return Ok(());
+    }
+    app.autolaunch()
+        .disable()
+        .map_err(|error| format!("Could not disable startup: {error}"))?;
+    if query_autostart(app)? {
+        return Err("Windows still reports the SoniMesh startup setting as enabled.".into());
+    }
+    Ok(())
+}
+
+fn autostart_command(executable: &Path) -> String {
+    format!("\"{}\" {AUTOSTART_ARG}", executable.display())
+}
+
+#[cfg(windows)]
+fn repair_autostart_command() -> Result<(), String> {
+    use winreg::{
+        RegKey,
+        enums::{HKEY_CURRENT_USER, KEY_SET_VALUE},
+    };
+
+    let executable = std::env::current_exe()
+        .map_err(|error| format!("Could not locate the SoniMesh executable: {error}"))?;
+    let command = autostart_command(&executable);
+    let current_user = RegKey::predef(HKEY_CURRENT_USER);
+    let run = current_user
+        .open_subkey_with_flags(
+            r"Software\Microsoft\Windows\CurrentVersion\Run",
+            KEY_SET_VALUE,
+        )
+        .map_err(|error| format!("Could not open the Windows startup registry key: {error}"))?;
+    run.set_value("SoniMesh", &command)
+        .map_err(|error| format!("Could not save the SoniMesh startup command: {error}"))
+}
+
+#[cfg(not(windows))]
+fn repair_autostart_command() -> Result<(), String> {
+    Ok(())
 }
 
 #[tauri::command]
@@ -813,7 +1148,14 @@ fn request_app_exit(app: &AppHandle) {
 fn tray_status_text(presentation: &TrayPresentation) -> &str {
     match presentation.status {
         TrayStatus::Waiting => &presentation.labels.waiting,
+        TrayStatus::Connected => &presentation.labels.connected,
+        TrayStatus::Stopped => &presentation.labels.stopped,
+        TrayStatus::Error => &presentation.labels.error,
     }
+}
+
+fn tray_tooltip(presentation: &TrayPresentation) -> String {
+    format!("SoniMesh — {}", tray_status_text(presentation))
 }
 
 fn build_tray_menu(
@@ -829,35 +1171,79 @@ fn build_tray_menu(
     )?;
     let open = MenuItem::with_id(
         app,
-        "tray_open",
+        TRAY_OPEN_ID,
         &presentation.labels.open,
         true,
         None::<&str>,
     )?;
+    let mute = (presentation.source == TraySource::LocalNetwork
+        && presentation.status == TrayStatus::Connected)
+        .then(|| {
+            MenuItem::with_id(
+                app,
+                TRAY_TOGGLE_MUTE_ID,
+                if presentation.muted.unwrap_or(false) {
+                    &presentation.labels.unmute
+                } else {
+                    &presentation.labels.mute
+                },
+                presentation.muted.is_some(),
+                None::<&str>,
+            )
+        })
+        .transpose()?;
+    let sound_settings = (presentation.source == TraySource::Bluetooth)
+        .then(|| {
+            MenuItem::with_id(
+                app,
+                TRAY_SOUND_SETTINGS_ID,
+                &presentation.labels.sound_settings,
+                true,
+                None::<&str>,
+            )
+        })
+        .transpose()?;
+    let stop = (presentation.source != TraySource::None)
+        .then(|| {
+            MenuItem::with_id(
+                app,
+                TRAY_STOP_ID,
+                &presentation.labels.stop_receiving,
+                true,
+                None::<&str>,
+            )
+        })
+        .transpose()?;
     let settings = MenuItem::with_id(
         app,
-        "tray_settings",
+        TRAY_SETTINGS_ID,
         &presentation.labels.settings,
         true,
         None::<&str>,
     )?;
     let exit = MenuItem::with_id(
         app,
-        "tray_exit",
+        TRAY_EXIT_ID,
         &presentation.labels.exit,
         true,
         None::<&str>,
     )?;
     let first_separator = PredefinedMenuItem::separator(app)?;
     let last_separator = PredefinedMenuItem::separator(app)?;
-    let items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![
-        &status,
-        &first_separator,
-        &open,
-        &settings,
-        &last_separator,
-        &exit,
-    ];
+    let mut items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
+        vec![&status, &first_separator, &open];
+    if let Some(item) = &mute {
+        items.push(item);
+    }
+    if let Some(item) = &stop {
+        items.push(item);
+    }
+    if let Some(item) = &sound_settings {
+        items.push(item);
+    }
+    items.push(&settings);
+    items.push(&last_separator);
+    items.push(&exit);
     Menu::with_items(app, &items)
 }
 
@@ -872,31 +1258,167 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/icon.ico"))?;
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon)
-        .tooltip(format!("SoniMesh — {}", tray_status_text(&presentation)))
+        .tooltip(tray_tooltip(&presentation))
         .menu(&menu)
         .show_menu_on_left_click(false)
         .build(app)?;
     Ok(())
 }
 
+fn observed_tray_presentation(app: &AppHandle) -> Option<TrayPresentation> {
+    let labels = app
+        .try_state::<TrayState>()
+        .and_then(|state| {
+            state
+                .presentation
+                .try_lock()
+                .ok()
+                .map(|state| state.labels.clone())
+        })
+        .unwrap_or_default();
+    let lab = app
+        .try_state::<Mutex<ShellState>>()
+        .and_then(|state| state.try_lock().ok().map(|mut state| state.lab.refresh()));
+    let bluetooth = app
+        .try_state::<BluetoothReceiver>()
+        .and_then(|receiver| receiver.observed_status());
+
+    let (status, source, muted) = match bluetooth {
+        Some(PlaybackState::Open) => (TrayStatus::Connected, TraySource::Bluetooth, None),
+        Some(PlaybackState::Waiting) => (TrayStatus::Waiting, TraySource::Bluetooth, None),
+        Some(PlaybackState::Idle) | None => match lab {
+            Some(lab) if lab.session_active => {
+                (TrayStatus::Connected, TraySource::LocalNetwork, lab.muted)
+            }
+            Some(lab) if lab.running => (TrayStatus::Waiting, TraySource::LocalNetwork, None),
+            Some(lab)
+                if {
+                    let status = lab.status.to_ascii_lowercase();
+                    status.contains("error") || status.contains("failed")
+                } =>
+            {
+                (TrayStatus::Error, TraySource::None, None)
+            }
+            Some(_) => (TrayStatus::Stopped, TraySource::None, None),
+            None => return None,
+        },
+    };
+
+    Some(TrayPresentation {
+        labels,
+        status,
+        source,
+        muted,
+    })
+}
+
+fn refresh_tray(app: &AppHandle) {
+    let Some(next) = observed_tray_presentation(app) else {
+        return;
+    };
+    let changed = {
+        let tray_state = app.state::<TrayState>();
+        let Ok(mut current) = tray_state.presentation.lock() else {
+            return;
+        };
+        if *current == next {
+            false
+        } else {
+            *current = next.clone();
+            true
+        }
+    };
+    if !changed {
+        return;
+    }
+    let Ok(menu) = build_tray_menu(app, &next) else {
+        return;
+    };
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_menu(Some(menu));
+        let _ = tray.set_tooltip(Some(tray_tooltip(&next)));
+    }
+}
+
+fn start_tray_updater(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        while !app
+            .state::<LifecycleState>()
+            .exiting
+            .load(Ordering::Acquire)
+        {
+            refresh_tray(&app);
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+    });
+}
+
+fn toggle_tray_mute(app: &AppHandle) {
+    let Some(state) = app.try_state::<Mutex<ShellState>>() else {
+        return;
+    };
+    let Ok(mut state) = state.try_lock() else {
+        return;
+    };
+    let lab = state.lab.refresh();
+    let Some(muted) = lab.muted.filter(|_| lab.session_active) else {
+        return;
+    };
+    let _ = state.lab.control(None, Some(!muted), None);
+    drop(state);
+    refresh_tray(app);
+}
+
+fn stop_tray_reception(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = app
+            .state::<BluetoothReceiver>()
+            .disconnect_reversible()
+            .await;
+        if let Some(state) = app.try_state::<Mutex<ShellState>>() {
+            if let Ok(mut state) = state.lock() {
+                state.lab.stop();
+            }
+        }
+        refresh_tray(&app);
+    });
+}
+
 fn main() {
+    let startup_context = StartupContext {
+        from_autostart: is_autostart_args(&std::env::args().collect::<Vec<_>>()),
+    };
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if !is_autostart_args(&args) {
                 let _ = show_main_window(app);
             }
         }))
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .app_name("SoniMesh")
+                .arg(AUTOSTART_ARG)
+                .build(),
+        )
         .manage(LifecycleState::default())
-        .manage(TrayState::default())
+        .manage(startup_context)
         .manage(BluetoothReceiver::default())
         .on_menu_event(|app, event| {
-            if event.id() == "tray_open" {
+            if event.id() == TRAY_OPEN_ID {
                 let _ = show_main_window(app);
-            } else if event.id() == "tray_settings" {
+            } else if event.id() == TRAY_TOGGLE_MUTE_ID {
+                toggle_tray_mute(app);
+            } else if event.id() == TRAY_STOP_ID {
+                stop_tray_reception(app);
+            } else if event.id() == TRAY_SOUND_SETTINGS_ID {
+                let _ = open_windows_sound_settings();
+            } else if event.id() == TRAY_SETTINGS_ID {
                 if show_main_window(app).is_ok() {
                     let _ = app.emit("desktop-open-settings", ());
                 }
-            } else if event.id() == "tray_exit" {
+            } else if event.id() == TRAY_EXIT_ID {
                 request_app_exit(app);
             }
         })
@@ -916,6 +1438,8 @@ fn main() {
         })
         .setup(|app| {
             let selection_path = app.path().app_config_dir()?.join("output-selection.json");
+            let preferences_path = app.path().app_config_dir()?.join(DESKTOP_PREFERENCES_FILE);
+            let preferences = load_desktop_preferences(&preferences_path);
             let preferred_output_id = load_selected_output(&selection_path);
             app.manage(Mutex::new(ShellState {
                 output: CpalOutput::new(),
@@ -926,18 +1450,42 @@ fn main() {
                 selection_path,
                 test_tone_running: Arc::new(AtomicBool::new(false)),
             }));
+            app.manage(DesktopPreferencesState {
+                path: preferences_path,
+                preferences: Mutex::new(preferences.clone()),
+            });
+            let autostart_from_saved_preference = app.autolaunch().is_enabled().unwrap_or(false);
+            if autostart_from_saved_preference && !app.state::<StartupContext>().from_autostart {
+                // Refresh the registered executable path after portable or installed-path moves.
+                let _ = enable_autostart(app.handle());
+            }
+            let tray_state = TrayState::default();
+            tray_state
+                .presentation
+                .lock()
+                .expect("tray state is available during setup")
+                .labels = tray_labels(&preferences.tray_locale);
+            app.manage(tray_state);
             setup_tray(app.handle())?;
+            refresh_tray(app.handle());
             if !startup_should_hide(
-                std::env::args().any(|argument| argument == "--autostart"),
-                true,
+                app.state::<StartupContext>().from_autostart,
+                preferences.hide_on_autostart,
             ) {
                 show_main_window(app.handle())?;
             }
+            start_tray_updater(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             desktop_window_start_drag,
             desktop_window_hide,
+            desktop_startup_context,
+            desktop_get_settings,
+            desktop_set_autostart,
+            desktop_set_hide_on_autostart,
+            desktop_sync_tray_locale,
+            desktop_open_startup_settings,
             desktop_snapshot,
             desktop_open_sound_settings,
             desktop_select_output,
@@ -982,14 +1530,16 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        DesktopCapabilities, DesktopSnapshot, OutputDevice, OutputInventory, OutputTestTone,
-        begin_cleanup, close_request_hides_window, is_autostart_args, load_selected_output,
+        DesktopCapabilities, DesktopPreferences, DesktopSnapshot, OutputDevice, OutputInventory,
+        OutputTestTone, autostart_command, begin_cleanup, close_request_hides_window,
+        is_autostart_args, load_desktop_preferences, load_selected_output,
         persist_output_preference, refresh_output_selection, resolve_output_selection,
-        save_selected_output, select_available_output, startup_should_hide, usable_lab_addresses,
-        validate_lab_output_id,
+        save_desktop_preferences, save_selected_output, select_available_output,
+        startup_should_hide, usable_lab_addresses, validate_lab_output_id,
     };
     use sonimesh_paired_lab_control::LabSnapshot;
     use sonimesh_platform::RenderSource;
+    use std::path::Path;
     use std::sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -1018,6 +1568,14 @@ mod tests {
     }
 
     #[test]
+    fn autostart_command_always_quotes_the_executable_path() {
+        assert_eq!(
+            autostart_command(Path::new(r"C:\Users\Example User\SoniMesh.exe")),
+            r#""C:\Users\Example User\SoniMesh.exe" --autostart"#
+        );
+    }
+
+    #[test]
     fn ordinary_window_close_hides_without_starting_exit_cleanup() {
         assert!(close_request_hides_window(false));
         assert!(!close_request_hides_window(true));
@@ -1029,6 +1587,71 @@ mod tests {
 
         assert!(begin_cleanup(&cleanup_started));
         assert!(!begin_cleanup(&cleanup_started));
+    }
+
+    #[test]
+    fn desktop_preferences_default_when_missing_or_invalid() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "sonimesh-desktop-preferences-{}-{unique}",
+            std::process::id()
+        ));
+        let path = directory.join("desktop-preferences.json");
+
+        assert_eq!(
+            load_desktop_preferences(&path),
+            DesktopPreferences::default()
+        );
+
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(&path, b"not json").unwrap();
+        assert_eq!(
+            load_desktop_preferences(&path),
+            DesktopPreferences::default()
+        );
+
+        std::fs::write(
+            &path,
+            br#"{"schemaVersion":99,"hideOnAutostart":false,"trayLocale":"ja"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            load_desktop_preferences(&path),
+            DesktopPreferences::default()
+        );
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn desktop_preferences_round_trip_with_atomic_replacement() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "sonimesh-desktop-preferences-{}-{unique}",
+            std::process::id()
+        ));
+        let path = directory.join("desktop-preferences.json");
+        let first = DesktopPreferences {
+            hide_on_autostart: false,
+            tray_locale: "ja".into(),
+            ..DesktopPreferences::default()
+        };
+        let second = DesktopPreferences {
+            hide_on_autostart: true,
+            tray_locale: "zh-Hans".into(),
+            ..DesktopPreferences::default()
+        };
+
+        save_desktop_preferences(&path, &first).unwrap();
+        save_desktop_preferences(&path, &second).unwrap();
+
+        assert_eq!(load_desktop_preferences(&path), second);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
