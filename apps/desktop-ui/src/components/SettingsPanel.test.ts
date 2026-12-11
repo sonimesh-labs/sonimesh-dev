@@ -1,4 +1,6 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import SettingsPanel from './SettingsPanel.vue'
@@ -57,6 +59,15 @@ function mountPanel(overrides: Record<string, unknown> = {}) {
 }
 
 describe('SettingsPanel', () => {
+  it('keeps the dialog within the 380-pixel narrow-window contract', () => {
+    const source = readFileSync(join(import.meta.dirname, 'SettingsPanel.vue'), 'utf8')
+
+    expect(source).toContain('width: min(424px, 100%)')
+    expect(source).toContain('max-height: calc(100vh - 20px)')
+    expect(source).toContain('overflow-x: hidden')
+    expect(source).toContain('@media (max-width: 420px)')
+  })
+
   it('focuses the heading when opened and wraps tab focus inside the dialog', async () => {
     const wrapper = mountPanel()
     await flushPromises()

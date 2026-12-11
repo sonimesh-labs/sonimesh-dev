@@ -5,6 +5,24 @@ import ts from 'typescript'
 import { expect, it } from 'vitest'
 import source from './locales/en.json'
 
+it('keeps every locale catalog aligned with the source keys and placeholders', () => {
+  const localeDirectory = join(import.meta.dirname, 'locales')
+  const localeFiles = readdirSync(localeDirectory)
+    .filter(file => file.endsWith('.json'))
+    .sort()
+  const sourceCatalog = source as Record<string, string>
+  const sourceKeys = Object.keys(sourceCatalog).sort()
+  const placeholders = (value: string) => [...value.matchAll(/\{p\d+\}/g)].map(match => match[0]).sort()
+
+  for (const file of localeFiles) {
+    const catalog = JSON.parse(readFileSync(join(localeDirectory, file), 'utf8')) as Record<string, string>
+    expect(Object.keys(catalog).sort(), file).toEqual(sourceKeys)
+    for (const key of sourceKeys) {
+      expect(placeholders(catalog[key]!), `${file}: ${key}`).toEqual(placeholders(sourceCatalog[key]!))
+    }
+  }
+})
+
 it('includes literal translation calls, including conditional labels, in the source catalog', () => {
   const missing = new Set<string>()
   function argumentKeys(node: ts.Node): string[] {
