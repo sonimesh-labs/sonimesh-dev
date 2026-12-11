@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { BluetoothPlaybackState, BluetoothReceiver, BluetoothSources } from '../bridge-contract'
 import { t, userError } from '../i18n'
 import DeviceIcon from './DeviceIcon.vue'
 
 const { receiver } = defineProps<{ receiver: BluetoothReceiver }>()
-const emit = defineEmits<{ back: [] }>()
+const emit = defineEmits<{ back: []; phaseChange: [phase: BluetoothPlaybackState] }>()
 const heading = ref<HTMLElement | null>(null)
 const phase = ref<BluetoothPlaybackState>('idle')
 const sources = ref<BluetoothSources | null>(null)
@@ -31,6 +31,8 @@ let timer: ReturnType<typeof setTimeout> | undefined
 let revision = 0
 let disposed = false
 let refreshAfterSettings = false
+
+watch(phase, value => emit('phaseChange', value), { immediate: true })
 
 function scheduleStatus() {
   clearTimeout(timer)

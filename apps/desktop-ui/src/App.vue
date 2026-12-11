@@ -9,6 +9,7 @@ import { useDesktopState } from './useDesktopState'
 import { invitationPayload, receiverState } from './receiver-state'
 import { validateUnicastIpv4 } from './ipv4'
 import type { LabSnapshot } from './types'
+import type { BluetoothPlaybackState } from './bridge-contract'
 import { desktopBridge } from './bridge'
 
 type ToastKind = 'info' | 'success' | 'error'
@@ -29,6 +30,7 @@ const attempted = ref(false)
 const help = ref(false)
 const bluetooth = desktopBridge.bluetooth
 const bluetoothOpen = ref(false)
+const bluetoothPhase = ref<BluetoothPlaybackState>('idle')
 const switchingBluetooth = ref(false)
 const languageOpen = ref(false)
 const helpButton = ref<HTMLButtonElement | null>(null)
@@ -103,7 +105,18 @@ const previewLab = computed<LabSnapshot>(() => ({
 }))
 const lab = computed(() => preview.value ? previewLab.value : snapshot.value?.lab ?? { running: false, status: 'Stopped', invitation: null })
 const state = computed(() => receiverState(lab.value, Boolean(snapshotError.value)))
+const toolbarTone = computed(() => {
+  if (!bluetoothOpen.value) return state.value.tone
+  if (bluetoothPhase.value === 'open') return 'active'
+  if (bluetoothPhase.value === 'waiting') return 'attention'
+  return 'quiet'
+})
 const statusLabel = computed(() => {
+  if (bluetoothOpen.value) {
+    if (bluetoothPhase.value === 'open') return t('Connected Android phone')
+    if (bluetoothPhase.value === 'waiting') return t('Waiting for phone')
+    return t('Not connected')
+  }
   if (!snapshot.value) return t(snapshotError.value ? 'Connection status unavailable' : 'Getting ready…')
   if (!available.value) return t('Receiver unavailable')
   if (state.value.tone === 'active') return t('Receiving phone audio')
@@ -261,6 +274,7 @@ async function openBluetooth() {
     help.value = false
     languageOpen.value = false
     connectionOptions.value = false
+    bluetoothPhase.value = 'idle'
     bluetoothOpen.value = true
   } finally {
     switchingBluetooth.value = false
@@ -268,6 +282,7 @@ async function openBluetooth() {
 }
 
 async function closeBluetooth() {
+  bluetoothPhase.value = 'idle'
   bluetoothOpen.value = false
   await nextTick()
   localNetworkButton.value?.focus()
@@ -417,7 +432,7 @@ async function copyInvitation() {
         <span class="brand-symbol"><DeviceIcon name="headphones" :size="19" /></span>
         <div class="brand-copy">
           <strong>SoniMesh</strong>
-          <span class="toolbar-status" :class="`tone-${state.tone}`" aria-live="polite"><i aria-hidden="true"></i>{{ statusLabel }}</span>
+          <span class="toolbar-status" :class="`tone-${toolbarTone}`" aria-live="polite"><i aria-hidden="true"></i>{{ statusLabel }}</span>
         </div>
       </div>
       <div class="header-actions">
@@ -446,7 +461,7 @@ async function copyInvitation() {
     <div class="receiver-scroll">
       <div class="receiver-stack">
         <div v-if="preview" class="preview-banner"><Info :size="15" aria-hidden="true" />{{ t("Interface preview · no audio is sent or played.") }}</div>
-        <BluetoothReceiver v-if="bluetooth && bluetoothOpen" ref="bluetoothView" :receiver="bluetooth" @back="closeBluetooth" />
+        <BluetoothReceiver v-if="bluetooth && bluetoothOpen" ref="bluetoothView" :receiver="bluetooth" @phase-change="bluetoothPhase = $event" @back="closeBluetooth" />
         <section v-else-if="!snapshot" class="receiver-card empty-state">
           <span v-if="!snapshotError" class="progress-ring" aria-hidden="true"></span>
           <h1 role="status">{{ t(snapshotError ? 'Could not open the receiver' : 'Getting ready…') }}</h1>
