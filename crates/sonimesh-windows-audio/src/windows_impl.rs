@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -24,11 +24,26 @@ const SESSION_ENDPOINT_MARKER: &str = "%b{";
 const GUID_LENGTH: usize = 38;
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 const STOP_POLL_INTERVAL: Duration = Duration::from_millis(100);
+const PATH_STATE_UNKNOWN: u8 = 0;
+const PATH_STATE_CONNECTED: u8 = 1;
+const PATH_STATE_DISCONNECTED: u8 = 2;
+
+/// Observed state of the A2DP capture path for a selected source.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CapturePathState {
+    /// No capture-path observation is available yet.
+    Unknown,
+    /// Windows reports a connected A2DP capture path.
+    Connected,
+    /// Windows reports no connected A2DP capture path.
+    Disconnected,
+}
 
 /// Owns the Windows watchdog for one selected Bluetooth playback source.
 #[derive(Debug)]
 pub struct CaptureRecoveryWorker {
     stop: Arc<AtomicBool>,
+    path_state: Arc<AtomicU8>,
     join: Option<JoinHandle<()>>,
 }
 
@@ -41,14 +56,27 @@ impl CaptureRecoveryWorker {
     pub fn start(device_id: String) -> Result<Self, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = Arc::clone(&stop);
+        let path_state = Arc::new(AtomicU8::new(PATH_STATE_UNKNOWN));
+        let worker_path_state = Arc::clone(&path_state);
         let join = thread::Builder::new()
             .name("sonimesh-a2dp-recovery".into())
-            .spawn(move || run(&device_id, &worker_stop))
+            .spawn(move || run(&device_id, &worker_stop, &worker_path_state))
             .map_err(|error| error.to_string())?;
         Ok(Self {
             stop,
+            path_state,
             join: Some(join),
         })
+    }
+
+    /// Returns the most recent A2DP capture-path observation.
+    #[must_use]
+    pub fn path_state(&self) -> CapturePathState {
+        match self.path_state.load(Ordering::Acquire) {
+            PATH_STATE_CONNECTED => CapturePathState::Connected,
+            PATH_STATE_DISCONNECTED => CapturePathState::Disconnected,
+            _ => CapturePathState::Unknown,
+        }
     }
 
     /// Stops monitoring and restores a mute applied by the watchdog.
@@ -187,13 +215,24 @@ impl WindowsCapture {
     }
 }
 
-fn run(device_id: &str, stop: &AtomicBool) {
+fn run(device_id: &str, stop: &AtomicBool, path_state: &AtomicU8) {
     let mut capture = WindowsCapture::new(device_id.to_owned());
     let mut policy = RecoveryPolicy::new();
 
     while !stop.load(Ordering::Acquire) {
         let now = Instant::now();
         let sample = capture.observe();
+        path_state.store(
+            if sample.endpoint_found
+                && sample.session_found
+                && (sample.session_active || sample.streaming == Some(true))
+            {
+                PATH_STATE_CONNECTED
+            } else {
+                PATH_STATE_DISCONNECTED
+            },
+            Ordering::Release,
+        );
         let action = policy.step(now, sample);
         match action {
             RecoveryAction::Mute if !capture.set_mute(true) => {

@@ -31,12 +31,16 @@ let timer: ReturnType<typeof setTimeout> | undefined
 let revision = 0
 let disposed = false
 let refreshAfterSettings = false
+const WAITING_POLL_MS = 250
+const ACTIVE_POLL_MS = 1000
 
 watch(phase, value => emit('phaseChange', value), { immediate: true })
 
 function scheduleStatus() {
   clearTimeout(timer)
-  if (!disposed && phase.value !== 'idle') timer = setTimeout(pollStatus, 1000)
+  if (!disposed && phase.value !== 'idle') {
+    timer = setTimeout(pollStatus, phase.value === 'waiting' ? WAITING_POLL_MS : ACTIVE_POLL_MS)
+  }
 }
 
 async function pollStatus() {

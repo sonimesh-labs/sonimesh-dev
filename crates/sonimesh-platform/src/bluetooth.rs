@@ -74,7 +74,7 @@ mod capability_tests {
 #[cfg(windows)]
 mod platform {
     use super::{Candidates, PlaybackCapability, PlaybackState};
-    use sonimesh_windows_audio::CaptureRecoveryWorker;
+    use sonimesh_windows_audio::{CapturePathState, CaptureRecoveryWorker};
     use windows::Devices::Enumeration::DeviceInformation;
     use windows::Media::Audio::{
         AudioPlaybackConnection, AudioPlaybackConnectionOpenResultStatus,
@@ -111,6 +111,24 @@ mod platform {
             return Err(open_error(status, code));
         }
         Ok(())
+    }
+
+    fn playback_state(
+        state: AudioPlaybackConnectionState,
+        path_state: CapturePathState,
+        previously_opened: bool,
+    ) -> Result<PlaybackState, String> {
+        match state {
+            AudioPlaybackConnectionState::Opened => Ok(PlaybackState::Open),
+            AudioPlaybackConnectionState::Closed => match path_state {
+                CapturePathState::Connected => Ok(PlaybackState::Open),
+                CapturePathState::Unknown if previously_opened => Ok(PlaybackState::Open),
+                CapturePathState::Unknown | CapturePathState::Disconnected => {
+                    Ok(PlaybackState::Waiting)
+                }
+            },
+            _ => Err("Unknown playback connection state.".into()),
+        }
     }
 
     /// Owns one Windows Bluetooth playback connection.
@@ -262,27 +280,22 @@ mod platform {
             Ok(PlaybackState::Open)
         }
 
-        /// Reads the Windows connection state and releases a closed connection.
+        /// Reads the Windows connection state without discarding a closed connection.
         ///
         /// # Errors
-        /// Returns an error if the state cannot be read or the closed connection cannot be released.
+        /// Returns an error if the state cannot be read.
         pub fn status(&mut self) -> Result<PlaybackState, String> {
             let Some(connection) = &self.connection else {
                 return Ok(PlaybackState::Idle);
             };
             let state = connection.State().map_err(|e| e.to_string())?;
-            if state == AudioPlaybackConnectionState::Opened {
-                self.opened = true;
-                return Ok(PlaybackState::Open);
-            }
-            if state != AudioPlaybackConnectionState::Closed {
-                return Err("Unknown playback connection state.".into());
-            }
-            if !self.opened {
-                return Ok(PlaybackState::Waiting);
-            }
-            self.disconnect()?;
-            Ok(PlaybackState::Idle)
+            let path_state = self
+                .recovery
+                .as_ref()
+                .map_or(CapturePathState::Unknown, CaptureRecoveryWorker::path_state);
+            let next = playback_state(state, path_state, self.opened)?;
+            self.opened = next == PlaybackState::Open;
+            Ok(next)
         }
 
         /// Closes the current Windows playback connection.
@@ -308,8 +321,14 @@ mod platform {
 
     #[cfg(test)]
     mod tests {
-        use super::{Bluetooth, PlaybackCapability, PlaybackState, open_error, sort_candidates};
-        use windows::Media::Audio::AudioPlaybackConnectionOpenResultStatus;
+        use super::{
+            Bluetooth, PlaybackCapability, PlaybackState, open_error, playback_state,
+            sort_candidates,
+        };
+        use sonimesh_windows_audio::CapturePathState;
+        use windows::Media::Audio::{
+            AudioPlaybackConnectionOpenResultStatus, AudioPlaybackConnectionState,
+        };
 
         #[test]
         fn duplicate_names_have_stable_id_order() {
@@ -349,6 +368,58 @@ mod platform {
                     i32::from_be_bytes([0x80, 0x07, 0x00, 0x1F])
                 )
                 .contains("0x8007001F")
+            );
+        }
+
+        #[test]
+        fn closed_connection_remains_available_for_recovery() {
+            assert_eq!(
+                playback_state(
+                    AudioPlaybackConnectionState::Closed,
+                    CapturePathState::Disconnected,
+                    true,
+                )
+                .unwrap(),
+                PlaybackState::Waiting
+            );
+        }
+
+        #[test]
+        fn opened_connection_reports_open() {
+            assert_eq!(
+                playback_state(
+                    AudioPlaybackConnectionState::Opened,
+                    CapturePathState::Disconnected,
+                    false,
+                )
+                .unwrap(),
+                PlaybackState::Open
+            );
+        }
+
+        #[test]
+        fn connected_capture_path_survives_a_transient_windows_close() {
+            assert_eq!(
+                playback_state(
+                    AudioPlaybackConnectionState::Closed,
+                    CapturePathState::Connected,
+                    true,
+                )
+                .unwrap(),
+                PlaybackState::Open
+            );
+        }
+
+        #[test]
+        fn an_opened_connection_keeps_its_state_until_capture_path_is_observed() {
+            assert_eq!(
+                playback_state(
+                    AudioPlaybackConnectionState::Closed,
+                    CapturePathState::Unknown,
+                    true,
+                )
+                .unwrap(),
+                PlaybackState::Open
             );
         }
 
