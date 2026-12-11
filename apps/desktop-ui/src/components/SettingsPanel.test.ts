@@ -80,7 +80,7 @@ describe('SettingsPanel', () => {
     const focusable = dialog.element.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled)')
     const last = focusable[focusable.length - 1]!
 
-    await dialog.trigger('keydown', { key: 'Tab', shiftKey: true })
+    await heading.trigger('keydown', { key: 'Tab', shiftKey: true })
     expect(document.activeElement).toBe(last)
 
     last.focus()

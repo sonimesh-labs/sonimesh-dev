@@ -54,6 +54,22 @@ function close() {
   emit('close')
 }
 
+function focusLast() {
+  const focusable = focusableElements()
+  if (!focusable.length) {
+    heading.value?.focus()
+    return
+  }
+  focusable[focusable.length - 1]!.focus()
+}
+
+function onHeadingKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Tab' || !event.shiftKey) return
+  event.preventDefault()
+  event.stopPropagation()
+  focusLast()
+}
+
 function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     event.preventDefault()
@@ -106,7 +122,7 @@ watch(() => props.open, async open => {
     >
       <header class="modal-heading settings-heading">
         <div>
-          <h2 id="settings-title" ref="heading" tabindex="-1">{{ t('Settings') }}</h2>
+          <h2 id="settings-title" ref="heading" tabindex="-1" @keydown="onHeadingKeydown">{{ t('Settings') }}</h2>
           <p>{{ t('Changes apply immediately.') }}</p>
         </div>
         <button class="icon-button" type="button" :aria-label="t('Close settings')" :title="t('Close settings')" @click="close">

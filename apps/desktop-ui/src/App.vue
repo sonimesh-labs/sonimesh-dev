@@ -50,6 +50,7 @@ const bluetoothView = ref<InstanceType<typeof BluetoothReceiver> | null>(null)
 const outputSettings = ref<HTMLElement | null>(null)
 const helpDialog = ref<HTMLElement | null>(null)
 const helpHeading = ref<HTMLElement | null>(null)
+const helpReturnFocus = ref<HTMLElement | null>(null)
 const addressInput = ref<HTMLInputElement | null>(null)
 const connectionHeading = ref<HTMLElement | null>(null)
 const connectionOptions = ref(false)
@@ -187,6 +188,7 @@ const actualOutput = computed(() => {
     ?? t(id ? 'Selected output unavailable' : 'No output connected')
 })
 const outputMenuName = computed(() => bluetoothOpen.value ? t('Bluetooth system playback') : actualOutput.value)
+const backgroundHidden = computed(() => settingsOpen.value || help.value)
 const switchMessage = computed(() => {
   const status = lab.value.outputSwitch?.status
   if (status === 'pending') return 'Switching output…'
@@ -243,16 +245,28 @@ watch(switchMessage, message => {
 })
 
 async function toggleHelp() {
-  help.value = !help.value
+  if (help.value) {
+    closeHelp()
+    return
+  }
+  helpReturnFocus.value = helpButton.value
+  help.value = true
   outputOpen.value = false
   settingsOpen.value = false
-  if (help.value) { await nextTick(); helpHeading.value?.focus() }
+  await nextTick()
+  helpHeading.value?.focus()
 }
 
 function closeHelp() {
+  const returnFocus = helpReturnFocus.value
   help.value = false
-  if (bluetoothOpen.value) settingsButton.value?.focus()
-  else helpButton.value?.focus()
+  helpReturnFocus.value = null
+  void nextTick(() => {
+    if (disposed) return
+    const fallback = bluetoothOpen.value ? settingsButton.value : helpButton.value
+    const target = returnFocus?.isConnected ? returnFocus : fallback
+    target?.focus()
+  })
 }
 
 function closeSettings() {
@@ -333,6 +347,7 @@ async function openStartupSettings() {
 }
 
 async function openHelpFromSettings() {
+  helpReturnFocus.value = settingsButton.value
   settingsOpen.value = false
   help.value = true
   await nextTick()
@@ -595,6 +610,12 @@ async function copyInvitation() {
 
 <template>
   <main class="receiver-shell">
+    <div
+      id="receiver-background"
+      class="receiver-background"
+      :aria-hidden="backgroundHidden ? 'true' : undefined"
+      :inert="backgroundHidden || undefined"
+    >
     <header v-if="customWindowChrome" class="window-titlebar" @mousedown="startDesktopWindowDrag">
       <div class="window-brand">
         <img :src="brandMarkSmallUrl" width="16" height="16" alt="" aria-hidden="true" />
@@ -755,6 +776,7 @@ async function copyInvitation() {
       <button ref="helpButton" class="text-button" :aria-expanded="help" aria-controls="connection-help" @click="toggleHelp">{{ t("No sound? Get help") }}</button>
       <span class="local-network"><i aria-hidden="true"></i>{{ t("Local network") }}</span>
     </footer>
+    </div>
 
     <div v-if="help && snapshot" class="modal-backdrop" @click.self="closeHelp">
       <section id="connection-help" ref="helpDialog" class="modal-card help-card" role="dialog" aria-modal="true" aria-labelledby="help-title" @keydown="onHelpKeydown">
@@ -819,3 +841,14 @@ async function copyInvitation() {
     </TransitionGroup>
   </main>
 </template>
+
+<style scoped>
+.receiver-background {
+  width: 100%;
+  min-height: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+</style>

@@ -662,10 +662,35 @@ describe('receiver app', () => {
     expect(document.activeElement).toBe(settings.element)
   })
 
+  it('isolates the receiver background from assistive technology while settings is open', async () => {
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+    const background = wrapper.get('#receiver-background')
+    const settings = wrapper.get<HTMLButtonElement>('[aria-controls="settings-dialog"]')
+
+    expect(background.attributes('aria-hidden')).toBeUndefined()
+    expect(background.attributes('inert')).toBeUndefined()
+
+    await settings.trigger('click')
+    await flushPromises()
+
+    expect(background.attributes('aria-hidden')).toBe('true')
+    expect(background.attributes('inert')).toBeDefined()
+    expect(background.find('#settings-dialog').exists()).toBe(false)
+    expect(wrapper.get('#settings-dialog').attributes('aria-modal')).toBe('true')
+
+    await wrapper.get('#settings-dialog').trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+
+    expect(background.attributes('aria-hidden')).toBeUndefined()
+    expect(background.attributes('inert')).toBeUndefined()
+  })
+
   it('selects a language inside settings without closing the panel', async () => {
     const wrapper = mount(App, { attachTo: document.body })
     await flushPromises()
-    await wrapper.get('[aria-controls="settings-dialog"]').trigger('click')
+    const settings = wrapper.get<HTMLButtonElement>('[aria-controls="settings-dialog"]')
+    await settings.trigger('click')
     await flushPromises()
     const language = wrapper.get('#settings-dialog select[aria-label="Language"]')
     await language.setValue('ja')
@@ -757,12 +782,13 @@ describe('receiver app', () => {
     }
   })
 
-  it('opens Bluetooth guidance from settings without leaving an empty modal transition', async () => {
+  it('opens Bluetooth guidance from settings and returns focus to settings', async () => {
     const wrapper = mount(App, { attachTo: document.body })
     await flushPromises()
     await wrapper.findAll('button').find(item => item.text() === 'Bluetooth')!.trigger('click')
     await flushPromises()
-    await wrapper.get('[aria-controls="settings-dialog"]').trigger('click')
+    const settings = wrapper.get<HTMLButtonElement>('[aria-controls="settings-dialog"]')
+    await settings.trigger('click')
     await flushPromises()
 
     await wrapper.findAll('button').find(item => item.text() === 'No sound? Get help')!.trigger('click')
@@ -772,6 +798,11 @@ describe('receiver app', () => {
     expect(wrapper.get('#connection-help').text()).toContain('Pair your phone in Windows Bluetooth settings')
     expect(wrapper.get('#connection-help').text()).not.toContain('Keep both devices on the same local network')
     expect(document.activeElement).toBe(wrapper.get('#help-title').element)
+
+    await wrapper.get('#connection-help').trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(wrapper.find('#connection-help').exists()).toBe(false)
+    expect(document.activeElement).toBe(settings.element)
   })
 
   it('allows retrying output selection after an earlier failure', async () => {
