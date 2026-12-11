@@ -99,6 +99,26 @@ describe('receiver app', () => {
     }
   })
 
+  it('retries hidden startup waiting after desktop addresses become available', async () => {
+    bridge.startupContext.mockResolvedValue({ fromAutostart: true })
+    bridge.labHosts.mockRejectedValueOnce(new Error('network is not ready')).mockResolvedValue(['192.168.1.5'])
+    vi.useFakeTimers()
+    try {
+      const wrapper = mount(App)
+      await flushPromises()
+      expect(bridge.labStart).not.toHaveBeenCalled()
+
+      snapshot = { ...snapshot }
+      await vi.advanceTimersByTimeAsync(1000)
+      await flushPromises()
+
+      expect(bridge.labStart).toHaveBeenCalledTimes(1)
+      expect(wrapper.text()).toContain('Waiting for phone')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('hides Bluetooth when the native platform does not support it', async () => {
     snapshot.capabilities!.bluetooth = false
     const wrapper = mount(App)

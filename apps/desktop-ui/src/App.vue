@@ -464,40 +464,42 @@ watch(payload, async (value, _previous, onCleanup) => {
   } catch { if (!cancelled) qrFailed.value = true }
 }, { immediate: true })
 
-async function prepare(restartHost = '', fromAutostart = false) {
-  if (working.value || labHostsBusy.value || !available.value || lab.value.sessionActive || !snapshot.value?.outputDevices.length) return
-  if (preview.value) { previewState.value = 'waiting'; return }
+async function prepare(restartHost = '', fromAutostart = false): Promise<boolean> {
+  if (working.value || labHostsBusy.value || !available.value || lab.value.sessionActive || !snapshot.value?.outputDevices.length) return false
+  if (preview.value) { previewState.value = 'waiting'; return true }
   const previousFocus = document.activeElement as HTMLElement | null
   const focusConnection = previousFocus?.closest('.connection-card') != null
   preparing.value = true
   try {
     if (!restartHost && (!host.value || (!choosingNetwork.value && !lab.value.running))) {
       await refreshLabHosts()
-      if (disposed || lab.value.sessionActive || snapshotError.value) return
+      if (disposed || lab.value.sessionActive || snapshotError.value) return false
       if (fromAutostart) {
-        if (labHostsError.value || !labHosts.value.length) return
+        if (labHostsError.value || !labHosts.value.length) return false
         if (!host.value || !labHosts.value.includes(host.value)) host.value = labHosts.value[0]!
       } else if (labHostsError.value || (host.value ? !labHosts.value.includes(host.value) : labHosts.value.length !== 1)) {
         host.value = ''
         connectionOptions.value = true
-        return
+        return false
       }
       if (!host.value) host.value = labHosts.value[0]!
     }
     if (!restartHost && !hostValid.value) {
       if (!fromAutostart) connectionOptions.value = true
-      return
+      return false
     }
     if (lab.value.running) {
       await labStop()
-      if (disposed || lab.value.running || controlError.value) return
+      if (disposed || lab.value.running || controlError.value) return false
     }
     const selectedHost = restartHost || host.value
     await labStart({ host: selectedHost, startupBufferMs: 60, adaptive: false, mediaPort: 0, controlPort: 0, initialVolume: 60 })
-    if (lab.value.running && !controlError.value) {
+    const started = lab.value.running && !controlError.value
+    if (started) {
       invitationHost.value = selectedHost
       connectionOptions.value = false
     }
+    return started
   } finally {
     preparing.value = false
     await nextTick()
@@ -515,8 +517,9 @@ watch(() => [snapshot.value, startupContext.value] as const, ([next, context]) =
     return
   }
   if (!next.outputDevices.length) return
-  attempted.value = true
-  void prepare('', context.fromAutostart)
+  void prepare('', context.fromAutostart).then(started => {
+    if (!disposed && (started || controlError.value)) attempted.value = true
+  })
 })
 
 async function disconnect() {

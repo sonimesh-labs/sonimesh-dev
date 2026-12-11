@@ -1247,11 +1247,10 @@ fn request_app_exit(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let cleanup_app = app.clone();
-        let cleaned = tauri::async_runtime::spawn_blocking(move || {
-            cleanup_runtime_for_exit(&cleanup_app)
-        })
-        .await
-        .unwrap_or(false);
+        let cleaned =
+            tauri::async_runtime::spawn_blocking(move || cleanup_runtime_for_exit(&cleanup_app))
+                .await
+                .unwrap_or(false);
         if !cleaned {
             eprintln!("SoniMesh exit cleanup reached its bounded timeout.");
         }
