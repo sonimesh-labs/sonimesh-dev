@@ -13,6 +13,7 @@ it is not ready for everyday use. CI provides experimental installation packages
 - Playback audio that Android and the source application allow to be captured.
 - One computer output, with volume and mute controls for the received audio.
 - An explicit connection and start/stop workflow.
+- A system tray with optional Windows sign-in startup and hide-on-start behavior.
 - Experimental Bluetooth media reception through Windows for a paired phone.
   This mode uses the phone's system Bluetooth settings and requires no phone app.
 

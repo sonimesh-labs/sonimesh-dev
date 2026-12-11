@@ -23,7 +23,8 @@ production peer authentication. See [Security](security-model.md).
    one **Audio output** selector and **Phone audio** volume and mute controls.
    The default output follows Windows; selecting a device uses that device.
 8. Stop sharing from Android or its notification, or choose **Disconnect phone**
-   on Windows. Closing the desktop window also ends its receiver session.
+   on Windows. Closing the desktop window hides it to the system tray; the
+   receiver keeps running until you disconnect or explicitly exit SoniMesh.
 
 Changing the Windows output while waiting creates a new connection code; import
 the new invitation before starting. During sharing, the output selection updates
@@ -36,6 +37,22 @@ Connection help is available on both screens. Windows help also offers an output
 test tone after disconnecting. Experimental settings and counters are accessible
 through **Developer tools** in help. The separate **SoniMesh Capture** APK is a
 capture-only developer tool and does not send audio.
+
+## Tray and Windows startup
+
+The desktop app keeps its current receiver state when its window is minimized or
+closed. Use the SoniMesh tray icon to restore the window, mute or unmute an
+active local-network session, stop receiving, open settings, or exit completely.
+Exiting from the tray releases the current receiver and audio resources.
+
+Open **Settings** from the main toolbar to manage startup behavior. **Launch
+SoniMesh when you sign in to Windows** is optional and off by default. **Hide to
+tray after startup** is on by default and applies only when login startup is
+enabled. A login launch prepares the receiver to wait for a new connection; it
+does not restore the previous phone, Bluetooth device, or playback session.
+
+Windows can disable startup apps outside SoniMesh. Use **Check Windows startup
+apps** in Settings if the app does not start after signing in.
 
 Browser preview mode uses synthetic state and does not receive audio. Sending
 and receiving indicators describe activity at that end of the connection;
@@ -64,9 +81,10 @@ connection does not establish audible playback.
 
 Both apps follow the system language by default and support English, Simplified
 Chinese, Traditional Chinese, Japanese, Korean, Spanish, and Brazilian Portuguese.
-Choose **Language** on the main screen to select a language explicitly or return
-to the system setting. Each device remembers its own choice. Android 13 and later
-also expose the app language in system settings.
+Open **Settings** on Windows to select a language explicitly or return to the
+system setting. Android exposes the language choice on its main screen. Each
+device remembers its own choice. Android 13 and later also expose the app
+language in system settings.
 
 Finish the Android permission request or stop sharing before changing language
 inside the app. Device names, addresses, and copied diagnostic evidence keep
