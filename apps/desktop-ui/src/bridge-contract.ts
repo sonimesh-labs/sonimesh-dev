@@ -19,6 +19,10 @@ export interface BluetoothReceiver {
 
 export interface DesktopBridge {
   readonly bluetooth?: BluetoothReceiver
+  /** Native window controls are exposed only by the Tauri shell. */
+  startWindowDrag?(): Promise<void>
+  minimizeWindow?(): Promise<void>
+  closeWindow?(): Promise<void>
   snapshot(): Promise<DesktopSnapshot>
   startStream(): Promise<DesktopSnapshot>
   stopStream(): Promise<DesktopSnapshot>

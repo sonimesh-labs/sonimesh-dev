@@ -7,6 +7,7 @@ const bridge = vi.hoisted(() => ({
   snapshot: vi.fn(), labHosts: vi.fn(), labStart: vi.fn(), labStop: vi.fn(),
   labControl: vi.fn(), labSwitchOutput: vi.fn(), selectOutput: vi.fn(),
   refreshOutputDevices: vi.fn(), openSoundSettings: vi.fn(), testOutput: vi.fn(),
+  startWindowDrag: vi.fn(), minimizeWindow: vi.fn(), closeWindow: vi.fn(),
   bluetooth: { openSettings: vi.fn(), sources: vi.fn(), connect: vi.fn(), status: vi.fn(), retry: vi.fn(), disconnect: vi.fn() },
 }))
 vi.mock('./bridge', async importOriginal => ({
@@ -34,6 +35,9 @@ beforeEach(async () => {
   bridge.labStart.mockResolvedValue(waiting)
   bridge.labStop.mockResolvedValue(stopped)
   bridge.openSoundSettings.mockResolvedValue(undefined)
+  bridge.startWindowDrag.mockResolvedValue(undefined)
+  bridge.minimizeWindow.mockResolvedValue(undefined)
+  bridge.closeWindow.mockResolvedValue(undefined)
   bridge.bluetooth.sources.mockResolvedValue({ generation: 4, names: ['Test phone'], ids: ['test-id'] })
   bridge.bluetooth.status.mockResolvedValue('idle')
   bridge.bluetooth.connect.mockResolvedValue('waiting')
@@ -64,6 +68,30 @@ describe('receiver app', () => {
     await wrapper.get('#output-settings').trigger('keydown', { key: 'Escape' })
     expect(wrapper.get('#output-settings').isVisible()).toBe(false)
     expect(document.activeElement).toBe(outputButton.element)
+  })
+
+  it('uses a custom Windows title bar with only minimize and close controls', async () => {
+    vi.stubGlobal('navigator', {
+      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+      languages: ['en'],
+      language: 'en',
+    })
+    const wrapper = mount(App)
+    await flushPromises()
+
+    const titlebar = wrapper.get('.window-titlebar')
+    const controls = titlebar.findAll('.window-control')
+    expect(titlebar.text()).toContain('SoniMesh')
+    expect(controls).toHaveLength(2)
+    expect(controls[0]!.attributes('aria-label')).toBe('Minimize')
+    expect(controls[1]!.attributes('aria-label')).toBe('Close')
+
+    await titlebar.trigger('mousedown', { button: 0 })
+    await controls[0]!.trigger('click')
+    await controls[1]!.trigger('click')
+    expect(bridge.startWindowDrag).toHaveBeenCalledOnce()
+    expect(bridge.minimizeWindow).toHaveBeenCalledOnce()
+    expect(bridge.closeWindow).toHaveBeenCalledOnce()
   })
 
   it('opens Windows sound settings for Bluetooth output', async () => {

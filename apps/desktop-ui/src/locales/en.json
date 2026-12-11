@@ -698,7 +698,9 @@
   "{state} · {health}": "{state} · {health}",
   "{target} frames ({min}–{max})": "{target} frames ({min}–{max})",
   "Cancel": "Cancel",
+  "Close": "Close",
   "Close help": "Close help",
   "Close language settings": "Close language settings",
-  "Dismiss notification": "Dismiss notification"
+  "Dismiss notification": "Dismiss notification",
+  "Minimize": "Minimize"
 }

@@ -687,6 +687,21 @@ fn persist_output_preference(
     }
 }
 
+#[tauri::command]
+fn desktop_window_start_drag(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.start_dragging().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn desktop_window_minimize(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.minimize().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn desktop_window_close(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.close().map_err(|error| error.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(BluetoothReceiver::default())
@@ -707,6 +722,9 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            desktop_window_start_drag,
+            desktop_window_minimize,
+            desktop_window_close,
             desktop_snapshot,
             desktop_open_sound_settings,
             desktop_select_output,

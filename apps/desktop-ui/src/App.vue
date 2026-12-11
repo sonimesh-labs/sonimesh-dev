@@ -11,6 +11,7 @@ import { validateUnicastIpv4 } from './ipv4'
 import type { LabSnapshot } from './types'
 import type { BluetoothPlaybackState } from './bridge-contract'
 import { desktopBridge } from './bridge'
+import brandMarkUrl from './assets/brand-mark.svg'
 
 type ToastKind = 'info' | 'success' | 'error'
 interface Toast {
@@ -56,9 +57,22 @@ const previewVolume = ref(60)
 const previewMuted = ref(false)
 const previewOutput = ref('')
 const toasts = ref<Toast[]>([])
+const windowActionBusy = ref(false)
 const MAX_TOASTS = 3
 let toastSequence = 0
 let disposed = false
+function hasCustomWindowChrome() {
+  if (typeof navigator === 'undefined'
+    || typeof desktopBridge.startWindowDrag !== 'function'
+    || typeof desktopBridge.minimizeWindow !== 'function'
+    || typeof desktopBridge.closeWindow !== 'function') return false
+  try {
+    return /Windows/i.test(navigator.userAgent)
+  } catch {
+    return false
+  }
+}
+const customWindowChrome = hasCustomWindowChrome()
 
 const languageItems = computed(() => [
   { value: 'system', label: t('Follow system language') },
@@ -88,6 +102,27 @@ function notify(kind: ToastKind, message: string, options: { title?: string, dur
     clearTimeout(oldest.timer)
     toasts.value.shift()
   }
+}
+
+async function controlDesktopWindow(action: 'minimize' | 'close') {
+  const invoke = action === 'minimize' ? desktopBridge.minimizeWindow : desktopBridge.closeWindow
+  if (!invoke || windowActionBusy.value) return
+  windowActionBusy.value = true
+  try {
+    await invoke.call(desktopBridge)
+  } catch {
+    notify('error', t('The action could not be completed. Check the connection and audio output, then try again.'))
+  } finally {
+    windowActionBusy.value = false
+  }
+}
+
+function startDesktopWindowDrag(event: MouseEvent) {
+  if (event.button !== 0 || (event.target as Element | null)?.closest('button')) return
+  event.preventDefault()
+  void desktopBridge.startWindowDrag?.().catch(() => {
+    notify('error', t('The action could not be completed. Check the connection and audio output, then try again.'))
+  })
 }
 
 onBeforeUnmount(() => {
@@ -477,13 +512,22 @@ async function copyInvitation() {
 
 <template>
   <main class="receiver-shell">
-    <header class="app-toolbar" data-tauri-drag-region>
-      <div class="receiver-brand" data-tauri-drag-region>
-        <div class="brand-copy">
-          <strong>SoniMesh</strong>
-          <span class="toolbar-status" :class="`tone-${toolbarTone}`" aria-live="polite"><i aria-hidden="true"></i>{{ statusLabel }}</span>
-        </div>
+    <header v-if="customWindowChrome" class="window-titlebar" @mousedown="startDesktopWindowDrag">
+      <div class="window-brand">
+        <img :src="brandMarkUrl" width="18" height="18" alt="" aria-hidden="true" />
+        <span>SoniMesh</span>
       </div>
+      <div class="window-controls">
+        <button class="window-control" :disabled="windowActionBusy" :aria-label="t('Minimize')" :title="t('Minimize')" @click="controlDesktopWindow('minimize')">
+          <DeviceIcon name="minimize" :size="14" />
+        </button>
+        <button class="window-control close" :disabled="windowActionBusy" :aria-label="t('Close')" :title="t('Close')" @click="controlDesktopWindow('close')">
+          <DeviceIcon name="close" :size="14" />
+        </button>
+      </div>
+    </header>
+    <header class="app-toolbar">
+      <span class="toolbar-status" :class="`tone-${toolbarTone}`" aria-live="polite"><i aria-hidden="true"></i>{{ statusLabel }}</span>
       <div class="header-actions">
         <div v-if="bluetooth && snapshot && snapshot.capabilities?.bluetooth !== false && !preview" class="mode-switch">
           <button ref="localNetworkButton" class="mode-option" :class="{ 'is-selected': !bluetoothOpen }" :aria-label="t('Local network')" :aria-pressed="!bluetoothOpen" :title="t('Local network')" @click="returnToLocalNetwork">

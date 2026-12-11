@@ -1,0 +1,17 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [
+      {
+        "title": "SoniMesh",
+        "width": 460,
+        "height": 720,
+        "minWidth": 380,
+        "minHeight": 560,
+        "center": true,
+        "decorations": false,
+        "maximizable": false
+      }
+    ]
+  }
+}

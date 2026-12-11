@@ -698,7 +698,9 @@
   "{state} · {health}": "{state} · {health}",
   "{target} frames ({min}–{max})": "{target} フレーム（{min}～{max}）",
   "Cancel": "キャンセル",
+  "Close": "閉じる",
   "Close help": "ヘルプを閉じる",
   "Close language settings": "言語設定を閉じる",
-  "Dismiss notification": "通知を閉じる"
+  "Dismiss notification": "通知を閉じる",
+  "Minimize": "最小化"
 }
