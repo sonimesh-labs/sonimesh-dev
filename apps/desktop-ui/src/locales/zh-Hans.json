@@ -723,6 +723,7 @@
   "Close": "关闭",
   "Close help": "关闭帮助",
   "Close language settings": "关闭语言设置",
+  "Could not update desktop settings. Try again.": "无法更新桌面设置，请重试。",
   "Dismiss notification": "关闭通知",
   "Minimize": "最小化"
 }

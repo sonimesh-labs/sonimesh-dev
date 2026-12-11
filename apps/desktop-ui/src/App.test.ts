@@ -78,6 +78,27 @@ describe('receiver app', () => {
     expect(wrapper.text()).toContain('Ready for your phone')
   })
 
+  it('retries the startup receiver after output devices become available', async () => {
+    const outputDevices = snapshot.outputDevices
+    snapshot.outputDevices = []
+    bridge.startupContext.mockResolvedValue({ fromAutostart: true })
+    vi.useFakeTimers()
+    try {
+      const wrapper = mount(App)
+      await flushPromises()
+      expect(bridge.labStart).not.toHaveBeenCalled()
+
+      snapshot = { ...snapshot, outputDevices }
+      await vi.advanceTimersByTimeAsync(1000)
+      await flushPromises()
+
+      expect(bridge.labStart).toHaveBeenCalledTimes(1)
+      expect(wrapper.text()).toContain('Waiting for phone')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('hides Bluetooth when the native platform does not support it', async () => {
     snapshot.capabilities!.bluetooth = false
     const wrapper = mount(App)
@@ -671,7 +692,13 @@ describe('receiver app', () => {
 
     expect(autostart.attributes('aria-checked')).toBe('false')
     expect(wrapper.find('#settings-dialog [role="alert"]').exists()).toBe(true)
-    expect(wrapper.findAll('button').some(button => button.text() === 'Try again')).toBe(true)
+    const retry = wrapper.findAll('button').find(button => button.text() === 'Try again')!
+    await retry.trigger('click')
+    await flushPromises()
+
+    expect(bridge.setAutostart).toHaveBeenCalledTimes(2)
+    expect(autostart.attributes('aria-checked')).toBe('true')
+    expect(wrapper.find('#settings-dialog [role="alert"]').exists()).toBe(false)
   })
 
   it('uses the main output selection path from settings', async () => {
@@ -708,6 +735,23 @@ describe('receiver app', () => {
     } finally {
       window.__TAURI__ = previous
     }
+  })
+
+  it('opens Bluetooth guidance from settings without leaving an empty modal transition', async () => {
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+    await wrapper.findAll('button').find(item => item.text() === 'Bluetooth')!.trigger('click')
+    await flushPromises()
+    await wrapper.get('[aria-controls="settings-dialog"]').trigger('click')
+    await flushPromises()
+
+    await wrapper.findAll('button').find(item => item.text() === 'No sound? Get help')!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('#settings-dialog').exists()).toBe(false)
+    expect(wrapper.get('#connection-help').text()).toContain('Pair your phone in Windows Bluetooth settings')
+    expect(wrapper.get('#connection-help').text()).not.toContain('Keep both devices on the same local network')
+    expect(document.activeElement).toBe(wrapper.get('#help-title').element)
   })
 
   it('allows retrying output selection after an earlier failure', async () => {

@@ -68,6 +68,7 @@ const MAX_TOASTS = 3
 let toastSequence = 0
 let disposed = false
 let unlistenOpenSettings: (() => void) | null = null
+let retrySettingsRequest: (() => Promise<void>) | null = null
 function hasCustomWindowChrome() {
   if (typeof navigator === 'undefined'
     || typeof desktopBridge.startWindowDrag !== 'function'
@@ -248,7 +249,11 @@ async function toggleHelp() {
   if (help.value) { await nextTick(); helpHeading.value?.focus() }
 }
 
-function closeHelp() { help.value = false; helpButton.value?.focus() }
+function closeHelp() {
+  help.value = false
+  if (bluetoothOpen.value) settingsButton.value?.focus()
+  else helpButton.value?.focus()
+}
 
 function closeSettings() {
   settingsOpen.value = false
@@ -266,14 +271,23 @@ async function openSettings() {
 async function loadSettings() {
   try {
     settings.value = await desktopBridge.getSettings()
+    settingsError.value = null
+    retrySettingsRequest = null
   } catch (error) {
     settingsError.value = settingsFailureMessage(error)
+    retrySettingsRequest = loadSettings
   }
 }
 
 function settingsFailureMessage(error: unknown) {
   const message = typeof error === 'string' ? error : error instanceof Error ? error.message : ''
-  return userError(message) || t('The action could not be completed. Check the connection and audio output, then try again.')
+  return userError(message) || t('Could not update desktop settings. Try again.')
+}
+
+async function retrySettings() {
+  const retry = retrySettingsRequest ?? loadSettings
+  settingsError.value = null
+  await retry()
 }
 
 async function setAutostart(enabled: boolean) {
@@ -282,9 +296,11 @@ async function setAutostart(enabled: boolean) {
   settingsError.value = null
   try {
     settings.value = await desktopBridge.setAutostart(enabled)
+    retrySettingsRequest = null
   } catch (error) {
     const message = settingsFailureMessage(error)
     settingsError.value = message
+    retrySettingsRequest = () => setAutostart(enabled)
     notify('error', message, { title: t('Startup and background'), duration: 8000 })
   } finally {
     autostartBusy.value = false
@@ -297,9 +313,11 @@ async function setHideOnAutostart(enabled: boolean) {
   settingsError.value = null
   try {
     settings.value = await desktopBridge.setHideOnAutostart(enabled)
+    retrySettingsRequest = null
   } catch (error) {
     const message = settingsFailureMessage(error)
     settingsError.value = message
+    retrySettingsRequest = () => setHideOnAutostart(enabled)
     notify('error', message, { title: t('Startup and background'), duration: 8000 })
   } finally {
     hideOnAutostartBusy.value = false
@@ -367,7 +385,11 @@ function onHelpKeydown(event: KeyboardEvent) {
   if (!focusable.length) { event.preventDefault(); helpHeading.value?.focus(); return }
   const first = focusable[0]!
   const last = focusable[focusable.length - 1]!
-  if (event.shiftKey && (document.activeElement === first || !helpDialog.value?.contains(document.activeElement))) {
+  if (event.shiftKey && (
+    document.activeElement === first
+    || document.activeElement === helpHeading.value
+    || !helpDialog.value?.contains(document.activeElement)
+  )) {
     event.preventDefault()
     last.focus()
   } else if (!event.shiftKey && (document.activeElement === last || !helpDialog.value?.contains(document.activeElement))) {
@@ -488,10 +510,13 @@ async function prepare(restartHost = '', fromAutostart = false) {
 
 watch(() => [snapshot.value, startupContext.value] as const, ([next, context]) => {
   if (!next || !context || next.previewAdapter || attempted.value || bluetoothOpen.value) return
-  attempted.value = true
-  if (next.capabilities?.lab && !next.lab?.running && (!next.lab || next.lab.status === 'Stopped') && next.outputDevices.length) {
-    void prepare('', context.fromAutostart)
+  if (!next.capabilities?.lab || next.lab?.running || (next.lab && next.lab.status !== 'Stopped')) {
+    attempted.value = true
+    return
   }
+  if (!next.outputDevices.length) return
+  attempted.value = true
+  void prepare('', context.fromAutostart)
 })
 
 async function disconnect() {
@@ -728,21 +753,26 @@ async function copyInvitation() {
       <span class="local-network"><i aria-hidden="true"></i>{{ t("Local network") }}</span>
     </footer>
 
-    <div v-if="help && snapshot && !bluetoothOpen" class="modal-backdrop" @click.self="closeHelp">
+    <div v-if="help && snapshot" class="modal-backdrop" @click.self="closeHelp">
       <section id="connection-help" ref="helpDialog" class="modal-card help-card" role="dialog" aria-modal="true" aria-labelledby="help-title" @keydown="onHelpKeydown">
         <header class="modal-heading">
           <h2 id="help-title" ref="helpHeading" tabindex="-1">{{ t("Let’s get your audio connected") }}</h2>
           <button class="icon-button" :aria-label="t('Close help')" :title="t('Close help')" @click="closeHelp"><X :size="16" aria-hidden="true" /></button>
         </header>
-        <ol><li>{{ t("Keep both devices on the same local network.") }}</li><li>{{ t("On your phone, allow sharing and play audio in an app that supports capture.") }}</li><li>{{ t("Check phone audio mute, the selected output, and system volume.") }}</li></ol>
-        <div class="help-actions">
+        <ol v-if="bluetoothOpen">
+          <li>{{ t("Pair your phone in Windows Bluetooth settings. No phone app is needed.") }}</li>
+          <li>{{ t("On your phone, connect to this computer in Bluetooth settings. If it keeps waiting, retry here.") }}</li>
+          <li>{{ t("Bluetooth connected. Play media on your phone and adjust the sound in Windows.") }}</li>
+        </ol>
+        <ol v-else><li>{{ t("Keep both devices on the same local network.") }}</li><li>{{ t("On your phone, allow sharing and play audio in an app that supports capture.") }}</li><li>{{ t("Check phone audio mute, the selected output, and system volume.") }}</li></ol>
+        <div v-if="!bluetoothOpen" class="help-actions">
           <button class="button secondary" :disabled="working || preview" @click="refreshOutputDevices">{{ t("Refresh outputs") }}</button>
           <button v-if="snapshot.capabilities?.outputTest" class="button secondary" :disabled="working || lab.running || !snapshot.selectedOutputId" @click="testOutput">{{ t("Test output") }}</button>
         </div>
         <p v-if="snapshot.capabilities?.outputTest && lab.running" class="small-copy">{{ t("Disconnect before playing a test tone.") }}</p>
         <p v-if="outputTestStatus" class="small-copy" role="status">{{ t(outputTestStatus) }}</p>
         <p class="small-copy">{{ t("Silence can have several causes. Some apps and protected content do not allow audio capture.") }}</p>
-        <button v-if="available && !snapshotError && !preview && !lab.sessionActive" class="text-button" :disabled="working" aria-controls="connection-options" :aria-expanded="choosingNetwork" @click="changeAddress">{{ t("Change network") }}</button>
+        <button v-if="available && !snapshotError && !preview && !lab.sessionActive && !bluetoothOpen" class="text-button" :disabled="working" aria-controls="connection-options" :aria-expanded="choosingNetwork" @click="changeAddress">{{ t("Change network") }}</button>
         <p class="developer-link"><a class="text-button" href="?tools=1">{{ t("Developer tools") }}</a></p>
       </section>
     </div>
@@ -768,7 +798,7 @@ async function copyInvitation() {
       @test-output="testOutput"
       @open-sound-settings="openWindowsSoundSettings"
       @open-startup-settings="openStartupSettings"
-      @reload-settings="loadSettings"
+      @reload-settings="retrySettings"
       @open-help="openHelpFromSettings"
     />
 

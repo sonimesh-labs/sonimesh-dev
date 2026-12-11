@@ -69,6 +69,9 @@ describe('SettingsPanel', () => {
     const focusable = dialog.element.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled)')
     const last = focusable[focusable.length - 1]!
 
+    await dialog.trigger('keydown', { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(last)
+
     last.focus()
     await dialog.trigger('keydown', { key: 'Tab' })
     expect(document.activeElement).toBe(close.element)
@@ -201,5 +204,12 @@ describe('SettingsPanel', () => {
     const retry = wrapper.findAll('button').find(button => button.text() === 'Try again')!
     await retry.trigger('click')
     expect(wrapper.emitted('reloadSettings')).toHaveLength(1)
+  })
+
+  it('does not display a fallback version before settings load', async () => {
+    const wrapper = mountPanel({ settings: null, settingsError: null })
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain('SoniMesh version 0.1.0')
   })
 })

@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { X } from '@lucide/vue'
 import type { DesktopSettings } from '../bridge-contract'
 import type { DesktopSnapshot } from '../types'
 import { t } from '../i18n'
+import DeviceIcon from './DeviceIcon.vue'
 import LanguagePicker from './LanguagePicker.vue'
 
 const props = defineProps<{
@@ -69,7 +69,11 @@ function onKeydown(event: KeyboardEvent) {
   }
   const first = focusable[0]!
   const last = focusable[focusable.length - 1]!
-  if (event.shiftKey && (document.activeElement === first || !dialog.value?.contains(document.activeElement))) {
+  if (event.shiftKey && (
+    document.activeElement === first
+    || document.activeElement === heading.value
+    || !dialog.value?.contains(document.activeElement)
+  )) {
     event.preventDefault()
     last.focus()
   } else if (!event.shiftKey && (document.activeElement === last || !dialog.value?.contains(document.activeElement))) {
@@ -106,7 +110,7 @@ watch(() => props.open, async open => {
           <p>{{ t('Changes apply immediately.') }}</p>
         </div>
         <button class="icon-button" type="button" :aria-label="t('Close settings')" :title="t('Close settings')" @click="close">
-          <X :size="16" aria-hidden="true" />
+          <DeviceIcon name="close" :size="14" />
         </button>
       </header>
 
@@ -214,7 +218,7 @@ watch(() => props.open, async open => {
         <section class="settings-section settings-about" aria-labelledby="about-settings-title">
           <div>
             <h3 id="about-settings-title">{{ t('About') }}</h3>
-            <p>{{ t('SoniMesh version {p0}', { p0: settings?.appVersion ?? '0.1.0' }) }}</p>
+            <p v-if="settings">{{ t('SoniMesh version {p0}', { p0: settings.appVersion }) }}</p>
           </div>
           <button class="text-button" type="button" @click="emit('openHelp')">{{ t('No sound? Get help') }}</button>
         </section>

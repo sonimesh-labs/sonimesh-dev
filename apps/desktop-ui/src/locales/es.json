@@ -723,6 +723,7 @@
   "Close": "Cerrar",
   "Close help": "Cerrar ayuda",
   "Close language settings": "Cerrar ajustes de idioma",
+  "Could not update desktop settings. Try again.": "No se pudo actualizar la configuración del escritorio. Inténtalo de nuevo.",
   "Dismiss notification": "Descartar notificación",
   "Minimize": "Minimizar"
 }

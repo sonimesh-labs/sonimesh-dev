@@ -723,6 +723,7 @@
   "Close": "閉じる",
   "Close help": "ヘルプを閉じる",
   "Close language settings": "言語設定を閉じる",
+  "Could not update desktop settings. Try again.": "デスクトップ設定を更新できませんでした。もう一度お試しください。",
   "Dismiss notification": "通知を閉じる",
   "Minimize": "最小化"
 }
