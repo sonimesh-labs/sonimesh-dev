@@ -7,9 +7,10 @@ use sonimesh_platform::bluetooth::PlaybackState;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{
-    Arc, Mutex,
+    Arc, Mutex, TryLockError,
     atomic::{AtomicBool, Ordering},
 };
+use std::time::{Duration, Instant};
 use std::{collections::HashMap, io::Write};
 
 use serde::{Deserialize, Serialize};
@@ -49,7 +50,6 @@ struct ShellState {
 #[derive(Default)]
 struct LifecycleState {
     exiting: AtomicBool,
-    cleanup_started: AtomicBool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -669,6 +669,7 @@ fn disable_autostart(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(any(windows, test))]
 fn autostart_command(executable: &Path) -> String {
     format!("\"{}\" {AUTOSTART_ARG}", executable.display())
 }
@@ -1118,31 +1119,82 @@ fn close_request_hides_window(exiting: bool) -> bool {
     !exiting
 }
 
-fn begin_cleanup(cleanup_started: &AtomicBool) -> bool {
-    !cleanup_started.swap(true, Ordering::AcqRel)
+fn begin_exit(exiting: &AtomicBool) -> bool {
+    !exiting.swap(true, Ordering::AcqRel)
 }
 
-fn cleanup_runtime(app: &AppHandle) {
-    let lifecycle = app.state::<LifecycleState>();
-    if !begin_cleanup(&lifecycle.cleanup_started) {
-        return;
-    }
-
-    app.state::<BluetoothReceiver>().shutdown();
-    if let Some(state) = app.try_state::<Mutex<ShellState>>() {
-        if let Ok(mut state) = state.lock() {
-            state.lab.stop();
-            state.output.stop();
+fn stop_shell_runtime_blocking(app: &AppHandle, timeout: Duration) -> bool {
+    let Some(state) = app.try_state::<Mutex<ShellState>>() else {
+        return true;
+    };
+    let deadline = Instant::now() + timeout;
+    loop {
+        match state.try_lock() {
+            Ok(mut state) => {
+                state.lab.stop();
+                state.output.stop();
+                return true;
+            }
+            Err(TryLockError::Poisoned(poisoned)) => {
+                let mut state = poisoned.into_inner();
+                state.lab.stop();
+                state.output.stop();
+                return true;
+            }
+            Err(TryLockError::WouldBlock) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return false;
+                }
+                std::thread::sleep(remaining.min(Duration::from_millis(10)));
+            }
         }
     }
 }
 
+fn cleanup_runtime_best_effort(app: &AppHandle) {
+    let bluetooth = app.state::<BluetoothReceiver>();
+    bluetooth.begin_shutdown();
+    bluetooth.shutdown();
+    if let Some(state) = app.try_state::<Mutex<ShellState>>() {
+        match state.try_lock() {
+            Ok(mut state) => {
+                state.lab.stop();
+                state.output.stop();
+            }
+            Err(TryLockError::Poisoned(poisoned)) => {
+                let mut state = poisoned.into_inner();
+                state.lab.stop();
+                state.output.stop();
+            }
+            Err(TryLockError::WouldBlock) => {}
+        }
+    }
+}
+
+fn cleanup_runtime_for_exit(app: &AppHandle) -> bool {
+    let bluetooth = app.state::<BluetoothReceiver>();
+    bluetooth.begin_shutdown();
+    let shell_stopped = stop_shell_runtime_blocking(app, Duration::from_secs(2));
+    let bluetooth_stopped = bluetooth.shutdown_blocking(Duration::from_secs(2));
+    shell_stopped && bluetooth_stopped
+}
+
 fn request_app_exit(app: &AppHandle) {
-    app.state::<LifecycleState>()
-        .exiting
-        .store(true, Ordering::Release);
-    cleanup_runtime(app);
-    app.exit(0);
+    let lifecycle = app.state::<LifecycleState>();
+    if !begin_exit(&lifecycle.exiting) {
+        return;
+    }
+
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let cleanup_app = app.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            cleanup_runtime_for_exit(&cleanup_app);
+        })
+        .await;
+        app.exit(0);
+    });
 }
 
 fn tray_status_text(presentation: &TrayPresentation) -> &str {
@@ -1521,7 +1573,7 @@ fn main() {
                 }
             }
             tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => {
-                cleanup_runtime(app);
+                cleanup_runtime_best_effort(app);
             }
             _ => {}
         });
@@ -1531,7 +1583,7 @@ fn main() {
 mod tests {
     use super::{
         DesktopCapabilities, DesktopPreferences, DesktopSnapshot, OutputDevice, OutputInventory,
-        OutputTestTone, autostart_command, begin_cleanup, close_request_hides_window,
+        OutputTestTone, autostart_command, begin_exit, close_request_hides_window,
         is_autostart_args, load_desktop_preferences, load_selected_output,
         persist_output_preference, refresh_output_selection, resolve_output_selection,
         save_desktop_preferences, save_selected_output, select_available_output,
@@ -1582,11 +1634,11 @@ mod tests {
     }
 
     #[test]
-    fn explicit_exit_cleanup_runs_at_most_once() {
-        let cleanup_started = AtomicBool::new(false);
+    fn explicit_exit_request_is_started_at_most_once() {
+        let exiting = AtomicBool::new(false);
 
-        assert!(begin_cleanup(&cleanup_started));
-        assert!(!begin_cleanup(&cleanup_started));
+        assert!(begin_exit(&exiting));
+        assert!(!begin_exit(&exiting));
     }
 
     #[test]

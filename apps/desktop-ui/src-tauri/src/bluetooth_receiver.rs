@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use sonimesh_platform::bluetooth::{Bluetooth, Candidates, PlaybackState};
 use tauri::{AppHandle, Manager, State};
@@ -49,10 +50,12 @@ impl BluetoothReceiver {
         Ok(guard)
     }
 
+    pub fn begin_shutdown(&self) {
+        self.0.closing.store(true, Ordering::Release);
+    }
+
     pub fn shutdown(&self) {
-        if self.0.closing.swap(true, Ordering::AcqRel) {
-            return;
-        }
+        self.begin_shutdown();
         if let Ok(mut receiver) = self.0.bluetooth.try_lock() {
             let _ = receiver.disconnect();
         } else {
@@ -63,6 +66,31 @@ impl BluetoothReceiver {
                     let _ = receiver.disconnect();
                 }
             });
+        }
+    }
+
+    pub fn shutdown_blocking(&self, timeout: Duration) -> bool {
+        self.begin_shutdown();
+        let deadline = Instant::now() + timeout;
+        loop {
+            match self.0.bluetooth.try_lock() {
+                Ok(mut receiver) => {
+                    let _ = receiver.disconnect();
+                    return true;
+                }
+                Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+                    let mut receiver = poisoned.into_inner();
+                    let _ = receiver.disconnect();
+                    return true;
+                }
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        return false;
+                    }
+                    std::thread::sleep(remaining.min(Duration::from_millis(10)));
+                }
+            }
         }
     }
 
@@ -164,5 +192,18 @@ mod tests {
         receiver.shutdown();
         assert!(receiver.idle_guard().is_err());
         assert!(tauri::async_runtime::block_on(receiver.run(Bluetooth::status)).is_err());
+    }
+
+    #[test]
+    fn bounded_shutdown_reports_completed_and_busy_cleanup() {
+        let receiver = BluetoothReceiver::default();
+        assert!(receiver.shutdown_blocking(Duration::from_millis(20)));
+
+        let receiver = BluetoothReceiver::default();
+        let guard = receiver.0.bluetooth.lock().unwrap();
+        let started = Instant::now();
+        assert!(!receiver.shutdown_blocking(Duration::from_millis(20)));
+        assert!(started.elapsed() >= Duration::from_millis(20));
+        drop(guard);
     }
 }
