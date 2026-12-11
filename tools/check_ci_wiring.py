@@ -16,7 +16,8 @@ from pathlib import Path
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-CI_PATH = REPO_ROOT / ".github" / "workflows" / "ci.yml"
+CI_PATH = REPO_ROOT / ".github" / "workflows" / "validate.yml"
+BUILD_PATH = REPO_ROOT / ".github" / "workflows" / "build.yml"
 
 SELF_TEST_ONLY = frozenset(
     {
@@ -64,8 +65,8 @@ GRADLE_TASKS = (
     ":discovery-spike:assembleDebugAndroidTest",
     ":tls-provider-spike:assembleDebugAndroidTest",
 )
-PACKAGE_DEPENDENCIES = frozenset({"checks", "rust", "desktop-ui", "desktop-native", "desktop-unix", "fuzz", "android"})
-PACKAGE_CONDITION = "github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'"
+VALIDATION_WORKFLOW = "./.github/workflows/validate.yml"
+PACKAGE_WORKFLOW = "./.github/workflows/package.yml"
 
 
 def discover_tools() -> list[str]:
@@ -143,6 +144,31 @@ def requested_gradle_tasks(command: list[str]) -> set[str]:
     return {task for task in requested if task not in excluded and task.rsplit(":", 1)[-1] not in excluded}
 
 
+def ci_trigger_errors(workflow: dict) -> list[str]:
+    """Keep routine CI limited to merge validation rather than packaging."""
+    triggers = workflow.get("on")
+    if not isinstance(triggers, dict):
+        return ["CI must declare push, pull_request, workflow_dispatch, and workflow_call triggers"]
+
+    errors: list[str] = []
+    push = triggers.get("push")
+    branches = push.get("branches") if isinstance(push, dict) else None
+    if branches != ["main"]:
+        errors.append("CI push trigger must be limited to main")
+    for trigger in ("pull_request", "workflow_dispatch", "workflow_call"):
+        if trigger not in triggers:
+            errors.append(f"CI must declare the {trigger} trigger")
+
+    workflow_call = triggers.get("workflow_call")
+    inputs = workflow_call.get("inputs") if isinstance(workflow_call, dict) else None
+    publish = inputs.get("publish_artifacts") if isinstance(inputs, dict) else None
+    if not isinstance(publish, dict) or str(publish.get("type", "")).lower() != "boolean":
+        errors.append("CI workflow_call input publish_artifacts must be boolean")
+    elif str(publish.get("default", "")).lower() != "false":
+        errors.append("CI must not publish artifacts by default")
+    return errors
+
+
 def ci_wiring_errors(ci_text: str) -> list[str]:
     """Returns missing checker modes, stale references, and missing build gates."""
     try:
@@ -183,22 +209,59 @@ def ci_wiring_errors(ci_text: str) -> list[str]:
         if task not in gradle_tasks:
             errors.append(f"CI is missing Gradle task: {task}")
     workflow = yaml.load(ci_text, Loader=WorkflowLoader)
-    package = workflow["jobs"].get("package", {})
-    needs = package.get("needs", [])
-    if not isinstance(needs, list) or set(needs) != PACKAGE_DEPENDENCIES:
-        errors.append("Controlled lab packaging must depend on all required CI jobs")
-    if package.get("if") != PACKAGE_CONDITION or package.get("uses") != "./.github/workflows/package.yml":
-        errors.append("Controlled lab packaging must use the gated main/manual workflow")
+    errors.extend(ci_trigger_errors(workflow))
+    return errors
+
+
+def build_wiring_errors(build_text: str) -> list[str]:
+    """Require manual packaging to reuse validation before it assembles outputs."""
+    try:
+        workflow = yaml.load(build_text, Loader=WorkflowLoader)
+    except (yaml.YAMLError, ValueError, TypeError, AttributeError) as error:
+        return [f"cannot inspect build workflow: {error}"]
+    if not isinstance(workflow, dict) or not isinstance(workflow.get("jobs"), dict):
+        return ["build workflow must contain a jobs mapping"]
+
+    errors: list[str] = []
+    triggers = workflow.get("on")
+    if not isinstance(triggers, dict) or set(triggers) != {"workflow_dispatch"}:
+        errors.append("Build workflow must be manual-only")
+
+    jobs = workflow["jobs"]
+    validation = jobs.get("validation")
+    if not isinstance(validation, dict) or not required_step(validation):
+        errors.append("Build workflow must run a required validation job")
+    else:
+        if validation.get("uses") != VALIDATION_WORKFLOW:
+            errors.append("Build validation must reuse the Validation CI workflow")
+        inputs = validation.get("with")
+        publish = inputs.get("publish_artifacts") if isinstance(inputs, dict) else None
+        if str(publish).lower() != "true":
+            errors.append("Build validation must publish artifacts")
+
+    package = jobs.get("package")
+    if not isinstance(package, dict) or not required_step(package):
+        errors.append("Build workflow must run a required package job")
+    else:
+        needs = package.get("needs", [])
+        needs = [needs] if isinstance(needs, str) else needs
+        if not isinstance(needs, list) or "validation" not in needs:
+            errors.append("Build packaging must depend on validation")
+        if package.get("uses") != PACKAGE_WORKFLOW:
+            errors.append("Build workflow must call the reusable package workflow")
+        if "if" in package:
+            errors.append("Build packaging must not bypass validation with a condition")
     return errors
 
 
 def main() -> int:
     try:
         ci_text = CI_PATH.read_text(encoding="utf-8")
+        build_text = BUILD_PATH.read_text(encoding="utf-8")
     except OSError as error:
-        print(f"cannot read CI workflow: {error}", file=sys.stderr)
+        print(f"cannot read CI workflows: {error}", file=sys.stderr)
         return 2
-    errors = ci_wiring_errors(ci_text)
+    errors = ci_wiring_errors(ci_text) + build_wiring_errors(build_text)
     for error in errors:
         print(error, file=sys.stderr)
     if errors:
@@ -217,24 +280,53 @@ def wired_ci_document() -> dict:
             lines.append(f"python tools/{name}")
     lines.extend(BUILD_COMMANDS)
     lines.append("./gradlew " + " ".join(GRADLE_TASKS) + " --no-daemon")
-    return {"jobs": {
-        "desktop-ui": {"runs-on": "ubuntu-latest", "steps": [{"run": "\n".join(lines) + "\n"}]},
-        "package": {"needs": sorted(PACKAGE_DEPENDENCIES), "if": PACKAGE_CONDITION, "uses": "./.github/workflows/package.yml"},
-    }}
+    return {
+        "on": {
+            "push": {"branches": ["main"]},
+            "pull_request": None,
+            "workflow_dispatch": None,
+            "workflow_call": {
+                "inputs": {
+                    "publish_artifacts": {"required": False, "type": "boolean", "default": False}
+                }
+            },
+        },
+        "jobs": {
+            "desktop-ui": {"runs-on": "ubuntu-latest", "steps": [{"run": "\n".join(lines) + "\n"}]},
+        },
+    }
+
+
+def wired_build_document() -> dict:
+    return {
+        "on": {"workflow_dispatch": None},
+        "jobs": {
+            "validation": {"uses": VALIDATION_WORKFLOW, "with": {"publish_artifacts": True}},
+            "package": {"needs": ["validation"], "uses": PACKAGE_WORKFLOW},
+        },
+    }
 
 
 def wired_ci_text() -> str:
     return yaml.safe_dump(wired_ci_document())
 
 
+def wired_build_text() -> str:
+    return yaml.safe_dump(wired_build_document())
+
+
 class CiWiringTests(unittest.TestCase):
     def setUp(self) -> None:
         self.workflow = wired_ci_document()
+        self.build = wired_build_document()
         self.job = self.workflow["jobs"]["desktop-ui"]
         self.step = self.job["steps"][0]
 
     def errors(self) -> list[str]:
         return ci_wiring_errors(yaml.safe_dump(self.workflow))
+
+    def build_errors(self) -> list[str]:
+        return build_wiring_errors(yaml.safe_dump(self.build))
 
     def test_accepts_a_fully_wired_ci_step(self) -> None:
         self.assertEqual(ci_wiring_errors(wired_ci_text()), [])
@@ -327,6 +419,14 @@ class CiWiringTests(unittest.TestCase):
     def test_malformed_yaml_is_reported(self) -> None:
         self.assertTrue(ci_wiring_errors("jobs: [")[0].startswith("cannot inspect CI workflow:"))
 
+    def test_ci_push_is_limited_to_main(self) -> None:
+        self.workflow["on"]["push"]["branches"] = ["*"]
+        self.assertIn("CI push trigger must be limited to main", self.errors())
+
+    def test_ci_does_not_publish_artifacts_by_default(self) -> None:
+        self.workflow["on"]["workflow_call"]["inputs"]["publish_artifacts"]["default"] = True
+        self.assertIn("CI must not publish artifacts by default", self.errors())
+
     def test_cargo_building_without_running_tests_is_not_a_gate(self) -> None:
         command = "cargo test --locked --workspace --all-targets --all-features"
         self.step["run"] = self.step["run"].replace(command, command + " --no-run")
@@ -347,14 +447,24 @@ class CiWiringTests(unittest.TestCase):
         self.step["run"] += "python tools/typo/check_ci_wiring.py\n"
         self.assertIn("CI references tools that do not exist: typo/check_ci_wiring.py", self.errors())
 
-    def test_package_cannot_omit_a_required_job(self) -> None:
-        for name in PACKAGE_DEPENDENCIES:
-            self.workflow["jobs"]["package"]["needs"] = sorted(PACKAGE_DEPENDENCIES - {name})
-            self.assertIn("Controlled lab packaging must depend on all required CI jobs", self.errors())
+    def test_build_workflow_cannot_run_on_push(self) -> None:
+        self.build["on"]["push"] = {}
+        self.assertIn("Build workflow must be manual-only", self.build_errors())
 
-    def test_package_cannot_run_after_a_failed_gate(self) -> None:
-        self.workflow["jobs"]["package"]["if"] = "always()"
-        self.assertIn("Controlled lab packaging must use the gated main/manual workflow", self.errors())
+    def test_build_validation_must_publish_artifacts(self) -> None:
+        self.build["jobs"]["validation"]["with"]["publish_artifacts"] = False
+        self.assertIn("Build validation must publish artifacts", self.build_errors())
+
+    def test_build_package_must_depend_on_validation(self) -> None:
+        self.build["jobs"]["package"]["needs"] = []
+        self.assertIn("Build packaging must depend on validation", self.build_errors())
+
+    def test_build_package_cannot_bypass_validation(self) -> None:
+        self.build["jobs"]["package"]["if"] = "always()"
+        self.assertIn("Build packaging must not bypass validation with a condition", self.build_errors())
+
+    def test_build_workflow_fixture_is_valid(self) -> None:
+        self.assertEqual(build_wiring_errors(wired_build_text()), [])
 
     def test_native_ui_build_does_not_replace_the_ui_matrix_build(self) -> None:
         self.step["run"] = self.step["run"].replace("npm run build\n", "")

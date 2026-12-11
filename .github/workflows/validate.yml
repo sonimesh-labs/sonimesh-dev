@@ -1,9 +1,17 @@
-name: core-ci
+name: Validation CI
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      publish_artifacts:
+        description: Upload validated build inputs for the packaging workflow
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -223,7 +231,7 @@ jobs:
       - name: Collect Windows distribution
         run: python tools/package-desktop-lab.py --output dist-artifacts
       - name: Upload Windows distribution candidate
-        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        if: ${{ inputs.publish_artifacts }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: candidate-windows-x64-${{ github.sha }}
@@ -232,7 +240,7 @@ jobs:
           retention-days: 7
           compression-level: 0
       - name: Stage Windows lab components
-        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        if: ${{ inputs.publish_artifacts }}
         shell: pwsh
         run: |
           $staging = Join-Path $env:RUNNER_TEMP 'sonimesh-windows-lab'
@@ -240,7 +248,7 @@ jobs:
           Copy-Item -LiteralPath apps/desktop-ui/src-tauri/target/release/sonimesh-desktop-shell.exe -Destination $staging -ErrorAction Stop
           Copy-Item -LiteralPath target/release/paired-audio-lab.exe -Destination $staging -ErrorAction Stop
       - name: Upload Windows lab components
-        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        if: ${{ inputs.publish_artifacts }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-lab-${{ github.sha }}
@@ -329,7 +337,7 @@ jobs:
       - name: Collect desktop distribution
         run: python tools/package-desktop-lab.py --output dist-artifacts
       - name: Upload desktop distribution candidate
-        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        if: ${{ inputs.publish_artifacts }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: candidate-${{ matrix.platform }}-${{ github.sha }}
@@ -337,12 +345,6 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
-
-  package:
-    name: Controlled lab package
-    needs: [checks, rust, desktop-ui, desktop-native, desktop-unix, fuzz, android]
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
-    uses: ./.github/workflows/package.yml
 
   fuzz:
     name: Rust fuzz smoke (Linux)
@@ -457,7 +459,7 @@ jobs:
             apps/android/*/build/test-results/
           retention-days: 14
       - name: Upload Android lab component
-        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        if: ${{ inputs.publish_artifacts }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: android-lab-${{ github.sha }}

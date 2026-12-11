@@ -1,0 +1,23 @@
+name: Build CI
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validation:
+    name: Validate build inputs
+    uses: ./.github/workflows/validate.yml
+    with:
+      publish_artifacts: true
+
+  package:
+    name: Package controlled lab build
+    needs: validation
+    uses: ./.github/workflows/package.yml

@@ -234,7 +234,7 @@ def validate_workspace(root: Path) -> list[str]:
     try:
         manifest = (root / "fuzz" / "Cargo.toml").read_text(encoding="utf-8")
         readme = (root / "fuzz" / "README.md").read_text(encoding="utf-8")
-        workflow = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        workflow = (root / ".github" / "workflows" / "validate.yml").read_text(encoding="utf-8")
     except OSError as error:
         return [f"unable to read fuzz target inventory: {error}"]
     return validate_sources(manifest, readme, workflow, root)
