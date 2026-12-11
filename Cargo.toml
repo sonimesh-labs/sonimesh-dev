@@ -6,6 +6,7 @@ members = [
     "crates/sonimesh-network",
     "crates/sonimesh-platform",
     "crates/sonimesh-protocol",
+    "crates/sonimesh-windows-audio",
     "tools/latency-measurement",
     "tools/network-simulator",
     "tools/opus-codec-prototype",

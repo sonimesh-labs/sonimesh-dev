@@ -74,6 +74,7 @@ mod capability_tests {
 #[cfg(windows)]
 mod platform {
     use super::{Candidates, PlaybackCapability, PlaybackState};
+    use sonimesh_windows_audio::CaptureRecoveryWorker;
     use windows::Devices::Enumeration::DeviceInformation;
     use windows::Media::Audio::{
         AudioPlaybackConnection, AudioPlaybackConnectionOpenResultStatus,
@@ -118,6 +119,7 @@ mod platform {
         devices: Vec<DeviceInformation>,
         generation: u32,
         connection: Option<AudioPlaybackConnection>,
+        recovery: Option<CaptureRecoveryWorker>,
         opened: bool,
     }
 
@@ -174,7 +176,7 @@ mod platform {
             &mut self,
             generation: u32,
             index: usize,
-        ) -> Result<AudioPlaybackConnection, String> {
+        ) -> Result<(AudioPlaybackConnection, String), String> {
             if self.connection.is_some() {
                 return Err("Disconnect the current source first.".into());
             }
@@ -182,14 +184,25 @@ mod platform {
                 return Err("The device list changed. Select a source again.".into());
             }
             let device = self.devices.get(index).ok_or("Select a listed source.")?;
+            let device_id = device.Id().map_err(|e| e.to_string())?;
             let connection =
-                AudioPlaybackConnection::TryCreateFromId(&device.Id().map_err(|e| e.to_string())?)
-                    .map_err(|e| e.to_string())?;
+                AudioPlaybackConnection::TryCreateFromId(&device_id).map_err(|e| e.to_string())?;
             if let Err(error) = connection.Start() {
                 let _ = connection.Close();
                 return Err(error.to_string());
             }
-            Ok(connection)
+            Ok((connection, device_id.to_string_lossy()))
+        }
+
+        fn start_recovery(&mut self, device_id: String) -> Result<CaptureRecoveryWorker, String> {
+            self.stop_recovery();
+            CaptureRecoveryWorker::start(device_id)
+        }
+
+        fn stop_recovery(&mut self) {
+            if let Some(mut recovery) = self.recovery.take() {
+                recovery.stop();
+            }
         }
 
         /// Allows the selected phone to initiate a connection.
@@ -197,8 +210,16 @@ mod platform {
         /// # Errors
         /// Returns an error if the selection expired or Windows cannot start playback.
         pub fn prepare(&mut self, generation: u32, index: usize) -> Result<(), String> {
-            let connection = self.start(generation, index)?;
+            let (connection, device_id) = self.start(generation, index)?;
+            let recovery = match self.start_recovery(device_id) {
+                Ok(recovery) => recovery,
+                Err(error) => {
+                    let _ = connection.Close();
+                    return Err(error);
+                }
+            };
             self.connection = Some(connection);
+            self.recovery = Some(recovery);
             self.opened = false;
             Ok(())
         }
@@ -208,12 +229,20 @@ mod platform {
         /// # Errors
         /// Returns an error if the selection expired or Windows rejects the connection.
         pub fn connect(&mut self, generation: u32, index: usize) -> Result<(), String> {
-            let connection = self.start(generation, index)?;
+            let (connection, device_id) = self.start(generation, index)?;
             if let Err(error) = open(&connection) {
                 let _ = connection.Close();
                 return Err(error);
             }
+            let recovery = match self.start_recovery(device_id) {
+                Ok(recovery) => recovery,
+                Err(error) => {
+                    let _ = connection.Close();
+                    return Err(error);
+                }
+            };
             self.connection = Some(connection);
+            self.recovery = Some(recovery);
             self.opened = true;
             Ok(())
         }
@@ -261,6 +290,7 @@ mod platform {
         /// # Errors
         /// Returns an error if Windows cannot close the connection.
         pub fn disconnect(&mut self) -> Result<(), String> {
+            self.stop_recovery();
             if let Some(connection) = &self.connection {
                 connection.Close().map_err(|e| e.to_string())?;
             }

@@ -1362,6 +1362,7 @@ dependencies = [
  "cpal",
  "serde",
  "serde_json",
+ "sonimesh-windows-audio",
  "windows",
 ]
 
@@ -1377,6 +1378,13 @@ dependencies = [
  "protoc-bin-vendored",
  "sha2",
  "zeroize",
+]
+
+[[package]]
+name = "sonimesh-windows-audio"
+version = "0.1.0"
+dependencies = [
+ "windows",
 ]
 
 [[package]]
