@@ -91,7 +91,7 @@ translation calls. Translate at the display boundary, preserving protocol states
 device names, and exported evidence. Android's `LocalizedText.kt` maps existing
 canonical status messages to resources; extend it when adding a new status.
 
-The [CI workflow](../.github/workflows/ci.yml) defines the complete automated
+The [CI workflow](../.github/workflows/validate.yml) defines the complete automated
 checks, including protocol vectors, Rust lint/tests, Android checks, UI checks,
 and finite fuzz runs. [Fuzz instructions](../fuzz/README.md) cover targeted local
 runs. Hardware-dependent tests require explicit device access; a software check
@@ -99,27 +99,31 @@ does not establish audible playback or physical latency.
 
 Before running `python tools/check_ci_wiring.py` locally, install its YAML parser
 with `python -m pip install -r tools/requirements-ci.txt`. The checker inspects
-commands in required workflow steps; comments, step names, and explicitly
-disabled or non-blocking steps do not satisfy a build gate.
+commands in required workflow steps and verifies that manual packaging reuses
+those gates; comments, step names, and explicitly disabled or non-blocking steps
+do not satisfy a build gate.
 
-CI runs on pushes, pull requests, and manual dispatch. It cancels superseded runs
-on the same branch or pull request and bounds each job with a timeout. Workflow
-syntax is checked with actionlint 1.7.12. Desktop JUnit reports and Android test
-and lint reports are retained as Actions artifacts for 14 days, including when
-tests fail; fuzz crash inputs are uploaded on failure.
+Pull requests and pushes to `main` run `Validation CI` for validation only. Feature
+branches are validated through pull requests, avoiding a second workflow run for
+the same pushed commit. Superseded runs on the same branch or pull request are
+cancelled, and every job has a timeout. Workflow syntax is checked with
+actionlint 1.7.12. Desktop JUnit reports and Android test and lint reports are
+retained as Actions artifacts for 14 days, including when tests fail; fuzz crash
+inputs are uploaded on failure.
 
-## CI test packages
+## Manual CI test packages
 
-Successful `main` pushes and manual `core-ci` runs produce separate desktop and
-Android downloads plus the original `sonimesh-controlled-lab-<full commit>`
-artifact. To request a build, select
-**Actions → core-ci → Run workflow** and choose the branch. Pull requests run
-the same checks, native builds, and installer smoke tests without publishing final packages.
+Packages are built only by a manual **Actions → Build CI → Run workflow** run.
+The build first calls `Validation CI` with artifact publishing enabled,
+then calls the [packaging workflow](../.github/workflows/package.yml) only after
+all repository checks, Rust and UI platforms, Android, all three native desktop
+targets, and fuzz pass. Components come from that same run; it does not retrieve
+artifacts from another run.
 
-The [packaging workflow](../.github/workflows/package.yml) can only be called by
-another workflow. The CI caller waits for repository checks, both Rust and UI
-platforms, Android, all three native desktop targets, and fuzz to pass, then assembles components
-from that same run. It does not retrieve a separate run's latest artifacts.
+The completed build provides separate desktop and Android downloads plus the
+original `sonimesh-controlled-lab-<full commit>` artifact. Pull requests and
+ordinary `main` pushes run the same validation and installer smoke tests without
+publishing final packages.
 
 Download and extract the final artifact within 14 days. Each desktop artifact is
 named `sonimesh-<platform>-<full commit>` and contains an installer, portable

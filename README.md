@@ -21,8 +21,8 @@ media, and calls cannot be captured over the local network.
 
 ## Try the experimental build
 
-For a prebuilt test package, open GitHub Actions, select a successful `core-ci`
-run on `main`, and download the artifact for your platform:
+For a prebuilt test package, open GitHub Actions, run the
+`Build CI` workflow from `main`, and download the artifact for your platform:
 
 | Artifact prefix | Downloads |
 | --- | --- |
