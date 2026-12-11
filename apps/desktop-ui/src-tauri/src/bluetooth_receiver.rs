@@ -75,13 +75,11 @@ impl BluetoothReceiver {
         loop {
             match self.0.bluetooth.try_lock() {
                 Ok(mut receiver) => {
-                    let _ = receiver.disconnect();
-                    return true;
+                    return receiver.disconnect().is_ok();
                 }
                 Err(std::sync::TryLockError::Poisoned(poisoned)) => {
                     let mut receiver = poisoned.into_inner();
-                    let _ = receiver.disconnect();
-                    return true;
+                    return receiver.disconnect().is_ok();
                 }
                 Err(std::sync::TryLockError::WouldBlock) => {
                     let remaining = deadline.saturating_duration_since(Instant::now());

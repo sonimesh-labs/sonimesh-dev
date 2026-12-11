@@ -108,13 +108,24 @@ impl Default for TrayPresentation {
     }
 }
 
-#[derive(Default)]
 struct TrayState {
     presentation: Mutex<TrayPresentation>,
+    action_error_until: Mutex<Option<Instant>>,
+    apply_lock: Mutex<()>,
+}
+
+impl Default for TrayState {
+    fn default() -> Self {
+        Self {
+            presentation: Mutex::new(TrayPresentation::default()),
+            action_error_until: Mutex::new(None),
+            apply_lock: Mutex::new(()),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct DesktopPreferences {
     schema_version: u32,
     hide_on_autostart: bool,
@@ -492,16 +503,15 @@ fn tray_labels(locale: &str) -> TrayLabels {
 }
 
 fn desktop_settings_view(
-    app: &AppHandle,
     preferences: &DesktopPreferences,
-) -> Result<DesktopSettingsView, String> {
-    let autostart_enabled = query_autostart(app)?;
-    Ok(DesktopSettingsView {
+    autostart_enabled: bool,
+) -> DesktopSettingsView {
+    DesktopSettingsView {
         autostart_enabled,
         hide_on_autostart: preferences.hide_on_autostart,
         tray_locale: preferences.tray_locale.clone(),
         app_version: env!("CARGO_PKG_VERSION"),
-    })
+    }
 }
 
 fn current_desktop_preferences(
@@ -516,14 +526,17 @@ fn current_desktop_preferences(
 
 fn replace_desktop_preferences(
     state: &DesktopPreferencesState,
-    preferences: DesktopPreferences,
-) -> Result<(), String> {
-    save_desktop_preferences(&state.path, &preferences)?;
-    *state
+    update: impl FnOnce(&mut DesktopPreferences),
+) -> Result<DesktopPreferences, String> {
+    let mut preferences = state
         .preferences
         .lock()
-        .map_err(|_| "Desktop settings are unavailable.".to_owned())? = preferences;
-    Ok(())
+        .map_err(|_| "Desktop settings are unavailable.".to_owned())?;
+    let mut next = preferences.clone();
+    update(&mut next);
+    save_desktop_preferences(&state.path, &next)?;
+    *preferences = next.clone();
+    Ok(next)
 }
 
 #[tauri::command]
@@ -538,7 +551,11 @@ fn desktop_get_settings(
     app: AppHandle,
     state: tauri::State<'_, DesktopPreferencesState>,
 ) -> Result<DesktopSettingsView, String> {
-    desktop_settings_view(&app, &current_desktop_preferences(&state)?)
+    let autostart_enabled = query_autostart(&app)?;
+    Ok(desktop_settings_view(
+        &current_desktop_preferences(&state)?,
+        autostart_enabled,
+    ))
 }
 
 #[tauri::command]
@@ -547,12 +564,11 @@ fn desktop_set_autostart(
     state: tauri::State<'_, DesktopPreferencesState>,
     enabled: bool,
 ) -> Result<DesktopSettingsView, String> {
-    if enabled {
-        enable_autostart(&app)?;
-    } else {
-        disable_autostart(&app)?;
-    }
-    desktop_settings_view(&app, &current_desktop_preferences(&state)?)
+    let autostart_enabled = set_autostart(&app, enabled)?;
+    Ok(desktop_settings_view(
+        &current_desktop_preferences(&state)?,
+        autostart_enabled,
+    ))
 }
 
 #[tauri::command]
@@ -561,10 +577,11 @@ fn desktop_set_hide_on_autostart(
     state: tauri::State<'_, DesktopPreferencesState>,
     enabled: bool,
 ) -> Result<DesktopSettingsView, String> {
-    let mut preferences = current_desktop_preferences(&state)?;
-    preferences.hide_on_autostart = enabled;
-    replace_desktop_preferences(&state, preferences)?;
-    desktop_settings_view(&app, &current_desktop_preferences(&state)?)
+    let autostart_enabled = query_autostart(&app)?;
+    let preferences = replace_desktop_preferences(&state, |preferences| {
+        preferences.hide_on_autostart = enabled;
+    })?;
+    Ok(desktop_settings_view(&preferences, autostart_enabled))
 }
 
 #[tauri::command]
@@ -573,23 +590,25 @@ fn desktop_sync_tray_locale(
     state: tauri::State<'_, DesktopPreferencesState>,
     locale: String,
 ) -> Result<(), String> {
-    let mut preferences = current_desktop_preferences(&state)?;
-    preferences.tray_locale = normalize_tray_locale(&locale);
-    replace_desktop_preferences(&state, preferences)?;
-    let labels = tray_labels(&current_desktop_preferences(&state)?.tray_locale);
-    {
+    let preferences = replace_desktop_preferences(&state, |preferences| {
+        preferences.tray_locale = normalize_tray_locale(&locale);
+    })?;
+    let labels = tray_labels(&preferences.tray_locale);
+    let next = {
         let tray_state = app.state::<TrayState>();
-        let mut presentation = tray_state
+        let presentation = tray_state
             .presentation
             .lock()
             .map_err(|_| "Tray state is unavailable.".to_owned())?;
         if presentation.labels == labels {
             return Ok(());
         }
-        presentation.labels = labels;
-    }
-    refresh_tray(&app);
-    Ok(())
+        TrayPresentation {
+            labels,
+            ..presentation.clone()
+        }
+    };
+    apply_tray_presentation(&app, next, true)
 }
 
 #[tauri::command]
@@ -640,6 +659,33 @@ fn query_autostart(app: &AppHandle) -> Result<bool, String> {
         .map_err(|error| format!("Could not read the desktop startup setting: {error}"))
 }
 
+fn set_autostart(app: &AppHandle, enabled: bool) -> Result<bool, String> {
+    let previous = query_autostart(app)?;
+    let result = if enabled {
+        enable_autostart(app)
+    } else {
+        disable_autostart(app)
+    };
+    if result.is_err() {
+        let _ = restore_autostart(app, previous);
+    }
+    result.map(|()| enabled)
+}
+
+fn restore_autostart(app: &AppHandle, enabled: bool) -> Result<(), String> {
+    let manager = app.autolaunch();
+    if enabled {
+        manager
+            .enable()
+            .map_err(|error| format!("Could not restore startup: {error}"))?;
+        repair_autostart_command()
+    } else {
+        manager
+            .disable()
+            .map_err(|error| format!("Could not restore startup: {error}"))
+    }
+}
+
 fn enable_autostart(app: &AppHandle) -> Result<(), String> {
     let manager = app.autolaunch();
     manager
@@ -649,17 +695,20 @@ fn enable_autostart(app: &AppHandle) -> Result<(), String> {
         let _ = manager.disable();
         return Err(error);
     }
-    if !query_autostart(app)? {
-        let _ = manager.disable();
-        return Err("Windows did not keep the SoniMesh startup setting enabled.".into());
+    match query_autostart(app) {
+        Ok(true) => Ok(()),
+        Ok(false) => {
+            let _ = manager.disable();
+            Err("Windows did not keep the SoniMesh startup setting enabled.".into())
+        }
+        Err(error) => {
+            let _ = manager.disable();
+            Err(error)
+        }
     }
-    Ok(())
 }
 
 fn disable_autostart(app: &AppHandle) -> Result<(), String> {
-    if !query_autostart(app)? {
-        return Ok(());
-    }
     app.autolaunch()
         .disable()
         .map_err(|error| format!("Could not disable startup: {error}"))?;
@@ -1115,6 +1164,14 @@ fn startup_should_hide(autostart: bool, hide_on_autostart: bool) -> bool {
     autostart && hide_on_autostart
 }
 
+fn startup_should_repair_autostart(
+    autostart_enabled: bool,
+    from_autostart: bool,
+    debug_build: bool,
+) -> bool {
+    autostart_enabled && !from_autostart && !debug_build
+}
+
 fn close_request_hides_window(exiting: bool) -> bool {
     !exiting
 }
@@ -1318,14 +1375,27 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn observed_tray_presentation(app: &AppHandle) -> Option<TrayPresentation> {
-    let labels = app
+    let (labels, action_error) = app
         .try_state::<TrayState>()
-        .and_then(|state| {
-            state
+        .map(|state| {
+            let labels = state
                 .presentation
                 .try_lock()
                 .ok()
-                .map(|state| state.labels.clone())
+                .map(|presentation| presentation.labels.clone())
+                .unwrap_or_default();
+            let mut action_error_until = state.action_error_until.try_lock().ok();
+            let action_error = match action_error_until.as_deref_mut() {
+                Some(until) => {
+                    let active = tray_action_error_active(*until, Instant::now());
+                    if !active {
+                        *until = None;
+                    }
+                    active
+                }
+                None => false,
+            };
+            (labels, action_error)
         })
         .unwrap_or_default();
     let lab = app
@@ -1335,7 +1405,7 @@ fn observed_tray_presentation(app: &AppHandle) -> Option<TrayPresentation> {
         .try_state::<BluetoothReceiver>()
         .and_then(|receiver| receiver.observed_status());
 
-    let (status, source, muted) = match bluetooth {
+    let (mut status, source, muted) = match bluetooth {
         Some(PlaybackState::Open) => (TrayStatus::Connected, TraySource::Bluetooth, None),
         Some(PlaybackState::Waiting) => (TrayStatus::Waiting, TraySource::Bluetooth, None),
         Some(PlaybackState::Idle) | None => match lab {
@@ -1343,18 +1413,16 @@ fn observed_tray_presentation(app: &AppHandle) -> Option<TrayPresentation> {
                 (TrayStatus::Connected, TraySource::LocalNetwork, lab.muted)
             }
             Some(lab) if lab.running => (TrayStatus::Waiting, TraySource::LocalNetwork, None),
-            Some(lab)
-                if {
-                    let status = lab.status.to_ascii_lowercase();
-                    status.contains("error") || status.contains("failed")
-                } =>
-            {
+            Some(lab) if lab_status_is_error(&lab.status) => {
                 (TrayStatus::Error, TraySource::None, None)
             }
             Some(_) => (TrayStatus::Stopped, TraySource::None, None),
             None => return None,
         },
     };
+    if action_error {
+        status = TrayStatus::Error;
+    }
 
     Some(TrayPresentation {
         labels,
@@ -1364,32 +1432,69 @@ fn observed_tray_presentation(app: &AppHandle) -> Option<TrayPresentation> {
     })
 }
 
+fn tray_action_error_active(until: Option<Instant>, now: Instant) -> bool {
+    until.is_some_and(|until| now < until)
+}
+
+fn lab_status_is_error(status: &str) -> bool {
+    let status = status.to_ascii_lowercase();
+    ["error", "failed", "could not", "exited", "unavailable"]
+        .iter()
+        .any(|needle| status.contains(needle))
+}
+
 fn refresh_tray(app: &AppHandle) {
     let Some(next) = observed_tray_presentation(app) else {
         return;
     };
+    let _ = apply_tray_presentation(app, next, false);
+}
+
+fn apply_tray_presentation(
+    app: &AppHandle,
+    next: TrayPresentation,
+    force: bool,
+) -> Result<(), String> {
+    let tray_state = app.state::<TrayState>();
+    let _apply_guard = tray_state
+        .apply_lock
+        .lock()
+        .map_err(|_| "Tray updates are unavailable.".to_owned())?;
     let changed = {
-        let tray_state = app.state::<TrayState>();
-        let Ok(mut current) = tray_state.presentation.lock() else {
-            return;
+        let Ok(current) = tray_state.presentation.lock() else {
+            return Err("Tray state is unavailable.".into());
         };
-        if *current == next {
-            false
-        } else {
-            *current = next.clone();
-            true
-        }
+        force || *current != next
     };
     if !changed {
-        return;
+        return Ok(());
     }
-    let Ok(menu) = build_tray_menu(app, &next) else {
+    let menu = build_tray_menu(app, &next).map_err(|error| error.to_string())?;
+    let tray = app
+        .tray_by_id(TRAY_ID)
+        .ok_or_else(|| "The tray icon is unavailable.".to_owned())?;
+    tray.set_menu(Some(menu))
+        .map_err(|error| error.to_string())?;
+    tray.set_tooltip(Some(tray_tooltip(&next)))
+        .map_err(|error| error.to_string())?;
+    let mut current = tray_state
+        .presentation
+        .lock()
+        .map_err(|_| "Tray state is unavailable.".to_owned())?;
+    if force || *current != next {
+        *current = next;
+    }
+    Ok(())
+}
+
+fn mark_tray_action_failed(app: &AppHandle) {
+    let tray_state = app.state::<TrayState>();
+    let Ok(mut until) = tray_state.action_error_until.lock() else {
         return;
     };
-    if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let _ = tray.set_menu(Some(menu));
-        let _ = tray.set_tooltip(Some(tray_tooltip(&next)));
-    }
+    *until = Some(Instant::now() + Duration::from_secs(8));
+    drop(until);
+    refresh_tray(app);
 }
 
 fn start_tray_updater(app: &AppHandle) {
@@ -1417,24 +1522,38 @@ fn toggle_tray_mute(app: &AppHandle) {
     let Some(muted) = lab.muted.filter(|_| lab.session_active) else {
         return;
     };
-    let _ = state.lab.control(None, Some(!muted), None);
+    let result = state.lab.control(None, Some(!muted), None);
     drop(state);
-    refresh_tray(app);
+    if result.is_err() {
+        mark_tray_action_failed(app);
+    } else {
+        refresh_tray(app);
+    }
 }
 
 fn stop_tray_reception(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let _ = app
+        let mut failed = app
             .state::<BluetoothReceiver>()
             .disconnect_reversible()
-            .await;
+            .await
+            .is_err();
         if let Some(state) = app.try_state::<Mutex<ShellState>>() {
             if let Ok(mut state) = state.lock() {
-                state.lab.stop();
+                let snapshot = state.lab.stop();
+                failed |= lab_status_is_error(&snapshot.status);
+            } else {
+                failed = true;
             }
+        } else {
+            failed = true;
         }
-        refresh_tray(&app);
+        if failed {
+            mark_tray_action_failed(&app);
+        } else {
+            refresh_tray(&app);
+        }
     });
 }
 
@@ -1444,8 +1563,8 @@ fn main() {
     };
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            if !is_autostart_args(&args) {
-                let _ = show_main_window(app);
+            if !is_autostart_args(&args) && show_main_window(app).is_err() {
+                mark_tray_action_failed(app);
             }
         }))
         .plugin(
@@ -1459,16 +1578,24 @@ fn main() {
         .manage(BluetoothReceiver::default())
         .on_menu_event(|app, event| {
             if event.id() == TRAY_OPEN_ID {
-                let _ = show_main_window(app);
+                if show_main_window(app).is_err() {
+                    mark_tray_action_failed(app);
+                }
             } else if event.id() == TRAY_TOGGLE_MUTE_ID {
                 toggle_tray_mute(app);
             } else if event.id() == TRAY_STOP_ID {
                 stop_tray_reception(app);
             } else if event.id() == TRAY_SOUND_SETTINGS_ID {
-                let _ = open_windows_sound_settings();
+                if open_windows_sound_settings().is_err() {
+                    mark_tray_action_failed(app);
+                }
             } else if event.id() == TRAY_SETTINGS_ID {
                 if show_main_window(app).is_ok() {
-                    let _ = app.emit("desktop-open-settings", ());
+                    if app.emit("desktop-open-settings", ()).is_err() {
+                        mark_tray_action_failed(app);
+                    }
+                } else {
+                    mark_tray_action_failed(app);
                 }
             } else if event.id() == TRAY_EXIT_ID {
                 request_app_exit(app);
@@ -1484,7 +1611,9 @@ fn main() {
                 button: MouseButton::Left,
                 ..
             } => {
-                let _ = show_main_window(app);
+                if show_main_window(app).is_err() {
+                    mark_tray_action_failed(app);
+                }
             }
             _ => {}
         })
@@ -1507,7 +1636,11 @@ fn main() {
                 preferences: Mutex::new(preferences.clone()),
             });
             let autostart_from_saved_preference = app.autolaunch().is_enabled().unwrap_or(false);
-            if autostart_from_saved_preference && !app.state::<StartupContext>().from_autostart {
+            if startup_should_repair_autostart(
+                autostart_from_saved_preference,
+                app.state::<StartupContext>().from_autostart,
+                cfg!(debug_assertions),
+            ) {
                 // Refresh the registered executable path after portable or installed-path moves.
                 let _ = enable_autostart(app.handle());
             }
@@ -1587,7 +1720,8 @@ mod tests {
         is_autostart_args, load_desktop_preferences, load_selected_output,
         persist_output_preference, refresh_output_selection, resolve_output_selection,
         save_desktop_preferences, save_selected_output, select_available_output,
-        startup_should_hide, usable_lab_addresses, validate_lab_output_id,
+        startup_should_hide, startup_should_repair_autostart, usable_lab_addresses,
+        validate_lab_output_id,
     };
     use sonimesh_paired_lab_control::LabSnapshot;
     use sonimesh_platform::RenderSource;
@@ -1617,6 +1751,14 @@ mod tests {
         assert!(!startup_should_hide(true, false));
         assert!(!startup_should_hide(false, true));
         assert!(!startup_should_hide(false, false));
+    }
+
+    #[test]
+    fn startup_repairs_autostart_only_for_release_manual_launches() {
+        assert!(startup_should_repair_autostart(true, false, false));
+        assert!(!startup_should_repair_autostart(false, false, false));
+        assert!(!startup_should_repair_autostart(true, true, false));
+        assert!(!startup_should_repair_autostart(true, false, true));
     }
 
     #[test]
