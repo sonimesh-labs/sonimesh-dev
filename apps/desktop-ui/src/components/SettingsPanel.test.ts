@@ -43,6 +43,7 @@ function mountPanel(overrides: Record<string, unknown> = {}) {
     props: {
       open: true,
       settings: settings(),
+      settingsLoading: false,
       snapshot: snapshot(),
       actualOutput: 'Speakers',
       outputValue: 'speakers',
@@ -92,6 +93,26 @@ describe('SettingsPanel', () => {
     expect(document.activeElement).toBe(last)
   })
 
+  it('returns focus to the dialog when another layer tries to take it', async () => {
+    const wrapper = mountPanel({ settings: settings({ autostartEnabled: true }) })
+    await flushPromises()
+    const control = wrapper.get<HTMLButtonElement>('[role="switch"][aria-labelledby="autostart-label"]')
+    control.element.focus()
+    const outside = document.createElement('button')
+    document.body.append(outside)
+
+    outside.focus()
+    expect(document.activeElement).toBe(control.element)
+
+    await wrapper.setProps({ autostartBusy: true })
+    outside.focus()
+    expect(document.activeElement).toBe(wrapper.get('#settings-title').element)
+
+    await wrapper.setProps({ open: false })
+    outside.focus()
+    expect(document.activeElement).toBe(outside)
+  })
+
   it('closes from Escape, the close button and the backdrop', async () => {
     const wrapper = mountPanel()
     await flushPromises()
@@ -113,6 +134,8 @@ describe('SettingsPanel', () => {
     expect(autostart!.attributes('aria-checked')).toBe('true')
     expect(autostart!.attributes('aria-describedby')).toBe('autostart-description')
     expect(hideOnAutostart!.attributes('aria-checked')).toBe('false')
+    expect(wrapper.get('#autostart-description').text()).toContain('does not restore')
+    expect(wrapper.get('#hide-on-autostart-description').text()).toContain('instead of showing the main window')
 
     await autostart!.trigger('click')
     await hideOnAutostart!.trigger('click')
@@ -142,6 +165,16 @@ describe('SettingsPanel', () => {
     }
 
     await wrapper.setProps({ autostartBusy: false, hideOnAutostartBusy: true })
+    for (const control of wrapper.findAll('[role="switch"]')) {
+      expect(control.attributes('disabled')).toBeDefined()
+    }
+  })
+
+  it('disables startup switches while settings are loading', async () => {
+    const wrapper = mountPanel({ settingsLoading: true })
+    await flushPromises()
+
+    expect(wrapper.get('[role="status"]').text()).toContain('Loading settings')
     for (const control of wrapper.findAll('[role="switch"]')) {
       expect(control.attributes('disabled')).toBeDefined()
     }

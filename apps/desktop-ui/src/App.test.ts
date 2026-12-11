@@ -2,6 +2,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DesktopSnapshot, LabSnapshot } from './types'
 import { receiverState, invitationPayload } from './receiver-state'
+import type { DesktopSettings } from './bridge-contract'
 
 const bridge = vi.hoisted(() => ({
   snapshot: vi.fn(), labHosts: vi.fn(), labStart: vi.fn(), labStop: vi.fn(),
@@ -724,6 +725,69 @@ describe('receiver app', () => {
     expect(wrapper.find('#settings-dialog').exists()).toBe(true)
   })
 
+  it('ignores a stale settings load after reopening settings', async () => {
+    let resolveFirst!: (value: DesktopSettings) => void
+    let resolveSecond!: (value: DesktopSettings) => void
+    bridge.getSettings
+      .mockImplementationOnce(() => new Promise<DesktopSettings>(resolve => { resolveFirst = resolve }))
+      .mockImplementationOnce(() => new Promise<DesktopSettings>(resolve => { resolveSecond = resolve }))
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+
+    await wrapper.get('[aria-controls="settings-dialog"]').trigger('click')
+    await flushPromises()
+    const autostart = wrapper.get('[role="switch"][aria-labelledby="autostart-label"]')
+    expect(autostart.attributes('disabled')).toBeDefined()
+
+    resolveSecond({ autostartEnabled: true, hideOnAutostart: true, trayLocale: 'en', appVersion: '0.1.0' })
+    await flushPromises()
+    expect(autostart.attributes('aria-checked')).toBe('true')
+
+    resolveFirst({ autostartEnabled: false, hideOnAutostart: true, trayLocale: 'en', appVersion: '0.1.0' })
+    await flushPromises()
+    expect(autostart.attributes('aria-checked')).toBe('true')
+  })
+
+  it('lets a pending settings mutation win over a read started while it is closing', async () => {
+    let resolveWrite!: (value: DesktopSettings) => void
+    let resolveRead!: (value: DesktopSettings) => void
+    const initial = { autostartEnabled: false, hideOnAutostart: true, trayLocale: 'en' as const, appVersion: '0.1.0' }
+    bridge.getSettings
+      .mockResolvedValueOnce(initial)
+      .mockResolvedValueOnce(initial)
+      .mockImplementationOnce(() => new Promise<DesktopSettings>(resolve => {
+        resolveRead = resolve
+      }))
+    bridge.setAutostart.mockImplementationOnce(() => new Promise<DesktopSettings>(resolve => {
+      resolveWrite = resolve
+    }))
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+    await wrapper.get('[aria-controls="settings-dialog"]').trigger('click')
+    await flushPromises()
+
+    await wrapper.get('[role="switch"][aria-labelledby="autostart-label"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('button[aria-label="Close settings"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[aria-controls="settings-dialog"]').trigger('click')
+    await flushPromises()
+
+    const reopened = wrapper.get('[role="switch"][aria-labelledby="autostart-label"]')
+    expect(reopened.attributes('aria-checked')).toBe('false')
+    expect(reopened.attributes('disabled')).toBeDefined()
+
+    resolveWrite({ autostartEnabled: true, hideOnAutostart: true, trayLocale: 'en', appVersion: '0.1.0' })
+    await flushPromises()
+    expect(reopened.attributes('aria-checked')).toBe('true')
+    expect(reopened.attributes('disabled')).toBeUndefined()
+    expect(wrapper.text()).not.toContain('Loading settings')
+
+    resolveRead(initial)
+    await flushPromises()
+    expect(reopened.attributes('aria-checked')).toBe('true')
+  })
+
   it('keeps the previous autostart value and shows a recoverable error on failure', async () => {
     bridge.setAutostart.mockRejectedValueOnce(new Error('registry unavailable'))
     const wrapper = mount(App, { attachTo: document.body })
@@ -737,6 +801,7 @@ describe('receiver app', () => {
 
     expect(autostart.attributes('aria-checked')).toBe('false')
     expect(wrapper.find('#settings-dialog [role="alert"]').exists()).toBe(true)
+    expect(wrapper.find('.toast-error').exists()).toBe(false)
     const retry = wrapper.findAll('button').find(button => button.text() === 'Try again')!
     await retry.trigger('click')
     await flushPromises()
@@ -744,6 +809,27 @@ describe('receiver app', () => {
     expect(bridge.setAutostart).toHaveBeenCalledTimes(2)
     expect(autostart.attributes('aria-checked')).toBe('true')
     expect(wrapper.find('#settings-dialog [role="alert"]').exists()).toBe(false)
+  })
+
+  it('reports a settings mutation failure when the panel was closed while it was pending', async () => {
+    let rejectWrite!: (reason: Error) => void
+    bridge.setAutostart.mockImplementationOnce(() => new Promise<DesktopSettings>((_resolve, reject) => {
+      rejectWrite = reject
+    }))
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+    await wrapper.get('[aria-controls="settings-dialog"]').trigger('click')
+    await flushPromises()
+
+    await wrapper.get('[role="switch"][aria-labelledby="autostart-label"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('button[aria-label="Close settings"]').trigger('click')
+    await flushPromises()
+    rejectWrite(new Error('registry unavailable'))
+    await flushPromises()
+
+    expect(wrapper.find('#settings-dialog').exists()).toBe(false)
+    expect(wrapper.get('.toast-error').text()).toContain('Startup and background')
   })
 
   it('uses the main output selection path from settings', async () => {

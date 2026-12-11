@@ -39,6 +39,7 @@ const outputOpen = ref(false)
 const settingsOpen = ref(false)
 const settings = ref<DesktopSettings | null>(null)
 const settingsError = ref<string | null>(null)
+const settingsLoading = ref(false)
 const autostartBusy = ref(false)
 const hideOnAutostartBusy = ref(false)
 const startupContext = ref<StartupContext | null>(null)
@@ -70,6 +71,8 @@ let toastSequence = 0
 let disposed = false
 let unlistenOpenSettings: (() => void) | null = null
 let retrySettingsRequest: (() => Promise<void>) | null = null
+let settingsLoadGeneration = 0
+let settingsMutationGeneration = 0
 function hasCustomWindowChrome() {
   if (typeof navigator === 'undefined'
     || typeof desktopBridge.startWindowDrag !== 'function'
@@ -283,19 +286,27 @@ async function openSettings() {
 }
 
 async function loadSettings() {
+  const generation = ++settingsLoadGeneration
+  settingsLoading.value = true
   try {
-    settings.value = await desktopBridge.getSettings()
+    const next = await desktopBridge.getSettings()
+    if (generation !== settingsLoadGeneration) return
+    settings.value = next
     settingsError.value = null
     retrySettingsRequest = null
   } catch (error) {
-    settingsError.value = settingsFailureMessage(error)
+    if (generation !== settingsLoadGeneration) return
+    settings.value = null
+    settingsError.value = settingsFailureMessage(error, 'Could not load desktop settings. Try again.')
     retrySettingsRequest = loadSettings
+  } finally {
+    if (generation === settingsLoadGeneration) settingsLoading.value = false
   }
 }
 
-function settingsFailureMessage(error: unknown) {
+function settingsFailureMessage(error: unknown, fallback: string) {
   const message = typeof error === 'string' ? error : error instanceof Error ? error.message : ''
-  return userError(message) || t('Could not update desktop settings. Try again.')
+  return userError(message) || t(fallback)
 }
 
 async function retrySettings() {
@@ -306,34 +317,56 @@ async function retrySettings() {
 
 async function setAutostart(enabled: boolean) {
   if (autostartBusy.value) return
+  const generation = ++settingsMutationGeneration
+  settingsLoadGeneration += 1
+  settingsLoading.value = false
   autostartBusy.value = true
   settingsError.value = null
   try {
-    settings.value = await desktopBridge.setAutostart(enabled)
+    const next = await desktopBridge.setAutostart(enabled)
+    if (generation !== settingsMutationGeneration) return
+    settingsLoadGeneration += 1
+    settings.value = next
     retrySettingsRequest = null
   } catch (error) {
-    const message = settingsFailureMessage(error)
+    if (generation !== settingsMutationGeneration) return
+    settingsLoadGeneration += 1
+    const message = settingsFailureMessage(error, 'Could not update desktop settings. Try again.')
     settingsError.value = message
     retrySettingsRequest = () => setAutostart(enabled)
-    notify('error', message, { title: t('Startup and background'), duration: 8000 })
+    if (!settingsOpen.value) {
+      notify('error', message, { title: t('Startup and background'), duration: 8000 })
+    }
   } finally {
+    settingsLoading.value = false
     autostartBusy.value = false
   }
 }
 
 async function setHideOnAutostart(enabled: boolean) {
   if (hideOnAutostartBusy.value) return
+  const generation = ++settingsMutationGeneration
+  settingsLoadGeneration += 1
+  settingsLoading.value = false
   hideOnAutostartBusy.value = true
   settingsError.value = null
   try {
-    settings.value = await desktopBridge.setHideOnAutostart(enabled)
+    const next = await desktopBridge.setHideOnAutostart(enabled)
+    if (generation !== settingsMutationGeneration) return
+    settingsLoadGeneration += 1
+    settings.value = next
     retrySettingsRequest = null
   } catch (error) {
-    const message = settingsFailureMessage(error)
+    if (generation !== settingsMutationGeneration) return
+    settingsLoadGeneration += 1
+    const message = settingsFailureMessage(error, 'Could not update desktop settings. Try again.')
     settingsError.value = message
     retrySettingsRequest = () => setHideOnAutostart(enabled)
-    notify('error', message, { title: t('Startup and background'), duration: 8000 })
+    if (!settingsOpen.value) {
+      notify('error', message, { title: t('Startup and background'), duration: 8000 })
+    }
   } finally {
+    settingsLoading.value = false
     hideOnAutostartBusy.value = false
   }
 }
@@ -342,7 +375,7 @@ async function openStartupSettings() {
   try {
     await desktopBridge.openStartupSettings()
   } catch (error) {
-    notify('error', settingsFailureMessage(error), { title: t('Startup and background') })
+    notify('error', settingsFailureMessage(error, 'Could not update desktop settings. Try again.'), { title: t('Startup and background') })
   }
 }
 
@@ -805,6 +838,7 @@ async function copyInvitation() {
     <SettingsPanel
       :open="settingsOpen"
       :settings="settings"
+      :settings-loading="settingsLoading"
       :snapshot="snapshot"
       :actual-output="actualOutput"
       :output-value="outputValue"

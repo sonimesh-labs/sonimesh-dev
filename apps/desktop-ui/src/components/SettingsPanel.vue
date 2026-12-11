@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { DesktopSettings } from '../bridge-contract'
 import type { DesktopSnapshot } from '../types'
 import { t } from '../i18n'
@@ -9,6 +9,7 @@ import LanguagePicker from './LanguagePicker.vue'
 const props = defineProps<{
   open: boolean
   settings: DesktopSettings | null
+  settingsLoading: boolean
   snapshot: DesktopSnapshot | null
   actualOutput: string
   outputValue: string
@@ -36,13 +37,14 @@ const emit = defineEmits<{
 
 const dialog = ref<HTMLElement | null>(null)
 const heading = ref<HTMLElement | null>(null)
+let lastFocusedInside: HTMLElement | null = null
 
 const canTestOutput = computed(() => Boolean(
   props.snapshot?.capabilities?.outputTest
   && props.snapshot.selectedOutputId
   && !props.snapshot.lab?.running,
 ))
-const settingsBusy = computed(() => props.autostartBusy || props.hideOnAutostartBusy)
+const settingsBusy = computed(() => props.settingsLoading || props.autostartBusy || props.hideOnAutostartBusy)
 const hideOnAutostartDisabled = computed(() => settingsBusy.value || !props.settings?.autostartEnabled)
 
 function focusableElements() {
@@ -99,15 +101,35 @@ function onKeydown(event: KeyboardEvent) {
   }
 }
 
+function onDocumentFocusIn(event: FocusEvent) {
+  if (!props.open || !dialog.value) return
+  if (event.target instanceof HTMLElement && dialog.value.contains(event.target)) {
+    lastFocusedInside = event.target
+    return
+  }
+  const restore = lastFocusedInside?.isConnected
+    && dialog.value.contains(lastFocusedInside)
+    && focusableElements().includes(lastFocusedInside)
+    ? lastFocusedInside
+    : heading.value
+  restore?.focus({ preventScroll: true })
+}
+
 function changeOutput(event: Event) {
   emit('selectOutput', (event.target as HTMLSelectElement).value || null)
 }
 
 watch(() => props.open, async open => {
+  if (open) document.addEventListener('focusin', onDocumentFocusIn, true)
+  else document.removeEventListener('focusin', onDocumentFocusIn, true)
   if (!open) return
   await nextTick()
   heading.value?.focus()
 }, { immediate: true })
+
+onBeforeUnmount(() => {
+  document.removeEventListener('focusin', onDocumentFocusIn, true)
+})
 </script>
 
 <template>
@@ -136,18 +158,18 @@ watch(() => props.open, async open => {
           <span>{{ settingsError }}</span>
           <button class="text-button" type="button" @click="emit('reloadSettings')">{{ t('Try again') }}</button>
         </div>
-        <p v-else-if="!settings" class="settings-note" role="status">{{ t('Loading settings…') }}</p>
+        <p v-if="!settingsError && (settingsLoading || !settings)" class="settings-note" role="status">{{ t('Loading settings…') }}</p>
 
         <section class="settings-section" aria-labelledby="startup-settings-title">
           <div class="settings-section-heading">
             <h3 id="startup-settings-title">{{ t('Startup and background') }}</h3>
-            <p>{{ t('Start SoniMesh with Windows. Closing the window always keeps it running in the tray.') }}</p>
+            <p>{{ t('Sign-in startup launches SoniMesh and prepares it to wait for a new connection. Windows may disable startup apps.') }}</p>
           </div>
 
           <div class="settings-row">
             <div class="settings-row-copy">
               <span id="autostart-label">{{ t('Launch SoniMesh when you sign in to Windows') }}</span>
-              <p id="autostart-description">{{ t('Start SoniMesh automatically after you sign in.') }}</p>
+              <p id="autostart-description">{{ t('Starts SoniMesh after you sign in. It does not restore the previous phone, Bluetooth device, or playback session.') }}</p>
             </div>
             <button
               class="settings-switch"
@@ -166,7 +188,7 @@ watch(() => props.open, async open => {
           <div class="settings-row" :class="{ 'is-disabled': hideOnAutostartDisabled }">
             <div class="settings-row-copy">
               <span id="hide-on-autostart-label">{{ t('Hide to tray after startup') }}</span>
-              <p id="hide-on-autostart-description">{{ t('Only applies when startup is enabled. Closing the window always hides it to the tray.') }}</p>
+              <p id="hide-on-autostart-description">{{ t('When enabled, sign-in startup keeps SoniMesh in the tray instead of showing the main window. Closing the window always hides it to the tray.') }}</p>
             </div>
             <button
               class="settings-switch"
