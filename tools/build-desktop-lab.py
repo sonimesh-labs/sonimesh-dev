@@ -21,10 +21,15 @@ def run(command, cwd=ROOT, env=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", action="store_true", help="Bundle already built binaries")
+    parser.add_argument("--dev-listener", action="store_true", help="Build only the debug playback listener")
     args = parser.parse_args()
     env = os.environ.copy()
     env["CMAKE_POLICY_VERSION_MINIMUM"] = "3.5"
     env["RUSTUP_TOOLCHAIN"] = "1.88.0"
+    if args.dev_listener:
+        run(["cargo", "+1.88.0", "build", "--locked", "--target-dir", str(ROOT / "target"),
+             "-p", "opus-codec-prototype", "--bin", "paired-audio-lab", "--features", "playback"], env=env)
+        return
     version = subprocess.check_output(["rustc", "+1.88.0", "-vV"], text=True)
     target = next(line.removeprefix("host: ") for line in version.splitlines() if line.startswith("host: "))
     platforms = {
