@@ -5,9 +5,9 @@
       {
         "title": "SoniMesh",
         "width": 460,
-        "height": 720,
+        "height": 620,
         "minWidth": 380,
-        "minHeight": 560,
+        "minHeight": 420,
         "center": true,
         "decorations": false,
         "maximizable": false
