@@ -3451,6 +3451,7 @@ name = "sonimesh-paired-lab-control"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

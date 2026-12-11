@@ -30,6 +30,7 @@ const MAIN_WINDOW_LABEL: &str = "main";
 const TRAY_ID: &str = "sonimesh-tray";
 const DESKTOP_PREFERENCES_FILE: &str = "desktop-preferences.json";
 const DESKTOP_PREFERENCES_SCHEMA_VERSION: u32 = 1;
+const EXIT_CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 const TRAY_OPEN_ID: &str = "tray_open";
 const TRAY_TOGGLE_MUTE_ID: &str = "tray_toggle_mute";
 const TRAY_STOP_ID: &str = "tray_stop";
@@ -1232,8 +1233,8 @@ fn cleanup_runtime_best_effort(app: &AppHandle) {
 fn cleanup_runtime_for_exit(app: &AppHandle) -> bool {
     let bluetooth = app.state::<BluetoothReceiver>();
     bluetooth.begin_shutdown();
-    let shell_stopped = stop_shell_runtime_blocking(app, Duration::from_secs(2));
-    let bluetooth_stopped = bluetooth.shutdown_blocking(Duration::from_secs(2));
+    let shell_stopped = stop_shell_runtime_blocking(app, EXIT_CLEANUP_TIMEOUT);
+    let bluetooth_stopped = bluetooth.shutdown_blocking(EXIT_CLEANUP_TIMEOUT);
     shell_stopped && bluetooth_stopped
 }
 
@@ -1246,10 +1247,14 @@ fn request_app_exit(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let cleanup_app = app.clone();
-        let _ = tauri::async_runtime::spawn_blocking(move || {
-            cleanup_runtime_for_exit(&cleanup_app);
+        let cleaned = tauri::async_runtime::spawn_blocking(move || {
+            cleanup_runtime_for_exit(&cleanup_app)
         })
-        .await;
+        .await
+        .unwrap_or(false);
+        if !cleaned {
+            eprintln!("SoniMesh exit cleanup reached its bounded timeout.");
+        }
         app.exit(0);
     });
 }

@@ -560,6 +560,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "sonimesh-platform",
+ "windows-sys",
 ]
 
 [[package]]
