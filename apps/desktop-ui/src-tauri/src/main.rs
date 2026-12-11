@@ -806,6 +806,7 @@ async fn desktop_test_output(state: tauri::State<'_, Mutex<ShellState>>) -> Resu
 #[tauri::command]
 #[allow(clippy::too_many_arguments)] // Keep IPC argument names alongside Tauri's injected state.
 fn desktop_lab_start(
+    app: AppHandle,
     state: tauri::State<'_, Mutex<ShellState>>,
     bluetooth: tauri::State<'_, BluetoothReceiver>,
     host: String,
@@ -815,7 +816,7 @@ fn desktop_lab_start(
     control_port: u16,
     initial_volume: u8,
 ) -> Result<LabSnapshot, String> {
-    let _bluetooth_idle = bluetooth.idle_guard()?;
+    let bluetooth_idle = bluetooth.idle_guard()?;
     let mut state = state.lock().map_err(|_| "Desktop state is unavailable.")?;
     let devices = probe_output_devices(&state.output)?;
     let preferred_output_id = state.preferred_output_id.clone();
@@ -827,7 +828,7 @@ fn desktop_lab_start(
     state.selected_output_id = selected_output_id;
     // Preserve the Windows-default policy instead of pinning its current endpoint.
     let output_id = preferred_output_id.and(state.selected_output_id.clone());
-    state
+    let result = state
         .lab
         .start(
             &host,
@@ -838,13 +839,27 @@ fn desktop_lab_start(
             control_port,
             initial_volume,
         )
-        .map_err(|error| error.to_owned())
+        .map_err(|error| error.to_owned());
+    drop(state);
+    drop(bluetooth_idle);
+    if result.is_ok() {
+        clear_tray_action_error(&app);
+    } else {
+        mark_tray_action_failed(&app);
+    }
+    result
 }
 
 #[tauri::command]
-fn desktop_lab_stop(state: tauri::State<'_, Mutex<ShellState>>) -> Result<LabSnapshot, String> {
+fn desktop_lab_stop(
+    app: AppHandle,
+    state: tauri::State<'_, Mutex<ShellState>>,
+) -> Result<LabSnapshot, String> {
     let mut state = state.lock().map_err(|_| "Desktop state is unavailable.")?;
-    Ok(state.lab.stop())
+    let snapshot = state.lab.stop();
+    drop(state);
+    clear_tray_action_error(&app);
+    Ok(snapshot)
 }
 
 #[tauri::command]
@@ -1181,6 +1196,10 @@ fn begin_exit(exiting: &AtomicBool) -> bool {
     !exiting.swap(true, Ordering::AcqRel)
 }
 
+fn release_failed_exit(exiting: &AtomicBool) {
+    exiting.store(false, Ordering::Release);
+}
+
 fn stop_shell_runtime_blocking(app: &AppHandle, timeout: Duration) -> bool {
     let Some(state) = app.try_state::<Mutex<ShellState>>() else {
         return true;
@@ -1253,6 +1272,9 @@ fn request_app_exit(app: &AppHandle) {
                 .unwrap_or(false);
         if !cleaned {
             eprintln!("SoniMesh exit cleanup reached its bounded timeout.");
+            release_failed_exit(&app.state::<LifecycleState>().exiting);
+            mark_tray_action_failed(&app);
+            return;
         }
         app.exit(0);
     });
@@ -1413,14 +1435,7 @@ fn observed_tray_presentation(app: &AppHandle) -> Option<TrayPresentation> {
         Some(PlaybackState::Open) => (TrayStatus::Connected, TraySource::Bluetooth, None),
         Some(PlaybackState::Waiting) => (TrayStatus::Waiting, TraySource::Bluetooth, None),
         Some(PlaybackState::Idle) | None => match lab {
-            Some(lab) if lab.session_active => {
-                (TrayStatus::Connected, TraySource::LocalNetwork, lab.muted)
-            }
-            Some(lab) if lab.running => (TrayStatus::Waiting, TraySource::LocalNetwork, None),
-            Some(lab) if lab_status_is_error(&lab.status) => {
-                (TrayStatus::Error, TraySource::None, None)
-            }
-            Some(_) => (TrayStatus::Stopped, TraySource::None, None),
+            Some(lab) => local_network_tray_state(&lab),
             None => return None,
         },
     };
@@ -1445,6 +1460,18 @@ fn lab_status_is_error(status: &str) -> bool {
     ["error", "failed", "could not", "exited", "unavailable"]
         .iter()
         .any(|needle| status.contains(needle))
+}
+
+fn local_network_tray_state(lab: &LabSnapshot) -> (TrayStatus, TraySource, Option<bool>) {
+    if lab_status_is_error(&lab.status) {
+        (TrayStatus::Error, TraySource::None, None)
+    } else if lab.session_active {
+        (TrayStatus::Connected, TraySource::LocalNetwork, lab.muted)
+    } else if lab.running {
+        (TrayStatus::Waiting, TraySource::LocalNetwork, None)
+    } else {
+        (TrayStatus::Stopped, TraySource::None, None)
+    }
 }
 
 fn refresh_tray(app: &AppHandle) {
@@ -1492,11 +1519,27 @@ fn apply_tray_presentation(
 }
 
 fn mark_tray_action_failed(app: &AppHandle) {
-    let tray_state = app.state::<TrayState>();
+    let Some(tray_state) = app.try_state::<TrayState>() else {
+        return;
+    };
     let Ok(mut until) = tray_state.action_error_until.lock() else {
         return;
     };
     *until = Some(Instant::now() + Duration::from_secs(8));
+    drop(until);
+    refresh_tray(app);
+}
+
+fn clear_tray_action_error(app: &AppHandle) {
+    let Some(tray_state) = app.try_state::<TrayState>() else {
+        return;
+    };
+    let Ok(mut until) = tray_state.action_error_until.lock() else {
+        return;
+    };
+    if until.take().is_none() {
+        return;
+    }
     drop(until);
     refresh_tray(app);
 }
@@ -1556,7 +1599,7 @@ fn stop_tray_reception(app: &AppHandle) {
         if failed {
             mark_tray_action_failed(&app);
         } else {
-            refresh_tray(&app);
+            clear_tray_action_error(&app);
         }
     });
 }
@@ -1720,9 +1763,10 @@ fn main() {
 mod tests {
     use super::{
         DesktopCapabilities, DesktopPreferences, DesktopSnapshot, OutputDevice, OutputInventory,
-        OutputTestTone, autostart_command, begin_exit, close_request_hides_window,
-        is_autostart_args, load_desktop_preferences, load_selected_output,
-        persist_output_preference, refresh_output_selection, resolve_output_selection,
+        OutputTestTone, TraySource, TrayStatus, autostart_command, begin_exit,
+        close_request_hides_window, is_autostart_args, load_desktop_preferences,
+        load_selected_output, local_network_tray_state, persist_output_preference,
+        refresh_output_selection, release_failed_exit, resolve_output_selection,
         save_desktop_preferences, save_selected_output, select_available_output,
         startup_should_hide, startup_should_repair_autostart, usable_lab_addresses,
         validate_lab_output_id,
@@ -1785,6 +1829,20 @@ mod tests {
 
         assert!(begin_exit(&exiting));
         assert!(!begin_exit(&exiting));
+        release_failed_exit(&exiting);
+        assert!(begin_exit(&exiting));
+    }
+
+    #[test]
+    fn tray_status_reports_a_listener_error_before_waiting() {
+        let mut lab = LabSnapshot::default();
+        lab.running = true;
+        lab.status = "Listener exited.".into();
+
+        assert_eq!(
+            local_network_tray_state(&lab),
+            (TrayStatus::Error, TraySource::None, None)
+        );
     }
 
     #[test]
