@@ -63,7 +63,7 @@ the previous APK first (which removes its saved app settings).
 
 To receive media by Bluetooth, choose Bluetooth in the Windows app, then pair
 the phone using Windows Bluetooth settings. Refresh Bluetooth sources, select
-the phone, and choose Connect or wait for phone. If waiting, connect to this PC
+the phone, and choose Connect phone. If waiting, connect to this PC
 from the phone's Bluetooth settings and retry in SoniMesh if needed. Play media
 on the phone and use Windows to adjust playback. This mode needs no Android APK.
 

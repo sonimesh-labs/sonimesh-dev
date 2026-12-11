@@ -398,25 +398,6 @@ input[type="range"] { width: 100%; min-width: 0; height: 26px; margin: 0; accent
   background: var(--accent-soft);
 }
 .bluetooth-copy { min-width: 0; }
-.bluetooth-state {
-  min-height: 32px;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  justify-self: start;
-  padding: 0 9px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  color: var(--muted);
-  background: var(--surface-soft);
-  font-size: 11.5px;
-  line-height: 1.4;
-}
-.bluetooth-state-dot { width: 7px; height: 7px; flex: 0 0 auto; border-radius: 50%; background: var(--muted-quiet); }
-.bluetooth-state-waiting { color: var(--attention); border-color: color-mix(in srgb, var(--attention) 24%, var(--line)); background: var(--attention-soft); }
-.bluetooth-state-waiting .bluetooth-state-dot { background: var(--attention); }
-.bluetooth-state-open { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 25%, var(--line)); background: var(--accent-soft); }
-.bluetooth-state-open .bluetooth-state-dot { background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
 .bluetooth-loading { display: flex; align-items: center; min-height: 40px; color: var(--muted); font-size: 12px; }
 .bluetooth-source-form { display: grid; gap: 8px; }
 .bluetooth-source-form > label { color: var(--ink-soft); font-size: 11.5px; font-weight: 650; }

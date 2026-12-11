@@ -48,7 +48,7 @@ they do not establish that sound is audible from the selected output.
 2. Pair the phone in Windows **Bluetooth & devices**. The phone uses its built-in
    Bluetooth media playback and does not need the Android APK or a connection code.
 3. Return to SoniMesh and choose **Refresh Bluetooth sources**. Select the phone
-   and choose **Connect or wait for phone**.
+   and choose **Connect phone**.
 4. If the app is waiting, connect to the PC from the phone's Bluetooth settings.
    Choose **Retry Bluetooth connection** if it stays in the waiting state.
    Play media on the phone and use Windows to select the playback device and adjust the volume.

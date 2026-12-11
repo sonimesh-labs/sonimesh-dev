@@ -141,6 +141,8 @@ describe('receiver app', () => {
     expect(bridge.labStop).toHaveBeenCalledOnce()
     expect(bridge.bluetooth.sources).toHaveBeenCalledOnce()
     expect(wrapper.find('.connection-qr').exists()).toBe(false)
+    expect(wrapper.find('.bluetooth-state').exists()).toBe(false)
+    expect(wrapper.get('form.bluetooth-source-form button').text()).toBe('Connect phone')
     expect(button('Bluetooth').attributes('aria-pressed')).toBe('true')
     expect(button('Local network').attributes('aria-pressed')).toBe('false')
     expect(wrapper.get('.toolbar-status').text()).toBe('Not connected')

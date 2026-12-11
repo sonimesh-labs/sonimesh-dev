@@ -20,13 +20,6 @@ const status = computed(() => {
   if (sources.value?.names.length === 0) return 'No paired Bluetooth sources found. Pair your phone in Windows, then refresh.'
   return ''
 })
-const phaseLabel = computed(() => {
-  if (busy.value && !sources.value && phase.value === 'idle') return t('Getting ready…')
-  if (phase.value === 'waiting') return t('Waiting for phone')
-  if (phase.value === 'open') return t('Connected Android phone')
-  if (statusError.value) return t('Something needs attention')
-  return sources.value?.names.length === 0 ? t('No paired Bluetooth sources found. Pair your phone in Windows, then refresh.') : t('Select a source')
-})
 let timer: ReturnType<typeof setTimeout> | undefined
 let revision = 0
 let disposed = false
@@ -151,11 +144,6 @@ defineExpose({ disconnectToLocal: () => disconnect(true) })
       </div>
     </header>
 
-    <div class="bluetooth-state" :class="`bluetooth-state-${phase}`" role="status" aria-live="polite">
-      <span class="bluetooth-state-dot" aria-hidden="true"></span>
-      <span>{{ phaseLabel }}</span>
-    </div>
-
     <div v-if="busy && !sources && phase === 'idle' && !error" class="bluetooth-loading">
       <span class="progress-ring small" aria-hidden="true"></span>{{ t('Getting ready…') }}
     </div>
@@ -168,7 +156,7 @@ defineExpose({ disconnectToLocal: () => disconnect(true) })
           <option v-for="(name, index) in sources.names" :key="sources.ids[index] || index" :value="String(index)">{{ name }}</option>
         </select>
         <button type="submit" class="button primary bluetooth-primary" :disabled="busy || selected === ''">
-          <span v-if="busy" class="progress-ring small" aria-hidden="true"></span>{{ t(busy ? 'Working...' : 'Connect or wait for phone') }}
+          <span v-if="busy" class="progress-ring small" aria-hidden="true"></span>{{ t(busy ? 'Working...' : 'Connect phone') }}
         </button>
       </form>
     </template>
