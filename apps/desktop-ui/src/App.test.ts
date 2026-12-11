@@ -80,6 +80,28 @@ describe('receiver app', () => {
     expect(bridge.openSoundSettings).toHaveBeenCalledOnce()
   })
 
+  it('keeps the connect action label stable while focus refreshes output devices', async () => {
+    snapshot.lab = waiting
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+    await wrapper.get('.disconnect').trigger('click')
+    await flushPromises()
+
+    let finishRefresh!: (value: DesktopSnapshot) => void
+    bridge.refreshOutputDevices.mockImplementationOnce(() => new Promise<DesktopSnapshot>(resolve => { finishRefresh = resolve }))
+    window.dispatchEvent(new Event('focus'))
+    await new Promise(resolve => setTimeout(resolve, 10))
+    await flushPromises()
+
+    const connect = wrapper.findAll('button').find(item => item.text() === 'Connect phone')!
+    expect(connect.attributes('disabled')).toBeUndefined()
+    expect(connect.text()).toBe('Connect phone')
+
+    finishRefresh(snapshot)
+    await flushPromises()
+    expect(connect.text()).toBe('Connect phone')
+  })
+
   it('stops a pending local-network invitation before enabling Bluetooth and releases Bluetooth before returning', async () => {
     snapshot.lab = waiting
     const wrapper = mount(App, { attachTo: document.body })

@@ -26,10 +26,10 @@ export function useDesktopState() {
   let snapshotRevision = 0
 
   function scheduleOutputRefresh() {
-    if (!mounted || !outputRefreshPending || busy.value || outputRefreshTimer !== undefined) return
+    if (!mounted || !outputRefreshPending || busy.value || refreshingDevices.value || outputRefreshTimer !== undefined) return
     outputRefreshTimer = setTimeout(() => {
       outputRefreshTimer = undefined
-      if (mounted && outputRefreshPending && !busy.value) void refreshOutputDevices()
+      if (mounted && outputRefreshPending && !busy.value && !refreshingDevices.value) void refreshOutputDevicesInBackground()
     }, 0)
   }
 
@@ -99,25 +99,52 @@ export function useDesktopState() {
     )
   }
   async function refreshOutputDevices() {
-    if (busy.value) return
+    await refreshOutputDevicesInternal(false)
+  }
+
+  async function refreshOutputDevicesInBackground() {
+    await refreshOutputDevicesInternal(true)
+  }
+
+  async function refreshOutputDevicesInternal(background: boolean) {
+    if (busy.value || refreshingDevices.value) return
 
     outputRefreshPending = false
     const previousSelectedOutputId = snapshot.value?.selectedOutputId ?? null
     refreshingDevices.value = true
     try {
-      await run(async () => {
-        const nextSnapshot = await desktopBridge.refreshOutputDevices()
-        outputInventoryError.value = null
-        if (nextSnapshot.selectedOutputId !== previousSelectedOutputId) {
+      if (background) {
+        const requestRevision = ++snapshotRevision
+        try {
+          const nextSnapshot = await desktopBridge.refreshOutputDevices()
+          if (requestRevision !== snapshotRevision) return
+          snapshotRevision += 1
+          snapshot.value = nextSnapshot
+          outputInventoryError.value = null
+          if (nextSnapshot.selectedOutputId !== previousSelectedOutputId) {
+            outputTestStatus.value = null
+          }
+        } catch {
+          if (requestRevision !== snapshotRevision) return
           outputTestStatus.value = null
+          outputInventoryError.value = 'Could not refresh output devices. Check the audio service and try again.'
         }
-        return nextSnapshot
-      }, 'Could not refresh output devices. Check the audio service and try again.', (message) => {
-        outputTestStatus.value = null
-        outputInventoryError.value = message
-      }, false)
+      } else {
+        await run(async () => {
+          const nextSnapshot = await desktopBridge.refreshOutputDevices()
+          outputInventoryError.value = null
+          if (nextSnapshot.selectedOutputId !== previousSelectedOutputId) {
+            outputTestStatus.value = null
+          }
+          return nextSnapshot
+        }, 'Could not refresh output devices. Check the audio service and try again.', (message) => {
+          outputTestStatus.value = null
+          outputInventoryError.value = message
+        }, false)
+      }
     } finally {
       refreshingDevices.value = false
+      scheduleOutputRefresh()
     }
   }
   const testOutput = () => {

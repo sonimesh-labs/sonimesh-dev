@@ -161,6 +161,26 @@ describe('useDesktopState', () => {
     expect(desktopBridgeMock.refreshOutputDevices).toHaveBeenCalledTimes(1)
   })
 
+  it('refreshes output devices on focus without entering the command-busy state', async () => {
+    const initial = { ...receiverSnapshot('idle'), previewAdapter: false, selectedOutputId: 'old' }
+    const updated = { ...initial, selectedOutputId: 'new' }
+    const pending = deferred<DesktopSnapshot>()
+    desktopBridgeMock.snapshot.mockResolvedValue(initial)
+    desktopBridgeMock.refreshOutputDevices.mockReturnValueOnce(pending.promise)
+    const wrapper = mount(StateHarness)
+    await flushPromises()
+
+    window.dispatchEvent(new Event('focus'))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(desktopBridgeMock.refreshOutputDevices).toHaveBeenCalledOnce()
+    expect(wrapper.vm.busy).toBe(false)
+
+    pending.resolve(updated)
+    await flushPromises()
+    expect(wrapper.vm.snapshot?.selectedOutputId).toBe('new')
+    expect(wrapper.vm.busy).toBe(false)
+  })
+
   it('defers focus refresh until an ongoing command finishes', async () => {
     const initial = { ...receiverSnapshot('idle'), previewAdapter: false }
     desktopBridgeMock.snapshot.mockResolvedValue(initial)

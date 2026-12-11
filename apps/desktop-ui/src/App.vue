@@ -578,7 +578,7 @@ async function copyInvitation() {
                   <button type="button" class="text-button" :disabled="working || labHostsBusy" @click="refreshLabHosts">{{ t('Find addresses') }}</button>
                   <button type="button" class="text-button" :disabled="working" @click="dismissNetwork">{{ t('Cancel') }}</button>
                 </div>
-                <button type="submit" class="button primary" :disabled="working || labHostsBusy || !hostValid || !snapshot.outputDevices.length">{{ t(working ? 'Preparing connection…' : 'Create connection code') }}</button>
+                <button type="submit" class="button primary" :disabled="working || labHostsBusy || !hostValid || !snapshot.outputDevices.length">{{ t(preparing ? 'Preparing connection…' : 'Create connection code') }}</button>
                 <p v-if="!snapshot.outputDevices.length" class="small-copy">{{ t('Connect headphones or speakers, then refresh outputs below.') }}</p>
               </form>
               <div v-else-if="lab.running && !lab.sessionActive && (payload || preview)" class="connect-content">
@@ -602,7 +602,7 @@ async function copyInvitation() {
                 <p class="small-copy">{{ t("Control sharing from the SoniMesh app on your phone.") }}</p>
               </div>
               <div v-else-if="!lab.running" class="connect-content">
-                <button class="button primary connect-button" :disabled="working || labHostsBusy || !snapshot.outputDevices.length" @click="prepare()">{{ t(working ? 'Preparing connection…' : 'Connect phone') }}</button>
+                <button class="button primary connect-button" :disabled="working || labHostsBusy || !snapshot.outputDevices.length" @click="prepare()">{{ t(preparing ? 'Preparing connection…' : 'Connect phone') }}</button>
                 <p v-if="!snapshot.outputDevices.length" class="small-copy">{{ t("Connect headphones or speakers, then refresh outputs below.") }}</p>
               </div>
               <div v-else class="connection-progress" role="status"><span class="progress-ring" aria-hidden="true"></span><span class="sr-only">{{ t(state.title) }}</span></div>
