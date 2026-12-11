@@ -294,11 +294,11 @@ fn desktop_snapshot(state: tauri::State<'_, Mutex<ShellState>>) -> Result<Deskto
 fn desktop_open_sound_settings() -> Result<(), String> {
     #[cfg(windows)]
     {
-        return std::process::Command::new("explorer.exe")
+        std::process::Command::new("explorer.exe")
             .arg("ms-settings:sound")
             .spawn()
             .map(|_| ())
-            .map_err(|error| error.to_string());
+            .map_err(|error| error.to_string())
     }
     #[cfg(not(windows))]
     {
