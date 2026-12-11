@@ -14,6 +14,24 @@ $installerFile = (Get-Item -LiteralPath $Installer).FullName
 $destination = Join-Path $env:RUNNER_TEMP ('SoniMesh install test ' + [guid]::NewGuid().ToString())
 $shellName = 'sonimesh-desktop-shell.exe'
 $listenerName = 'paired-audio-lab.exe'
+$runKeyPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$startupApprovedRunKeyPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
+$startupValueName = 'SoniMesh'
+$startupEntries = @(
+    [pscustomobject]@{
+        Path = $runKeyPath
+        Name = $startupValueName
+        Kind = [Microsoft.Win32.RegistryValueKind]::String
+        Value = ('"{0}" --autostart' -f (Join-Path $destination $shellName))
+    },
+    [pscustomobject]@{
+        Path = $startupApprovedRunKeyPath
+        Name = $startupValueName
+        Kind = [Microsoft.Win32.RegistryValueKind]::Binary
+        Value = [byte[]](2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    }
+)
+$startupSnapshots = @()
 
 function Invoke-Installer {
     param([string] $Executable, [string[]] $Arguments)
@@ -75,6 +93,68 @@ function Wait-ForUninstallFiles {
     }
 }
 
+function Read-StartupValueSnapshot {
+    param([string] $Path, [string] $Name)
+    $key = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue
+    if ($null -eq $key) {
+        return [pscustomobject]@{ ValueExisted = $false; Kind = $null; Value = $null }
+    }
+    try {
+        if (@($key.GetValueNames()) -notcontains $Name) {
+            return [pscustomobject]@{ ValueExisted = $false; Kind = $null; Value = $null }
+        }
+        return [pscustomobject]@{
+            ValueExisted = $true
+            Kind = $key.GetValueKind($Name)
+            Value = $key.GetValue(
+                $Name,
+                $null,
+                [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames
+            )
+        }
+    } finally {
+        $key.Dispose()
+    }
+}
+
+function Set-StartupEntries {
+    param([object[]] $Entries)
+    foreach ($entry in $Entries) {
+        New-Item -Path $entry.Path -Force | Out-Null
+        New-ItemProperty -LiteralPath $entry.Path -Name $entry.Name -Value $entry.Value `
+            -PropertyType $entry.Kind -Force | Out-Null
+    }
+}
+
+function Assert-StartupEntriesRemoved {
+    param([object[]] $Entries)
+    foreach ($entry in $Entries) {
+        $key = Get-Item -LiteralPath $entry.Path -ErrorAction SilentlyContinue
+        if ($null -eq $key) { continue }
+        try {
+            if (@($key.GetValueNames()) -contains $entry.Name) {
+                throw "Uninstall left startup registry value: $($entry.Path)\$($entry.Name)"
+            }
+        } finally {
+            $key.Dispose()
+        }
+    }
+}
+
+function Restore-StartupEntries {
+    param([object[]] $Snapshots)
+    foreach ($snapshot in $Snapshots) {
+        if ($snapshot.Previous.ValueExisted) {
+            New-Item -Path $snapshot.Entry.Path -Force | Out-Null
+            New-ItemProperty -LiteralPath $snapshot.Entry.Path -Name $snapshot.Entry.Name `
+                -Value $snapshot.Previous.Value -PropertyType $snapshot.Previous.Kind -Force | Out-Null
+        } else {
+            Remove-ItemProperty -LiteralPath $snapshot.Entry.Path -Name $snapshot.Entry.Name `
+                -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 try {
     Invoke-Installer $installerFile @('/S', "/D=$destination")
     Test-InstalledFiles
@@ -87,12 +167,24 @@ try {
     }
     $installedPaths = @($shellName, $listenerName) | ForEach-Object { Join-Path $destination $_ }
     Wait-ForFileRelease $installedPaths
+    foreach ($entry in $startupEntries) {
+        $startupSnapshots += [pscustomobject]@{
+            Entry = $entry
+            Previous = Read-StartupValueSnapshot $entry.Path $entry.Name
+        }
+    }
+    Set-StartupEntries $startupEntries
     $uninstaller = Join-Path $destination 'uninstall.exe'
     Invoke-Installer $uninstaller @('/S', "_?=$destination")
     Wait-ForUninstallFiles $installedPaths
-    Write-Host 'NSIS install, reinstall, listener launch and uninstall: ok'
+    Assert-StartupEntriesRemoved $startupEntries
+    Write-Host 'NSIS install, reinstall, listener launch, startup cleanup and uninstall: ok'
 } finally {
-    if (Test-Path -LiteralPath $destination) { Remove-Item -LiteralPath $destination -Recurse -Force }
+    try {
+        Restore-StartupEntries $startupSnapshots
+    } finally {
+        if (Test-Path -LiteralPath $destination) { Remove-Item -LiteralPath $destination -Recurse -Force }
+    }
 }
 
 # The invalid-argument probe deliberately exits nonzero; do not leak it to CI.
