@@ -21,7 +21,7 @@ FOUNDATION_DEPENDENCIES: dict[str, frozenset[str]] = {
     "sonimesh-protocol": frozenset(),
     "sonimesh-network": frozenset({"sonimesh-protocol"}),
     "sonimesh-audio": frozenset({"sonimesh-diagnostics"}),
-    "sonimesh-platform": frozenset(),
+    "sonimesh-platform": frozenset({"sonimesh-windows-audio"}),
     "sonimesh-diagnostics": frozenset(),
     "sonimesh-app": frozenset(
         {
@@ -216,6 +216,22 @@ class WorkspaceBoundaryTests(unittest.TestCase):
             [
                 "sonimesh-network has forbidden platform or UI dependencies: jni, tauri",
             ],
+        )
+
+    def test_platform_only_accepts_windows_audio_implementation_edge(self) -> None:
+        violations = validate_metadata(
+            self.metadata_with(
+                {
+                    "sonimesh-platform": {
+                        "sonimesh-windows-audio",
+                        "sonimesh-protocol",
+                    }
+                }
+            )
+        )
+        self.assertEqual(
+            violations,
+            ["sonimesh-platform has forbidden internal dependencies: sonimesh-protocol"],
         )
 
     def test_reports_zero_dependency_violation(self) -> None:
