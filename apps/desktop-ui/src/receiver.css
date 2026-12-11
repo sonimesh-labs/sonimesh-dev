@@ -55,17 +55,7 @@ button, a, select, input, textarea { transition: background-color 140ms ease, bo
   user-select: none;
 }
 
-.receiver-brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
-.brand-symbol {
-  width: 30px;
-  height: 30px;
-  flex: 0 0 auto;
-  display: grid;
-  place-items: center;
-  border-radius: 8px;
-  color: #f2fffb;
-  background: var(--accent);
-}
+.receiver-brand { display: flex; align-items: center; min-width: 0; }
 .brand-copy { min-width: 0; display: grid; gap: 1px; }
 .brand-copy strong { font-size: 13.5px; font-weight: 650; letter-spacing: -0.01em; }
 .toolbar-status {

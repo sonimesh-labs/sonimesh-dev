@@ -420,7 +420,7 @@ class CaptureService : Service() {
 
     private fun startForegroundServiceNotification() {
         val builder = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(getString(R.string.capture_notification_title))
             .setContentText(getString(R.string.capture_notification_checking))
             .setSubText(getString(R.string.capture_notification_duration, 0))

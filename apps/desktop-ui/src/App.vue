@@ -479,7 +479,6 @@ async function copyInvitation() {
   <main class="receiver-shell">
     <header class="app-toolbar" data-tauri-drag-region>
       <div class="receiver-brand" data-tauri-drag-region>
-        <span class="brand-symbol"><DeviceIcon name="headphones" :size="19" /></span>
         <div class="brand-copy">
           <strong>SoniMesh</strong>
           <span class="toolbar-status" :class="`tone-${toolbarTone}`" aria-live="polite"><i aria-hidden="true"></i>{{ statusLabel }}</span>
