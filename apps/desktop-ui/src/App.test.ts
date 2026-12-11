@@ -7,7 +7,7 @@ const bridge = vi.hoisted(() => ({
   snapshot: vi.fn(), labHosts: vi.fn(), labStart: vi.fn(), labStop: vi.fn(),
   labControl: vi.fn(), labSwitchOutput: vi.fn(), selectOutput: vi.fn(),
   refreshOutputDevices: vi.fn(), openSoundSettings: vi.fn(), testOutput: vi.fn(),
-  startWindowDrag: vi.fn(), minimizeWindow: vi.fn(), closeWindow: vi.fn(),
+  startWindowDrag: vi.fn(), hideWindow: vi.fn(),
   bluetooth: { openSettings: vi.fn(), sources: vi.fn(), connect: vi.fn(), status: vi.fn(), retry: vi.fn(), disconnect: vi.fn() },
 }))
 vi.mock('./bridge', async importOriginal => ({
@@ -36,8 +36,7 @@ beforeEach(async () => {
   bridge.labStop.mockResolvedValue(stopped)
   bridge.openSoundSettings.mockResolvedValue(undefined)
   bridge.startWindowDrag.mockResolvedValue(undefined)
-  bridge.minimizeWindow.mockResolvedValue(undefined)
-  bridge.closeWindow.mockResolvedValue(undefined)
+  bridge.hideWindow.mockResolvedValue(undefined)
   bridge.bluetooth.sources.mockResolvedValue({ generation: 4, names: ['Test phone'], ids: ['test-id'] })
   bridge.bluetooth.status.mockResolvedValue('idle')
   bridge.bluetooth.connect.mockResolvedValue('waiting')
@@ -90,8 +89,7 @@ describe('receiver app', () => {
     await controls[0]!.trigger('click')
     await controls[1]!.trigger('click')
     expect(bridge.startWindowDrag).toHaveBeenCalledOnce()
-    expect(bridge.minimizeWindow).toHaveBeenCalledOnce()
-    expect(bridge.closeWindow).toHaveBeenCalledOnce()
+    expect(bridge.hideWindow).toHaveBeenCalledTimes(2)
   })
 
   it('opens Windows sound settings for Bluetooth output', async () => {

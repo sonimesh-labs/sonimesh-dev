@@ -15,6 +15,14 @@ use sonimesh_paired_lab_control::{Lab, LabSnapshot};
 use sonimesh_platform::{
     AudioOutput, CpalDeviceProbe, CpalOutput, MAX_CALLBACK_FRAMES, OutputDeviceId, RenderSource,
 };
+use tauri::{
+    AppHandle, Emitter, Manager,
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+};
+
+const MAIN_WINDOW_LABEL: &str = "main";
+const TRAY_ID: &str = "sonimesh-tray";
 
 struct ShellState {
     output: CpalOutput,
@@ -24,6 +32,56 @@ struct ShellState {
     selected_output_id: Option<String>,
     selection_path: PathBuf,
     test_tone_running: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+struct LifecycleState {
+    exiting: AtomicBool,
+    cleanup_started: AtomicBool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TrayStatus {
+    Waiting,
+}
+
+#[derive(Clone)]
+struct TrayLabels {
+    waiting: String,
+    open: String,
+    settings: String,
+    exit: String,
+}
+
+impl Default for TrayLabels {
+    fn default() -> Self {
+        Self {
+            waiting: "Waiting for phone".into(),
+            open: "Open SoniMesh".into(),
+            settings: "Settings…".into(),
+            exit: "Exit SoniMesh".into(),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct TrayPresentation {
+    labels: TrayLabels,
+    status: TrayStatus,
+}
+
+impl Default for TrayPresentation {
+    fn default() -> Self {
+        Self {
+            labels: TrayLabels::default(),
+            status: TrayStatus::Waiting,
+        }
+    }
+}
+
+#[derive(Default)]
+struct TrayState {
+    presentation: Mutex<TrayPresentation>,
 }
 
 #[derive(Default)]
@@ -693,21 +751,170 @@ fn desktop_window_start_drag(window: tauri::WebviewWindow) -> Result<(), String>
 }
 
 #[tauri::command]
-fn desktop_window_minimize(window: tauri::WebviewWindow) -> Result<(), String> {
-    window.minimize().map_err(|error| error.to_string())
+fn desktop_window_hide(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.hide().map_err(|error| error.to_string())
 }
 
-#[tauri::command]
-fn desktop_window_close(window: tauri::WebviewWindow) -> Result<(), String> {
-    window.close().map_err(|error| error.to_string())
+fn show_main_window(app: &AppHandle) -> Result<(), String> {
+    let window = app
+        .get_webview_window(MAIN_WINDOW_LABEL)
+        .ok_or_else(|| "The main window is unavailable.".to_owned())?;
+    window.show().map_err(|error| error.to_string())?;
+    window.unminimize().map_err(|error| error.to_string())?;
+    window.set_focus().map_err(|error| error.to_string())
+}
+
+fn hide_main_window(app: &AppHandle) -> Result<(), String> {
+    app.get_webview_window(MAIN_WINDOW_LABEL)
+        .ok_or_else(|| "The main window is unavailable.".to_owned())?
+        .hide()
+        .map_err(|error| error.to_string())
+}
+
+fn is_autostart_args(args: &[String]) -> bool {
+    args.iter().any(|argument| argument == "--autostart")
+}
+
+fn startup_should_hide(autostart: bool, hide_on_autostart: bool) -> bool {
+    autostart && hide_on_autostart
+}
+
+fn close_request_hides_window(exiting: bool) -> bool {
+    !exiting
+}
+
+fn begin_cleanup(cleanup_started: &AtomicBool) -> bool {
+    !cleanup_started.swap(true, Ordering::AcqRel)
+}
+
+fn cleanup_runtime(app: &AppHandle) {
+    let lifecycle = app.state::<LifecycleState>();
+    if !begin_cleanup(&lifecycle.cleanup_started) {
+        return;
+    }
+
+    app.state::<BluetoothReceiver>().shutdown();
+    if let Some(state) = app.try_state::<Mutex<ShellState>>() {
+        if let Ok(mut state) = state.lock() {
+            state.lab.stop();
+            state.output.stop();
+        }
+    }
+}
+
+fn request_app_exit(app: &AppHandle) {
+    app.state::<LifecycleState>()
+        .exiting
+        .store(true, Ordering::Release);
+    cleanup_runtime(app);
+    app.exit(0);
+}
+
+fn tray_status_text(presentation: &TrayPresentation) -> &str {
+    match presentation.status {
+        TrayStatus::Waiting => &presentation.labels.waiting,
+    }
+}
+
+fn build_tray_menu(
+    app: &AppHandle,
+    presentation: &TrayPresentation,
+) -> tauri::Result<Menu<tauri::Wry>> {
+    let status = MenuItem::with_id(
+        app,
+        "tray_status",
+        format!("SoniMesh · {}", tray_status_text(presentation)),
+        false,
+        None::<&str>,
+    )?;
+    let open = MenuItem::with_id(
+        app,
+        "tray_open",
+        &presentation.labels.open,
+        true,
+        None::<&str>,
+    )?;
+    let settings = MenuItem::with_id(
+        app,
+        "tray_settings",
+        &presentation.labels.settings,
+        true,
+        None::<&str>,
+    )?;
+    let exit = MenuItem::with_id(
+        app,
+        "tray_exit",
+        &presentation.labels.exit,
+        true,
+        None::<&str>,
+    )?;
+    let first_separator = PredefinedMenuItem::separator(app)?;
+    let last_separator = PredefinedMenuItem::separator(app)?;
+    let items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![
+        &status,
+        &first_separator,
+        &open,
+        &settings,
+        &last_separator,
+        &exit,
+    ];
+    Menu::with_items(app, &items)
+}
+
+fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
+    let presentation = app
+        .state::<TrayState>()
+        .presentation
+        .lock()
+        .map_err(|_| tauri::Error::Io(std::io::Error::other("tray state is unavailable")))?
+        .clone();
+    let menu = build_tray_menu(app, &presentation)?;
+    let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/icon.ico"))?;
+    TrayIconBuilder::with_id(TRAY_ID)
+        .icon(icon)
+        .tooltip(format!("SoniMesh — {}", tray_status_text(&presentation)))
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .build(app)?;
+    Ok(())
 }
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !is_autostart_args(&args) {
+                let _ = show_main_window(app);
+            }
+        }))
+        .manage(LifecycleState::default())
+        .manage(TrayState::default())
         .manage(BluetoothReceiver::default())
+        .on_menu_event(|app, event| {
+            if event.id() == "tray_open" {
+                let _ = show_main_window(app);
+            } else if event.id() == "tray_settings" {
+                if show_main_window(app).is_ok() {
+                    let _ = app.emit("desktop-open-settings", ());
+                }
+            } else if event.id() == "tray_exit" {
+                request_app_exit(app);
+            }
+        })
+        .on_tray_icon_event(|app, event| match event {
+            TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            }
+            | TrayIconEvent::DoubleClick {
+                button: MouseButton::Left,
+                ..
+            } => {
+                let _ = show_main_window(app);
+            }
+            _ => {}
+        })
         .setup(|app| {
-            use tauri::Manager;
-
             let selection_path = app.path().app_config_dir()?.join("output-selection.json");
             let preferred_output_id = load_selected_output(&selection_path);
             app.manage(Mutex::new(ShellState {
@@ -719,12 +926,18 @@ fn main() {
                 selection_path,
                 test_tone_running: Arc::new(AtomicBool::new(false)),
             }));
+            setup_tray(app.handle())?;
+            if !startup_should_hide(
+                std::env::args().any(|argument| argument == "--autostart"),
+                true,
+            ) {
+                show_main_window(app.handle())?;
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             desktop_window_start_drag,
-            desktop_window_minimize,
-            desktop_window_close,
+            desktop_window_hide,
             desktop_snapshot,
             desktop_open_sound_settings,
             desktop_select_output,
@@ -744,27 +957,25 @@ fn main() {
         ])
         .build(tauri::generate_context!())
         .expect("failed to build SoniMesh desktop shell")
-        .run(|app, event| {
-            let closing = match event {
-                tauri::RunEvent::WindowEvent {
-                    label,
-                    event: tauri::WindowEvent::CloseRequested { .. },
-                    ..
-                } => label == "main",
-                tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => true,
-                _ => false,
-            };
-            if closing {
-                use tauri::Manager;
-
-                app.state::<BluetoothReceiver>().shutdown();
-                // Stop before WebView teardown; managed state is not dropped on exit.
-                if let Some(state) = app.try_state::<Mutex<ShellState>>() {
-                    if let Ok(mut state) = state.lock() {
-                        state.lab.stop();
-                    }
+        .run(|app, event| match event {
+            tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::CloseRequested { api, .. },
+                ..
+            } if label == MAIN_WINDOW_LABEL => {
+                if close_request_hides_window(
+                    app.state::<LifecycleState>()
+                        .exiting
+                        .load(Ordering::Acquire),
+                ) {
+                    api.prevent_close();
+                    let _ = hide_main_window(app);
                 }
             }
+            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => {
+                cleanup_runtime(app);
+            }
+            _ => {}
         });
 }
 
@@ -772,9 +983,10 @@ fn main() {
 mod tests {
     use super::{
         DesktopCapabilities, DesktopSnapshot, OutputDevice, OutputInventory, OutputTestTone,
-        load_selected_output, persist_output_preference, refresh_output_selection,
-        resolve_output_selection, save_selected_output, select_available_output,
-        usable_lab_addresses, validate_lab_output_id,
+        begin_cleanup, close_request_hides_window, is_autostart_args, load_selected_output,
+        persist_output_preference, refresh_output_selection, resolve_output_selection,
+        save_selected_output, select_available_output, startup_should_hide, usable_lab_addresses,
+        validate_lab_output_id,
     };
     use sonimesh_paired_lab_control::LabSnapshot;
     use sonimesh_platform::RenderSource;
@@ -782,6 +994,42 @@ mod tests {
         Arc,
         atomic::{AtomicBool, Ordering},
     };
+
+    #[test]
+    fn autostart_arguments_are_exact_and_order_independent() {
+        assert!(is_autostart_args(&[
+            "sonimesh.exe".into(),
+            "--autostart".into()
+        ]));
+        assert!(is_autostart_args(&[
+            "--autostart".into(),
+            "--another-argument".into()
+        ]));
+        assert!(!is_autostart_args(&["sonimesh.exe".into()]));
+        assert!(!is_autostart_args(&["--autostart=false".into()]));
+    }
+
+    #[test]
+    fn startup_hides_only_for_enabled_autostart_and_hidden_preference() {
+        assert!(startup_should_hide(true, true));
+        assert!(!startup_should_hide(true, false));
+        assert!(!startup_should_hide(false, true));
+        assert!(!startup_should_hide(false, false));
+    }
+
+    #[test]
+    fn ordinary_window_close_hides_without_starting_exit_cleanup() {
+        assert!(close_request_hides_window(false));
+        assert!(!close_request_hides_window(true));
+    }
+
+    #[test]
+    fn explicit_exit_cleanup_runs_at_most_once() {
+        let cleanup_started = AtomicBool::new(false);
+
+        assert!(begin_cleanup(&cleanup_started));
+        assert!(!begin_cleanup(&cleanup_started));
+    }
 
     #[test]
     fn output_inventory_is_cached_until_explicitly_refreshed() {

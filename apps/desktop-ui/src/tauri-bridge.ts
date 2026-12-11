@@ -19,12 +19,8 @@ export class TauriDesktopBridge implements DesktopBridge {
     return this.invoke<void>('desktop_window_start_drag')
   }
 
-  minimizeWindow(): Promise<void> {
-    return this.invoke<void>('desktop_window_minimize')
-  }
-
-  closeWindow(): Promise<void> {
-    return this.invoke<void>('desktop_window_close')
+  hideWindow(): Promise<void> {
+    return this.invoke<void>('desktop_window_hide')
   }
 
   readonly bluetooth: BluetoothReceiver = {

@@ -96,8 +96,7 @@ describe('TauriDesktopBridge', () => {
     const bridge = new TauriDesktopBridge(invoke)
 
     await bridge.startWindowDrag()
-    await bridge.minimizeWindow()
-    await bridge.closeWindow()
+    await bridge.hideWindow()
     await bridge.snapshot()
     await bridge.startStream()
     await bridge.selectOutput('speakers')
@@ -120,8 +119,7 @@ describe('TauriDesktopBridge', () => {
 
     expect(calls).toEqual([
       ['desktop_window_start_drag', undefined],
-      ['desktop_window_minimize', undefined],
-      ['desktop_window_close', undefined],
+      ['desktop_window_hide', undefined],
       ['desktop_snapshot', undefined],
       ['desktop_start_stream', undefined],
       ['desktop_select_output', { deviceId: 'speakers' }],

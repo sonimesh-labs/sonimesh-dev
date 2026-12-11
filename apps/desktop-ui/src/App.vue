@@ -64,8 +64,7 @@ let disposed = false
 function hasCustomWindowChrome() {
   if (typeof navigator === 'undefined'
     || typeof desktopBridge.startWindowDrag !== 'function'
-    || typeof desktopBridge.minimizeWindow !== 'function'
-    || typeof desktopBridge.closeWindow !== 'function') return false
+    || typeof desktopBridge.hideWindow !== 'function') return false
   try {
     return /Windows/i.test(navigator.userAgent)
   } catch {
@@ -104,8 +103,8 @@ function notify(kind: ToastKind, message: string, options: { title?: string, dur
   }
 }
 
-async function controlDesktopWindow(action: 'minimize' | 'close') {
-  const invoke = action === 'minimize' ? desktopBridge.minimizeWindow : desktopBridge.closeWindow
+async function hideDesktopWindow() {
+  const invoke = desktopBridge.hideWindow
   if (!invoke || windowActionBusy.value) return
   windowActionBusy.value = true
   try {
@@ -518,10 +517,10 @@ async function copyInvitation() {
         <span>SoniMesh</span>
       </div>
       <div class="window-controls">
-        <button class="window-control" :disabled="windowActionBusy" :aria-label="t('Minimize')" :title="t('Minimize')" @click="controlDesktopWindow('minimize')">
+        <button class="window-control" :disabled="windowActionBusy" :aria-label="t('Minimize')" :title="t('Minimize')" @click="hideDesktopWindow">
           <DeviceIcon name="minimize" :size="14" />
         </button>
-        <button class="window-control close" :disabled="windowActionBusy" :aria-label="t('Close')" :title="t('Close')" @click="controlDesktopWindow('close')">
+        <button class="window-control close" :disabled="windowActionBusy" :aria-label="t('Close')" :title="t('Close')" @click="hideDesktopWindow">
           <DeviceIcon name="close" :size="14" />
         </button>
       </div>
