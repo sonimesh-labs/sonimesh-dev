@@ -62,7 +62,7 @@ button, a, select, input, textarea { transition: background-color 140ms ease, bo
   font-weight: 650;
   letter-spacing: -0.01em;
 }
-.window-brand img { display: block; width: 18px; height: 18px; flex: 0 0 auto; }
+.window-brand img { display: block; width: 16px; height: 16px; flex: 0 0 auto; }
 .window-controls { display: flex; align-self: stretch; }
 .window-control {
   width: 44px;

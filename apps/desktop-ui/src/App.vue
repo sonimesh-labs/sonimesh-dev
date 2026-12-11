@@ -11,7 +11,7 @@ import { validateUnicastIpv4 } from './ipv4'
 import type { LabSnapshot } from './types'
 import type { BluetoothPlaybackState } from './bridge-contract'
 import { desktopBridge } from './bridge'
-import brandMarkUrl from './assets/brand-mark.svg'
+import brandMarkSmallUrl from './assets/brand-mark-small.svg'
 
 type ToastKind = 'info' | 'success' | 'error'
 interface Toast {
@@ -514,7 +514,7 @@ async function copyInvitation() {
   <main class="receiver-shell">
     <header v-if="customWindowChrome" class="window-titlebar" @mousedown="startDesktopWindowDrag">
       <div class="window-brand">
-        <img :src="brandMarkUrl" width="18" height="18" alt="" aria-hidden="true" />
+        <img :src="brandMarkSmallUrl" width="16" height="16" alt="" aria-hidden="true" />
         <span>SoniMesh</span>
       </div>
       <div class="window-controls">
