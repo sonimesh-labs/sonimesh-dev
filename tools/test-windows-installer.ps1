@@ -36,6 +36,45 @@ function Test-InstalledFiles {
     }
 }
 
+function Wait-ForFileRelease {
+    param([string[]] $Paths, [int] $TimeoutSeconds = 30)
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    while ($true) {
+        $locked = @()
+        foreach ($path in $Paths) {
+            try {
+                $stream = [IO.File]::Open(
+                    $path,
+                    [IO.FileMode]::Open,
+                    [IO.FileAccess]::Read,
+                    [IO.FileShare]::None
+                )
+                $stream.Dispose()
+            } catch {
+                $locked += $path
+            }
+        }
+        if ($locked.Count -eq 0) { return }
+        if ([DateTime]::UtcNow -ge $deadline) {
+            throw "Installed files stayed locked before uninstall: $($locked -join ', ')"
+        }
+        Start-Sleep -Milliseconds 250
+    }
+}
+
+function Wait-ForUninstallFiles {
+    param([string[]] $Paths, [int] $TimeoutSeconds = 30)
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    while ($true) {
+        $remaining = @($Paths | Where-Object { Test-Path -LiteralPath $_ })
+        if ($remaining.Count -eq 0) { return }
+        if ([DateTime]::UtcNow -ge $deadline) {
+            throw "Uninstall left files behind: $($remaining -join ', ')"
+        }
+        Start-Sleep -Milliseconds 250
+    }
+}
+
 try {
     Invoke-Installer $installerFile @('/S', "/D=$destination")
     Test-InstalledFiles
@@ -46,11 +85,11 @@ try {
     if ($LASTEXITCODE -eq 0 -or ($output -join "`n") -notmatch 'usage: paired-audio-lab') {
         throw 'Installed listener did not execute correctly.'
     }
+    $installedPaths = @($shellName, $listenerName) | ForEach-Object { Join-Path $destination $_ }
+    Wait-ForFileRelease $installedPaths
     $uninstaller = Join-Path $destination 'uninstall.exe'
     Invoke-Installer $uninstaller @('/S', "_?=$destination")
-    foreach ($name in @($shellName, $listenerName)) {
-        if (Test-Path -LiteralPath (Join-Path $destination $name)) { throw "Uninstall left $name" }
-    }
+    Wait-ForUninstallFiles $installedPaths
     Write-Host 'NSIS install, reinstall, listener launch and uninstall: ok'
 } finally {
     if (Test-Path -LiteralPath $destination) { Remove-Item -LiteralPath $destination -Recurse -Force }
