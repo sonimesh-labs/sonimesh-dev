@@ -339,6 +339,36 @@ mod tests {
     }
 
     #[test]
+    fn failed_unmute_returns_to_recovery_mute() {
+        let start = Instant::now();
+        let mut policy = RecoveryPolicy::new();
+        assert_eq!(policy.step(start, streaming(0.0)), RecoveryAction::None);
+        assert_eq!(
+            policy.step(start + Duration::from_secs(1), streaming(0.0)),
+            RecoveryAction::None
+        );
+        assert_eq!(
+            policy.step(start + Duration::from_secs(2), streaming(0.0)),
+            RecoveryAction::Mute
+        );
+
+        let unmute_failed_at = start + Duration::from_secs(3);
+        policy.note_unmute_failed(unmute_failed_at);
+        assert!(policy.is_muted_by_recovery());
+        assert_eq!(
+            policy.step(
+                unmute_failed_at + Duration::from_millis(500),
+                streaming(0.0)
+            ),
+            RecoveryAction::None
+        );
+        assert_eq!(
+            policy.step(unmute_failed_at + Duration::from_secs(1), streaming(0.0)),
+            RecoveryAction::Unmute
+        );
+    }
+
+    #[test]
     fn losing_the_session_ends_the_restore_phase() {
         let start = Instant::now();
         let mut policy = RecoveryPolicy::new();

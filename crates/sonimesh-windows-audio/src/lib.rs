@@ -1,5 +1,6 @@
 //! Windows A2DP capture-path recovery.
 
+#[cfg(any(windows, test))]
 mod policy;
 
 #[cfg(windows)]
