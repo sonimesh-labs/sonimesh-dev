@@ -50,6 +50,15 @@ struct ShellState {
     test_tone_running: Arc<AtomicBool>,
 }
 
+struct LabStartOptions {
+    host: String,
+    startup_buffer_ms: u16,
+    adaptive: bool,
+    media_port: u16,
+    control_port: u16,
+    initial_volume: u8,
+}
+
 #[derive(Default)]
 struct LifecycleState {
     exiting: AtomicBool,
@@ -186,6 +195,7 @@ struct AutostartStatus {
 }
 
 impl AutostartStatus {
+    #[cfg(windows)]
     fn off() -> Self {
         Self {
             state_valid: true,
@@ -867,18 +877,30 @@ fn decode_registry_string(bytes: &[u8]) -> Option<String> {
     String::from_utf16(&units).ok()
 }
 
+#[cfg(not(windows))]
 fn set_autostart(app: &AppHandle, enabled: bool) -> Result<AutostartStatus, String> {
     let previous = query_autostart_status(app)?.enabled;
     update_autostart_state(previous, enabled, |requested| {
-        if requested {
-            enable_autostart(app)
-        } else {
-            disable_autostart(app)
-        }
+        transition_autostart(app, requested)
     })?;
     query_autostart_status(app)
 }
 
+#[cfg(windows)]
+fn set_autostart(app: &AppHandle, enabled: bool) -> Result<AutostartStatus, String> {
+    commit_autostart_change(
+        read_autostart_snapshot(),
+        || {
+            transition_autostart(app, enabled)?;
+            let observed = query_autostart_status(app)?;
+            verify_requested_autostart_state(&observed, enabled)?;
+            Ok(observed)
+        },
+        restore_autostart_snapshot,
+    )
+}
+
+#[cfg(any(not(windows), test))]
 fn update_autostart_state(
     previous: bool,
     requested: bool,
@@ -895,30 +917,133 @@ fn update_autostart_state(
     }
 }
 
-fn enable_autostart(app: &AppHandle) -> Result<(), String> {
-    let manager = app.autolaunch();
-    manager
-        .enable()
-        .map_err(|error| format!("Could not enable startup: {error}"))?;
-    repair_autostart_command()?;
-    match query_autostart_status(app) {
-        Ok(status) if status.enabled => Ok(()),
-        Ok(_) => Err(
-            "Windows did not keep the SoniMesh startup setting enabled at the current executable path."
-                .into(),
-        ),
-        Err(error) => Err(error),
+#[cfg(windows)]
+fn commit_autostart_change(
+    snapshot: Result<AutostartSnapshot, String>,
+    mutation: impl FnOnce() -> Result<AutostartStatus, String>,
+    mut restore: impl FnMut(&AutostartSnapshot) -> Result<(), String>,
+) -> Result<AutostartStatus, String> {
+    let snapshot = snapshot?;
+    match mutation() {
+        Ok(status) => Ok(status),
+        Err(error) => match restore(&snapshot) {
+            Ok(()) => Err(error),
+            Err(restore_error) => Err(format!(
+                "{error} The previous Windows startup state could not be restored: {restore_error}"
+            )),
+        },
     }
 }
 
-fn disable_autostart(app: &AppHandle) -> Result<(), String> {
-    app.autolaunch()
-        .disable()
-        .map_err(|error| format!("Could not disable startup: {error}"))?;
-    if query_autostart_status(app)?.registered {
+#[cfg(windows)]
+fn verify_requested_autostart_state(
+    status: &AutostartStatus,
+    requested: bool,
+) -> Result<(), String> {
+    if requested {
+        if status.enabled {
+            return Ok(());
+        }
+        return Err(
+            "Windows did not keep the SoniMesh startup setting enabled at the current executable path."
+                .into(),
+        );
+    }
+    if status.registered {
         return Err("Windows still reports a SoniMesh startup entry.".into());
     }
     Ok(())
+}
+
+fn transition_autostart(app: &AppHandle, enabled: bool) -> Result<(), String> {
+    if enabled {
+        app.autolaunch()
+            .enable()
+            .map_err(|error| format!("Could not enable startup: {error}"))?;
+        repair_autostart_command()
+    } else {
+        app.autolaunch()
+            .disable()
+            .map_err(|error| format!("Could not disable startup: {error}"))
+    }
+}
+
+#[cfg(windows)]
+fn restore_autostart_snapshot(snapshot: &AutostartSnapshot) -> Result<(), String> {
+    restore_autostart_snapshot_with(snapshot, |key_path, value_name, value| {
+        restore_autostart_value(key_path, value_name, value)
+    })
+}
+
+#[cfg(windows)]
+fn restore_autostart_snapshot_with(
+    snapshot: &AutostartSnapshot,
+    mut restore: impl FnMut(&str, &str, &AutostartValue) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut errors = Vec::new();
+    if let Err(error) = restore(AUTOSTART_RUN_KEY, AUTOSTART_VALUE_NAME, &snapshot.run) {
+        errors.push(format!("Run value: {error}"));
+    }
+    if let Err(error) = restore(
+        AUTOSTART_APPROVAL_KEY,
+        AUTOSTART_VALUE_NAME,
+        &snapshot.approval,
+    ) {
+        errors.push(format!("StartupApproved value: {error}"));
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
+}
+
+#[cfg(windows)]
+fn restore_autostart_value(
+    key_path: &str,
+    value_name: &str,
+    value: &AutostartValue,
+) -> Result<(), String> {
+    use winreg::{
+        RegKey, RegValue,
+        enums::{HKEY_CURRENT_USER, KEY_SET_VALUE},
+    };
+
+    let current_user = RegKey::predef(HKEY_CURRENT_USER);
+    let key = match current_user.open_subkey_with_flags(key_path, KEY_SET_VALUE) {
+        Ok(key) => key,
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                && matches!(value, AutostartValue::Missing) =>
+        {
+            return Ok(());
+        }
+        Err(error) => {
+            return Err(format!(
+                "Could not open the Windows startup entry {key_path} for restore: {error}"
+            ));
+        }
+    };
+    match value {
+        AutostartValue::Missing => match key.delete_value(value_name) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(format!(
+                "Could not remove the Windows startup entry {key_path}: {error}"
+            )),
+        },
+        AutostartValue::Present { value_type, bytes } => key
+            .set_raw_value(
+                value_name,
+                &RegValue {
+                    vtype: value_type.clone(),
+                    bytes: bytes.clone(),
+                },
+            )
+            .map_err(|error| {
+                format!("Could not restore the Windows startup entry {key_path}: {error}")
+            }),
+    }
 }
 
 #[cfg(any(windows, test))]
@@ -1006,11 +1131,8 @@ async fn desktop_test_output(state: tauri::State<'_, Mutex<ShellState>>) -> Resu
 }
 
 #[tauri::command]
-#[allow(clippy::too_many_arguments)] // Keep IPC argument names alongside Tauri's injected state.
 fn desktop_lab_start(
     app: AppHandle,
-    state: tauri::State<'_, Mutex<ShellState>>,
-    bluetooth: tauri::State<'_, BluetoothReceiver>,
     host: String,
     startup_buffer_ms: u16,
     adaptive: bool,
@@ -1018,9 +1140,34 @@ fn desktop_lab_start(
     control_port: u16,
     initial_volume: u8,
 ) -> Result<LabSnapshot, String> {
-    let bluetooth_idle = bluetooth.idle_guard()?;
+    let result = start_lab_receiver(
+        &app,
+        LabStartOptions {
+            host,
+            startup_buffer_ms,
+            adaptive,
+            media_port,
+            control_port,
+            initial_volume,
+        },
+    );
+    if result.is_ok() {
+        clear_tray_action_error(&app);
+    } else {
+        mark_tray_action_failed(&app);
+    }
+    result
+}
+
+fn start_lab_receiver(app: &AppHandle, options: LabStartOptions) -> Result<LabSnapshot, String> {
+    let bluetooth = app.state::<BluetoothReceiver>();
+    let _bluetooth_idle = bluetooth.idle_guard()?;
+    let state = app.state::<Mutex<ShellState>>();
     let mut state = state.lock().map_err(|_| "Desktop state is unavailable.")?;
     let devices = probe_output_devices(&state.output)?;
+    if devices.is_empty() {
+        return Err("No output devices found. Connect an output device, then try again.".into());
+    }
     let preferred_output_id = state.preferred_output_id.clone();
     let selected_output_id = refresh_output_selection(
         preferred_output_id.as_deref(),
@@ -1030,26 +1177,18 @@ fn desktop_lab_start(
     state.selected_output_id = selected_output_id;
     // Preserve the Windows-default policy instead of pinning its current endpoint.
     let output_id = preferred_output_id.and(state.selected_output_id.clone());
-    let result = state
+    state
         .lab
         .start(
-            &host,
+            &options.host,
             output_id.as_deref(),
-            startup_buffer_ms,
-            adaptive,
-            media_port,
-            control_port,
-            initial_volume,
+            options.startup_buffer_ms,
+            options.adaptive,
+            options.media_port,
+            options.control_port,
+            options.initial_volume,
         )
-        .map_err(|error| error.to_owned());
-    drop(state);
-    drop(bluetooth_idle);
-    if result.is_ok() {
-        clear_tray_action_error(&app);
-    } else {
-        mark_tray_action_failed(&app);
-    }
-    result
+        .map_err(|error| error.to_owned())
 }
 
 #[tauri::command]
@@ -1101,6 +1240,10 @@ fn desktop_lab_switch_output(
 
 #[tauri::command]
 fn desktop_lab_hosts() -> Result<Vec<String>, String> {
+    discover_lab_hosts()
+}
+
+fn discover_lab_hosts() -> Result<Vec<String>, String> {
     #[cfg(windows)]
     {
         use std::net::Ipv4Addr;
@@ -1145,6 +1288,37 @@ fn desktop_lab_hosts() -> Result<Vec<String>, String> {
             });
         Ok(usable_lab_addresses(addresses))
     }
+}
+
+fn select_autostart_lab_host(hosts: Vec<String>) -> Result<String, String> {
+    hosts
+        .into_iter()
+        .next()
+        .ok_or_else(|| "No usable local network address is available.".into())
+}
+
+fn start_autostart_receiver(app: &AppHandle) -> Result<LabSnapshot, String> {
+    let result = discover_lab_hosts()
+        .and_then(select_autostart_lab_host)
+        .and_then(|host| {
+            start_lab_receiver(
+                app,
+                LabStartOptions {
+                    host,
+                    startup_buffer_ms: 60,
+                    adaptive: false,
+                    media_port: 0,
+                    control_port: 0,
+                    initial_volume: 60,
+                },
+            )
+        });
+    if result.is_ok() {
+        clear_tray_action_error(app);
+    } else {
+        mark_tray_action_failed(app);
+    }
+    result
 }
 
 fn usable_lab_addresses(addresses: impl IntoIterator<Item = std::net::Ipv4Addr>) -> Vec<String> {
@@ -1940,6 +2114,11 @@ fn main() {
                 .labels = tray_labels(&preferences.tray_locale);
             app.manage(tray_state);
             setup_tray(app.handle())?;
+            if app.state::<StartupContext>().from_autostart {
+                if let Err(error) = start_autostart_receiver(app.handle()) {
+                    eprintln!("Could not start the SoniMesh receiver after login: {error}");
+                }
+            }
             refresh_tray(app.handle());
             if !startup_should_hide(
                 app.state::<StartupContext>().from_autostart,
@@ -2004,8 +2183,10 @@ fn main() {
 mod tests {
     #[cfg(windows)]
     use super::{
-        AutostartSnapshot, AutostartStatus, AutostartValue, autostart_status_from_snapshot,
-        decode_registry_string,
+        AUTOSTART_APPROVAL_KEY, AUTOSTART_RUN_KEY, AutostartSnapshot, AutostartStatus,
+        AutostartValue, autostart_status_from_snapshot, commit_autostart_change,
+        decode_registry_string, restore_autostart_snapshot_with, restore_autostart_value,
+        verify_requested_autostart_state,
     };
     use super::{
         CloseRequestAction, DesktopCapabilities, DesktopPreferences, DesktopSnapshot,
@@ -2016,9 +2197,9 @@ mod tests {
         is_autostart_args, load_desktop_preferences, load_selected_output,
         local_network_tray_state, persist_output_preference, refresh_output_selection,
         resolve_output_selection, save_desktop_preferences, save_selected_output,
-        select_available_output, startup_should_hide, startup_should_repair_autostart, tray_labels,
-        tray_menu_entries, tray_mute_available, update_autostart_state, usable_lab_addresses,
-        validate_lab_output_id,
+        select_autostart_lab_host, select_available_output, startup_should_hide,
+        startup_should_repair_autostart, tray_labels, tray_menu_entries, tray_mute_available,
+        update_autostart_state, usable_lab_addresses, validate_lab_output_id,
     };
     use sonimesh_paired_lab_control::LabSnapshot;
     use sonimesh_platform::RenderSource;
@@ -2185,6 +2366,207 @@ mod tests {
             None
         );
         assert_eq!(decode_registry_string(&[0, 0]), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn autostart_snapshot_failure_does_not_mutate_or_restore() {
+        let mut mutated = false;
+        let mut restored = false;
+        let error = commit_autostart_change(
+            Err("snapshot failed".into()),
+            || {
+                mutated = true;
+                Err("mutation failed".into())
+            },
+            |_| {
+                restored = true;
+                Ok(())
+            },
+        )
+        .unwrap_err();
+
+        assert_eq!(error, "snapshot failed");
+        assert!(!mutated);
+        assert!(!restored);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn autostart_mutation_failure_restores_the_exact_snapshot() {
+        let snapshot = AutostartSnapshot {
+            run: AutostartValue::Present {
+                value_type: winreg::enums::REG_EXPAND_SZ,
+                bytes: registry_string("%LOCALAPPDATA%\\SoniMesh.exe"),
+            },
+            approval: AutostartValue::Missing,
+        };
+        let expected = snapshot.clone();
+        let error = commit_autostart_change(
+            Ok(snapshot),
+            || Err("enable failed".into()),
+            |restored| {
+                assert_eq!(restored, &expected);
+                Ok(())
+            },
+        )
+        .unwrap_err();
+
+        assert_eq!(error, "enable failed");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn autostart_mutation_and_rollback_errors_are_both_reported() {
+        let snapshot = AutostartSnapshot {
+            run: AutostartValue::Missing,
+            approval: AutostartValue::Missing,
+        };
+        let error = commit_autostart_change(
+            Ok(snapshot),
+            || Err("disable failed".into()),
+            |_| Err("approval restore failed".into()),
+        )
+        .unwrap_err();
+
+        assert!(error.contains("disable failed"));
+        assert!(error.contains("approval restore failed"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn autostart_restore_attempts_both_values_and_reports_both_failures() {
+        let snapshot = AutostartSnapshot {
+            run: AutostartValue::Present {
+                value_type: winreg::enums::REG_SZ,
+                bytes: registry_string("run"),
+            },
+            approval: AutostartValue::Present {
+                value_type: winreg::enums::REG_BINARY,
+                bytes: vec![1, 2, 3, 4, 5, 6, 7, 8],
+            },
+        };
+        let mut restored = Vec::new();
+        let error = restore_autostart_snapshot_with(&snapshot, |key_path, value_name, value| {
+            restored.push((key_path.to_owned(), value_name.to_owned(), value.clone()));
+            if key_path == AUTOSTART_RUN_KEY {
+                Err("run restore failed".into())
+            } else {
+                Err("approval restore failed".into())
+            }
+        })
+        .unwrap_err();
+
+        assert_eq!(restored.len(), 2);
+        assert_eq!(restored[0].0, AUTOSTART_RUN_KEY);
+        assert_eq!(restored[1].0, AUTOSTART_APPROVAL_KEY);
+        assert!(error.contains("run restore failed"));
+        assert!(error.contains("approval restore failed"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn requested_autostart_state_requires_a_complete_transition() {
+        let disabled = AutostartStatus::default();
+        assert!(verify_requested_autostart_state(&disabled, false).is_ok());
+        assert!(verify_requested_autostart_state(&disabled, true).is_err());
+
+        let enabled = AutostartStatus {
+            enabled: true,
+            registered: true,
+            command_matches: true,
+            state_valid: true,
+            ..AutostartStatus::default()
+        };
+        assert!(verify_requested_autostart_state(&enabled, true).is_ok());
+        assert!(verify_requested_autostart_state(&enabled, false).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn autostart_restore_preserves_raw_registry_type_and_bytes() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        use winreg::{
+            RegKey, RegValue,
+            enums::{HKEY_CURRENT_USER, REG_BINARY, REG_EXPAND_SZ, REG_SZ},
+        };
+
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        let key_path = format!(
+            r"Software\SoniMesh\autostart-tests\{}-{suffix}",
+            std::process::id()
+        );
+        let current_user = RegKey::predef(HKEY_CURRENT_USER);
+        let (key, _) = current_user
+            .create_subkey(&key_path)
+            .expect("create test key");
+        let run = AutostartValue::Present {
+            value_type: REG_SZ,
+            bytes: registry_string(r#""C:\Program Files\SoniMesh\sonimesh.exe" --autostart"#),
+        };
+        let approval = AutostartValue::Present {
+            value_type: REG_BINARY,
+            bytes: vec![2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0],
+        };
+        key.set_raw_value(
+            "RunValue",
+            &RegValue {
+                vtype: REG_EXPAND_SZ,
+                bytes: registry_string("%TEMP%\\wrong.exe"),
+            },
+        )
+        .expect("seed run value");
+        key.set_raw_value(
+            "ApprovalValue",
+            &RegValue {
+                vtype: REG_BINARY,
+                bytes: vec![0; 12],
+            },
+        )
+        .expect("seed approval value");
+
+        restore_autostart_value(&key_path, "RunValue", &run).expect("restore run value");
+        restore_autostart_value(&key_path, "ApprovalValue", &approval)
+            .expect("restore approval value");
+
+        assert_eq!(
+            key.get_raw_value("RunValue").expect("read run value"),
+            RegValue {
+                vtype: REG_SZ,
+                bytes: match run {
+                    AutostartValue::Present { bytes, .. } => bytes,
+                    AutostartValue::Missing => unreachable!(),
+                },
+            }
+        );
+        assert_eq!(
+            key.get_raw_value("ApprovalValue")
+                .expect("read approval value"),
+            RegValue {
+                vtype: REG_BINARY,
+                bytes: match approval {
+                    AutostartValue::Present { bytes, .. } => bytes,
+                    AutostartValue::Missing => unreachable!(),
+                },
+            }
+        );
+
+        restore_autostart_value(&key_path, "RunValue", &AutostartValue::Missing)
+            .expect("remove run value");
+        assert_eq!(
+            key.get_raw_value("RunValue")
+                .expect_err("run value is absent")
+                .kind(),
+            std::io::ErrorKind::NotFound
+        );
+
+        drop(key);
+        current_user
+            .delete_subkey_all(&key_path)
+            .expect("remove test key");
     }
 
     #[test]
@@ -2823,6 +3205,16 @@ mod tests {
             "192.168.1.4".parse().unwrap(),
         ]);
         assert_eq!(candidates, ["10.0.0.2", "192.168.1.4"]);
+    }
+
+    #[test]
+    fn autostart_uses_the_first_available_lan_address_or_reports_unavailable() {
+        assert_eq!(
+            select_autostart_lab_host(vec!["10.0.0.2".into(), "192.168.1.4".into()]).unwrap(),
+            "10.0.0.2"
+        );
+        let error = select_autostart_lab_host(Vec::new()).unwrap_err();
+        assert!(error.contains("No usable local network address"));
     }
 
     #[cfg(windows)]
