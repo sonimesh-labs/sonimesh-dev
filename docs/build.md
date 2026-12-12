@@ -111,9 +111,22 @@ actionlint 1.7.12. Desktop JUnit reports and Android test and lint reports are
 retained as Actions artifacts for 14 days, including when tests fail; fuzz crash
 inputs are uploaded on failure.
 
+## Tagged releases
+
+Pushing a tag runs `Release CI` through the same complete validation and
+packaging chain as a manual build. After every required job succeeds, CI creates
+a GitHub Release containing one ZIP per platform plus `SHA256SUMS`. Tags that
+contain a hyphen, such as `0.1.0-alpha.1`, are marked as prereleases.
+
+Release assets remain available after the shorter-lived Actions artifacts
+expire. Each release archive wraps the files from its matching
+`sonimesh-<platform>-<full commit>` artifact. Download the release archive and
+verify the outer archive against `SHA256SUMS`; the platform-specific
+`SHA256SUMS` remains inside the archive for the packaged files.
+
 ## Manual CI test packages
 
-Packages are built only by a manual **Actions → Build CI → Run workflow** run.
+Manual test packages are built by an **Actions → Build CI → Run workflow** run.
 The build first calls `Validation CI` with artifact publishing enabled, then
 calls the [packaging workflow](../.github/workflows/package.yml) only after all
 applicable repository checks, Rust and UI platforms, native desktop targets, and

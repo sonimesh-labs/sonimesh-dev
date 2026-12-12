@@ -19,6 +19,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 CI_PATH = REPO_ROOT / ".github" / "workflows" / "validate.yml"
 BUILD_PATH = REPO_ROOT / ".github" / "workflows" / "build.yml"
 PACKAGE_PATH = REPO_ROOT / ".github" / "workflows" / "package.yml"
+RELEASE_PATH = REPO_ROOT / ".github" / "workflows" / "release.yml"
 
 SELF_TEST_ONLY = frozenset(
     {
@@ -68,14 +69,17 @@ GRADLE_TASKS = (
 )
 VALIDATION_WORKFLOW = "./.github/workflows/validate.yml"
 PACKAGE_WORKFLOW = "./.github/workflows/package.yml"
+RELEASE_WORKFLOW = "./.github/workflows/release.yml"
 VALIDATION_NAME = "Validation CI"
 BUILD_NAME = "Build CI"
 PACKAGE_NAME = "Package CI"
+RELEASE_NAME = "Release CI"
 INCLUDE_MACOS_VALUE = "${{ inputs.include_macos }}"
 VALIDATION_CONCURRENCY_GROUP = (
     "sonimesh-validation-${{ github.event.pull_request.number || github.ref }}"
 )
 BUILD_CONCURRENCY_GROUP = "sonimesh-build-${{ github.ref }}"
+RELEASE_CONCURRENCY_GROUP = "sonimesh-release-${{ github.ref }}"
 
 
 def discover_tools() -> list[str]:
@@ -367,11 +371,99 @@ def package_wiring_errors(package_text: str) -> list[str]:
     return errors
 
 
+def release_wiring_errors(release_text: str) -> list[str]:
+    """Require tag pushes to pass validation and packaging before publication."""
+    try:
+        workflow = yaml.load(release_text, Loader=WorkflowLoader)
+    except (yaml.YAMLError, ValueError, TypeError, AttributeError) as error:
+        return [f"cannot inspect release workflow: {error}"]
+    if not isinstance(workflow, dict) or not isinstance(workflow.get("jobs"), dict):
+        return ["release workflow must contain a jobs mapping"]
+
+    errors: list[str] = []
+    errors.extend(
+        workflow_concurrency_errors(
+            workflow, RELEASE_NAME, RELEASE_CONCURRENCY_GROUP, "Release CI"
+        )
+    )
+    triggers = workflow.get("on")
+    push = triggers.get("push") if isinstance(triggers, dict) else None
+    tags = push.get("tags") if isinstance(push, dict) else None
+    if not isinstance(triggers, dict) or set(triggers) != {"push"} or tags != ["*"]:
+        errors.append("Release workflow must run only on pushed tags")
+
+    jobs = workflow["jobs"]
+    validation = jobs.get("validation")
+    if not isinstance(validation, dict) or not required_step(validation):
+        errors.append("Release workflow must run a required validation job")
+    else:
+        if validation.get("uses") != VALIDATION_WORKFLOW:
+            errors.append("Release validation must reuse the Validation CI workflow")
+        inputs = validation.get("with")
+        publish = inputs.get("publish_artifacts") if isinstance(inputs, dict) else None
+        if str(publish).lower() != "true":
+            errors.append("Release validation must publish artifacts")
+        include_macos = inputs.get("include_macos") if isinstance(inputs, dict) else None
+        if str(include_macos).lower() != "true":
+            errors.append("Release validation must include macOS")
+
+    package = jobs.get("package")
+    if not isinstance(package, dict) or not required_step(package):
+        errors.append("Release workflow must run a required package job")
+    else:
+        needs = package.get("needs", [])
+        needs = [needs] if isinstance(needs, str) else needs
+        if not isinstance(needs, list) or "validation" not in needs:
+            errors.append("Release packaging must depend on validation")
+        if package.get("uses") != PACKAGE_WORKFLOW:
+            errors.append("Release workflow must call the reusable package workflow")
+        if "if" in package:
+            errors.append("Release packaging must not bypass validation with a condition")
+        inputs = package.get("with")
+        include_macos = inputs.get("include_macos") if isinstance(inputs, dict) else None
+        if str(include_macos).lower() != "true":
+            errors.append("Release packaging must include macOS")
+
+    release = jobs.get("release")
+    if not isinstance(release, dict) or not required_step(release):
+        errors.append("Release workflow must run a required release job")
+        return errors
+    needs = release.get("needs", [])
+    needs = [needs] if isinstance(needs, str) else needs
+    if not isinstance(needs, list) or "package" not in needs:
+        errors.append("GitHub Release publication must depend on packaging")
+    permissions = release.get("permissions")
+    if not isinstance(permissions, dict) or str(permissions.get("contents")).lower() != "write":
+        errors.append("GitHub Release publication requires contents: write")
+
+    steps = release.get("steps")
+    steps = steps if isinstance(steps, list) else []
+    downloads_final = any(
+        isinstance(step, dict)
+        and str(step.get("uses", "")).startswith("actions/download-artifact@")
+        and step.get("with", {}).get("pattern") == "sonimesh-*"
+        for step in steps
+    )
+    if not downloads_final:
+        errors.append("GitHub Release must download final sonimesh-* artifacts")
+    publishes_release = any(
+        isinstance(step, dict)
+        and "gh release create" in step.get("run", "")
+        and '"$GITHUB_REF_NAME"' in step.get("run", "")
+        and "release/*.zip" in step.get("run", "")
+        for step in steps
+    )
+    if not publishes_release:
+        errors.append("GitHub Release must publish release archives")
+    return errors
+
+
 def main() -> int:
     try:
         ci_text = CI_PATH.read_text(encoding="utf-8")
         build_text = BUILD_PATH.read_text(encoding="utf-8")
         package_text = PACKAGE_PATH.read_text(encoding="utf-8")
+        release_text = RELEASE_PATH.read_text(encoding="utf-8")
     except OSError as error:
         print(f"cannot read CI workflows: {error}", file=sys.stderr)
         return 2
@@ -379,6 +471,7 @@ def main() -> int:
         ci_wiring_errors(ci_text)
         + build_wiring_errors(build_text)
         + package_wiring_errors(package_text)
+        + release_wiring_errors(release_text)
     )
     for error in errors:
         print(error, file=sys.stderr)
@@ -493,6 +586,48 @@ def wired_package_document() -> dict:
     }
 
 
+def wired_release_document() -> dict:
+    return {
+        "name": RELEASE_NAME,
+        "on": {"push": {"tags": ["*"]}},
+        "concurrency": {
+            "group": RELEASE_CONCURRENCY_GROUP,
+            "cancel-in-progress": True,
+        },
+        "jobs": {
+            "validation": {
+                "uses": VALIDATION_WORKFLOW,
+                "with": {
+                    "publish_artifacts": True,
+                    "include_macos": True,
+                },
+            },
+            "package": {
+                "needs": ["validation"],
+                "uses": PACKAGE_WORKFLOW,
+                "with": {"include_macos": True},
+            },
+            "release": {
+                "needs": ["package"],
+                "runs-on": "ubuntu-latest",
+                "permissions": {"contents": "write"},
+                "steps": [
+                    {
+                        "uses": "actions/download-artifact@fixture",
+                        "with": {"pattern": "sonimesh-*", "path": "release-assets"},
+                    },
+                    {
+                        "run": (
+                            "gh release create \"$GITHUB_REF_NAME\" "
+                            "release/*.zip release/SHA256SUMS --verify-tag"
+                        )
+                    },
+                ],
+            },
+        },
+    }
+
+
 def wired_ci_text() -> str:
     return yaml.safe_dump(wired_ci_document())
 
@@ -505,11 +640,16 @@ def wired_package_text() -> str:
     return yaml.safe_dump(wired_package_document())
 
 
+def wired_release_text() -> str:
+    return yaml.safe_dump(wired_release_document())
+
+
 class CiWiringTests(unittest.TestCase):
     def setUp(self) -> None:
         self.workflow = wired_ci_document()
         self.build = wired_build_document()
         self.package = wired_package_document()
+        self.release = wired_release_document()
         self.job = self.workflow["jobs"]["desktop-ui"]
         self.step = self.job["steps"][0]
 
@@ -521,6 +661,9 @@ class CiWiringTests(unittest.TestCase):
 
     def package_errors(self) -> list[str]:
         return package_wiring_errors(yaml.safe_dump(self.package))
+
+    def release_errors(self) -> list[str]:
+        return release_wiring_errors(yaml.safe_dump(self.release))
 
     def test_accepts_a_fully_wired_ci_step(self) -> None:
         self.assertEqual(ci_wiring_errors(wired_ci_text()), [])
@@ -723,6 +866,41 @@ class CiWiringTests(unittest.TestCase):
 
     def test_package_workflow_fixture_is_valid(self) -> None:
         self.assertEqual(package_wiring_errors(wired_package_text()), [])
+
+    def test_release_workflow_fixture_is_valid(self) -> None:
+        self.assertEqual(release_wiring_errors(wired_release_text()), [])
+
+    def test_release_workflow_requires_tag_push(self) -> None:
+        self.release["on"]["push"]["tags"] = ["v*"]
+        self.assertIn("Release workflow must run only on pushed tags", self.release_errors())
+
+    def test_release_publication_requires_write_permission(self) -> None:
+        self.release["jobs"]["release"]["permissions"]["contents"] = "read"
+        self.assertIn(
+            "GitHub Release publication requires contents: write",
+            self.release_errors(),
+        )
+
+    def test_release_cannot_create_before_packaging(self) -> None:
+        self.release["jobs"]["release"]["needs"] = ["validation"]
+        self.assertIn(
+            "GitHub Release publication must depend on packaging",
+            self.release_errors(),
+        )
+
+    def test_release_must_publish_archives(self) -> None:
+        self.release["jobs"]["release"]["steps"][-1]["run"] = "echo skip"
+        self.assertIn(
+            "GitHub Release must publish release archives",
+            self.release_errors(),
+        )
+
+    def test_release_must_download_final_packages(self) -> None:
+        self.release["jobs"]["release"]["steps"][0]["with"]["pattern"] = "candidate-*"
+        self.assertIn(
+            "GitHub Release must download final sonimesh-* artifacts",
+            self.release_errors(),
+        )
 
     def test_native_ui_build_does_not_replace_the_ui_matrix_build(self) -> None:
         self.step["run"] = self.step["run"].replace("npm run build\n", "")

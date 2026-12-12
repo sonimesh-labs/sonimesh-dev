@@ -1,0 +1,89 @@
+name: Release CI
+
+on:
+  push:
+    tags: ['*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sonimesh-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validation:
+    name: Validate tagged release
+    uses: ./.github/workflows/validate.yml
+    with:
+      publish_artifacts: true
+      include_macos: true
+
+  package:
+    name: Package tagged release
+    needs: validation
+    uses: ./.github/workflows/package.yml
+    with:
+      include_macos: true
+
+  release:
+    name: Create GitHub Release
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified final packages
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: sonimesh-*
+          path: release-assets
+      - name: Prepare release archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          artifact_dirs=(release-assets/*)
+          if (( ${#artifact_dirs[@]} == 0 )); then
+            echo 'No final package artifacts were downloaded.' >&2
+            exit 1
+          fi
+          mkdir release
+          for artifact_dir in "${artifact_dirs[@]}"; do
+            artifact_name="$(basename "$artifact_dir")"
+            platform="${artifact_name#sonimesh-}"
+            platform="${platform%-"$GITHUB_SHA"}"
+            (
+              cd "$artifact_dir"
+              zip -qr "../../release/sonimesh-${platform}-${GITHUB_REF_NAME}.zip" .
+            )
+          done
+          (
+            cd release
+            sha256sum ./*.zip > SHA256SUMS
+          )
+          ls -lh release
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_NOTES: |
+            Experimental controlled-lab packages built from commit `${{ github.sha }}`.
+
+            These packages use the public test identity. Windows binaries are unsigned,
+            Android uses a debug signing key, and automated checks do not prove physical
+            audio playback.
+        run: |
+          set -euo pipefail
+          prerelease_args=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            prerelease_args+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" release/*.zip release/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --generate-notes \
+            --title "SoniMesh $GITHUB_REF_NAME" \
+            --notes "$RELEASE_NOTES" \
+            "${prerelease_args[@]}"

@@ -22,24 +22,25 @@ media, and calls cannot be captured over the local network.
 
 ## Try the experimental build
 
-For a prebuilt test package, open GitHub Actions, run the
-`Build CI` workflow from `main`, and download the artifact for your platform:
+For a prebuilt test package, open the latest [GitHub Release][releases] and
+download the archive for your platform:
 
-| Artifact prefix | Downloads |
+| Release platform | Downloads |
 | --- | --- |
-| `sonimesh-windows-x64-` | Windows installer and portable ZIP |
-| `sonimesh-linux-x64-` | Ubuntu 24.04 `.deb` and portable tar.gz |
-| `sonimesh-macos-arm64-` | Apple Silicon `.dmg` and `.app` in tar.gz |
-| `sonimesh-android-` | Android debug APK |
-| `sonimesh-controlled-lab-` | Original Windows portable files plus Android APK |
+| `windows-x64` | Windows installer and portable ZIP |
+| `linux-x64` | Ubuntu 24.04 `.deb` and portable tar.gz |
+| `macos-arm64` | Apple Silicon `.dmg` and `.app` in tar.gz |
+| `android` | Android debug APK |
+| `controlled-lab` | Original Windows portable files plus Android APK |
 
-Keep the workflow's `include_macos` input enabled for a complete package. Disable
-it only when hosted macOS runners are unavailable; the run then publishes the
-other platforms without a macOS artifact.
+Pushing a tag such as `0.1.0-alpha.1` runs the complete validation and packaging
+chain, then creates a GitHub Release after every required job succeeds. Release
+archive names use the form `sonimesh-<platform>-<tag>.zip`. Releases whose tag
+contains a hyphen are marked as prereleases.
 
-Packages are kept for 14 days. See the [build guide](docs/build.md#ci-test-packages)
-for installation, requirements, and checksum verification. Linux and macOS are
-experimental targets; CI does not validate physical audio playback.
+See the [build guide](docs/build.md#tagged-releases) for installation,
+requirements, and checksum verification. Linux and macOS are experimental
+targets; CI does not validate physical audio playback.
 
 To build the complete Windows/Android lab locally, install the prerequisites
 in the [build guide](docs/build.md), then run from the repository root:
@@ -65,3 +66,5 @@ its invitation is not production authentication.
 - [Design overview](docs/architecture.md)
 - [Security](docs/security-model.md)
 - [Protocol reference](docs/protocol/README.md)
+
+[releases]: https://github.com/sonimesh-labs/sonimesh-dev/releases
