@@ -23,6 +23,10 @@ export interface StartupContext {
 
 export interface DesktopSettings {
   autostartEnabled: boolean
+  autostartRegistered: boolean
+  autostartUserDisabled: boolean
+  autostartCommandMatches: boolean
+  autostartStateValid: boolean
   hideOnAutostart: boolean
   trayLocale: string
   appVersion: string

@@ -78,6 +78,10 @@ const INITIAL_PREVIEW_SNAPSHOT: DesktopSnapshot = {
 export class PreviewDesktopBridge implements DesktopBridge {
   private settingsState = {
     autostartEnabled: false,
+    autostartRegistered: false,
+    autostartUserDisabled: false,
+    autostartCommandMatches: false,
+    autostartStateValid: true,
     hideOnAutostart: true,
     trayLocale: 'en',
     appVersion: '0.1.0',
@@ -111,6 +115,10 @@ export class PreviewDesktopBridge implements DesktopBridge {
 
   async setAutostart(enabled: boolean) {
     this.settingsState.autostartEnabled = enabled
+    this.settingsState.autostartRegistered = enabled
+    this.settingsState.autostartUserDisabled = false
+    this.settingsState.autostartCommandMatches = enabled
+    this.settingsState.autostartStateValid = true
     return { ...this.settingsState }
   }
 

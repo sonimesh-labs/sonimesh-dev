@@ -46,6 +46,20 @@ const canTestOutput = computed(() => Boolean(
 ))
 const settingsBusy = computed(() => props.settingsLoading || props.autostartBusy || props.hideOnAutostartBusy)
 const hideOnAutostartDisabled = computed(() => settingsBusy.value || !props.settings?.autostartEnabled)
+const autostartWarning = computed(() => {
+  const settings = props.settings
+  if (!settings || settings.autostartEnabled) return null
+  if (!settings.autostartStateValid) {
+    return t('The Windows startup setting could not be verified. Check Windows startup apps.')
+  }
+  if (settings.autostartUserDisabled) {
+    return t('Windows disabled SoniMesh startup. Check Windows startup apps or turn the switch off and on.')
+  }
+  if (settings.autostartRegistered && !settings.autostartCommandMatches) {
+    return t('The Windows startup entry points to another copy of SoniMesh. Turn the switch off and on to repair it.')
+  }
+  return null
+})
 
 function focusableElements() {
   return Array.from(dialog.value?.querySelectorAll<HTMLElement>(
@@ -184,6 +198,7 @@ onBeforeUnmount(() => {
               <span class="switch-track" aria-hidden="true"><span /></span>
             </button>
           </div>
+          <p v-if="autostartWarning" class="settings-warning" role="status">{{ autostartWarning }}</p>
 
           <div class="settings-row" :class="{ 'is-disabled': hideOnAutostartDisabled }">
             <div class="settings-row-copy">
@@ -284,6 +299,7 @@ onBeforeUnmount(() => {
 .settings-row-copy > span { color: var(--ink-soft); font-size: 12px; font-weight: 650; line-height: 1.35; }
 .settings-row-copy p, .settings-note, .settings-inline-action span { margin-top: 2px; color: var(--muted); font-size: 10.5px; line-height: 1.45; }
 .settings-note { padding: 9px 10px; border-radius: 7px; background: var(--surface-soft); }
+.settings-warning { padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--attention) 30%, var(--line)); border-radius: 7px; color: var(--ink-soft); background: color-mix(in srgb, var(--attention) 9%, var(--surface)); font-size: 10.5px; line-height: 1.45; }
 .settings-inline-action { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 8px; }
 .settings-inline-action .text-button { padding: 0; }
 .settings-switch { width: 38px; min-width: 38px; height: 24px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 999px; background: transparent; }

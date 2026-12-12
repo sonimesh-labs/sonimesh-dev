@@ -43,13 +43,19 @@ beforeEach(async () => {
   bridge.hideWindow.mockResolvedValue(undefined)
   bridge.startupContext.mockResolvedValue({ fromAutostart: false })
   bridge.getSettings.mockResolvedValue({
-    autostartEnabled: false, hideOnAutostart: true, trayLocale: 'en', appVersion: '0.1.0',
+    autostartEnabled: false, autostartRegistered: false, autostartUserDisabled: false,
+    autostartCommandMatches: false, autostartStateValid: true,
+    hideOnAutostart: true, trayLocale: 'en', appVersion: '0.1.0',
   })
   bridge.setAutostart.mockImplementation(async (enabled: boolean) => ({
-    autostartEnabled: enabled, hideOnAutostart: true, trayLocale: 'en', appVersion: '0.1.0',
+    autostartEnabled: enabled, autostartRegistered: enabled, autostartUserDisabled: false,
+    autostartCommandMatches: enabled, autostartStateValid: true,
+    hideOnAutostart: true, trayLocale: 'en', appVersion: '0.1.0',
   }))
   bridge.setHideOnAutostart.mockImplementation(async (enabled: boolean) => ({
-    autostartEnabled: true, hideOnAutostart: enabled, trayLocale: 'en', appVersion: '0.1.0',
+    autostartEnabled: true, autostartRegistered: true, autostartUserDisabled: false,
+    autostartCommandMatches: true, autostartStateValid: true,
+    hideOnAutostart: enabled, trayLocale: 'en', appVersion: '0.1.0',
   }))
   bridge.syncTrayLocale.mockResolvedValue(undefined)
   bridge.takePendingOpenSettings.mockResolvedValue(false)
@@ -775,11 +781,19 @@ describe('receiver app', () => {
     const autostart = wrapper.get('[role="switch"][aria-labelledby="autostart-label"]')
     expect(autostart.attributes('disabled')).toBeDefined()
 
-    resolveSecond({ autostartEnabled: true, hideOnAutostart: true, trayLocale: 'en', appVersion: '0.1.0' })
+    resolveSecond({
+      autostartEnabled: true, autostartRegistered: true, autostartUserDisabled: false,
+      autostartCommandMatches: true, autostartStateValid: true,
+      hideOnAutostart: true, trayLocale: 'en', appVersion: '0.1.0',
+    })
     await flushPromises()
     expect(autostart.attributes('aria-checked')).toBe('true')
 
-    resolveFirst({ autostartEnabled: false, hideOnAutostart: true, trayLocale: 'en', appVersion: '0.1.0' })
+    resolveFirst({
+      autostartEnabled: false, autostartRegistered: false, autostartUserDisabled: false,
+      autostartCommandMatches: false, autostartStateValid: true,
+      hideOnAutostart: true, trayLocale: 'en', appVersion: '0.1.0',
+    })
     await flushPromises()
     expect(autostart.attributes('aria-checked')).toBe('true')
   })
@@ -787,7 +801,11 @@ describe('receiver app', () => {
   it('lets a pending settings mutation win over a read started while it is closing', async () => {
     let resolveWrite!: (value: DesktopSettings) => void
     let resolveRead!: (value: DesktopSettings) => void
-    const initial = { autostartEnabled: false, hideOnAutostart: true, trayLocale: 'en' as const, appVersion: '0.1.0' }
+    const initial = {
+      autostartEnabled: false, autostartRegistered: false, autostartUserDisabled: false,
+      autostartCommandMatches: false, autostartStateValid: true,
+      hideOnAutostart: true, trayLocale: 'en' as const, appVersion: '0.1.0',
+    }
     bridge.getSettings
       .mockResolvedValueOnce(initial)
       .mockResolvedValueOnce(initial)
@@ -813,7 +831,11 @@ describe('receiver app', () => {
     expect(reopened.attributes('aria-checked')).toBe('false')
     expect(reopened.attributes('disabled')).toBeDefined()
 
-    resolveWrite({ autostartEnabled: true, hideOnAutostart: true, trayLocale: 'en', appVersion: '0.1.0' })
+    resolveWrite({
+      autostartEnabled: true, autostartRegistered: true, autostartUserDisabled: false,
+      autostartCommandMatches: true, autostartStateValid: true,
+      hideOnAutostart: true, trayLocale: 'en', appVersion: '0.1.0',
+    })
     await flushPromises()
     expect(reopened.attributes('aria-checked')).toBe('true')
     expect(reopened.attributes('disabled')).toBeUndefined()
@@ -849,7 +871,9 @@ describe('receiver app', () => {
 
   it('keeps the previous hide-on-autostart value and retries the requested value', async () => {
     bridge.getSettings.mockResolvedValue({
-      autostartEnabled: true, hideOnAutostart: true, trayLocale: 'en', appVersion: '0.1.0',
+      autostartEnabled: true, autostartRegistered: true, autostartUserDisabled: false,
+      autostartCommandMatches: true, autostartStateValid: true,
+      hideOnAutostart: true, trayLocale: 'en', appVersion: '0.1.0',
     })
     bridge.setHideOnAutostart.mockRejectedValueOnce(new Error('preferences unavailable'))
     const wrapper = mount(App, { attachTo: document.body })

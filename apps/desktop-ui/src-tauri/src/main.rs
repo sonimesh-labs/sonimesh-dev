@@ -176,6 +176,39 @@ struct StartupContext {
     from_autostart: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct AutostartStatus {
+    enabled: bool,
+    registered: bool,
+    user_disabled: bool,
+    command_matches: bool,
+    state_valid: bool,
+}
+
+impl AutostartStatus {
+    fn off() -> Self {
+        Self {
+            state_valid: true,
+            ..Self::default()
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn from_platform_enabled(enabled: bool) -> Self {
+        Self {
+            enabled,
+            registered: enabled,
+            command_matches: enabled,
+            state_valid: true,
+            ..Self::default()
+        }
+    }
+
+    fn unverified() -> Self {
+        Self::default()
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct StartupContextView {
@@ -186,6 +219,10 @@ struct StartupContextView {
 #[serde(rename_all = "camelCase")]
 struct DesktopSettingsView {
     autostart_enabled: bool,
+    autostart_registered: bool,
+    autostart_user_disabled: bool,
+    autostart_command_matches: bool,
+    autostart_state_valid: bool,
     hide_on_autostart: bool,
     tray_locale: String,
     app_version: &'static str,
@@ -529,10 +566,14 @@ fn tray_labels(locale: &str) -> TrayLabels {
 
 fn desktop_settings_view(
     preferences: &DesktopPreferences,
-    autostart_enabled: bool,
+    autostart: AutostartStatus,
 ) -> DesktopSettingsView {
     DesktopSettingsView {
-        autostart_enabled,
+        autostart_enabled: autostart.enabled,
+        autostart_registered: autostart.registered,
+        autostart_user_disabled: autostart.user_disabled,
+        autostart_command_matches: autostart.command_matches,
+        autostart_state_valid: autostart.state_valid,
         hide_on_autostart: preferences.hide_on_autostart,
         tray_locale: preferences.tray_locale.clone(),
         app_version: env!("CARGO_PKG_VERSION"),
@@ -576,10 +617,13 @@ fn desktop_get_settings(
     app: AppHandle,
     state: tauri::State<'_, DesktopPreferencesState>,
 ) -> Result<DesktopSettingsView, String> {
-    let autostart_enabled = query_autostart(&app)?;
+    let autostart = query_autostart_status(&app).unwrap_or_else(|error| {
+        eprintln!("Could not verify the SoniMesh startup setting: {error}");
+        AutostartStatus::unverified()
+    });
     Ok(desktop_settings_view(
         &current_desktop_preferences(&state)?,
-        autostart_enabled,
+        autostart,
     ))
 }
 
@@ -590,8 +634,8 @@ fn desktop_set_autostart(
     enabled: bool,
 ) -> Result<DesktopSettingsView, String> {
     let preferences = current_desktop_preferences(&state)?;
-    let autostart_enabled = set_autostart(&app, enabled)?;
-    Ok(desktop_settings_view(&preferences, autostart_enabled))
+    let autostart = set_autostart(&app, enabled)?;
+    Ok(desktop_settings_view(&preferences, autostart))
 }
 
 #[tauri::command]
@@ -600,11 +644,14 @@ fn desktop_set_hide_on_autostart(
     state: tauri::State<'_, DesktopPreferencesState>,
     enabled: bool,
 ) -> Result<DesktopSettingsView, String> {
-    let autostart_enabled = query_autostart(&app)?;
+    let autostart = query_autostart_status(&app).unwrap_or_else(|error| {
+        eprintln!("Could not verify the SoniMesh startup setting: {error}");
+        AutostartStatus::unverified()
+    });
     let preferences = replace_desktop_preferences(&state, |preferences| {
         preferences.hide_on_autostart = enabled;
     })?;
-    Ok(desktop_settings_view(&preferences, autostart_enabled))
+    Ok(desktop_settings_view(&preferences, autostart))
 }
 
 #[tauri::command]
@@ -681,21 +728,155 @@ fn open_windows_sound_settings() -> Result<(), String> {
     }
 }
 
-fn query_autostart(app: &AppHandle) -> Result<bool, String> {
+#[cfg(windows)]
+const AUTOSTART_RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+#[cfg(windows)]
+const AUTOSTART_APPROVAL_KEY: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+#[cfg(windows)]
+const AUTOSTART_VALUE_NAME: &str = "SoniMesh";
+
+#[cfg(windows)]
+#[derive(Clone, Debug, PartialEq)]
+enum AutostartValue {
+    Missing,
+    Present {
+        value_type: winreg::enums::RegType,
+        bytes: Vec<u8>,
+    },
+}
+
+#[cfg(windows)]
+#[derive(Clone, Debug, PartialEq)]
+struct AutostartSnapshot {
+    run: AutostartValue,
+    approval: AutostartValue,
+}
+
+#[cfg(windows)]
+fn query_autostart_status(_app: &AppHandle) -> Result<AutostartStatus, String> {
+    let executable = std::env::current_exe()
+        .map_err(|error| format!("Could not locate the SoniMesh executable: {error}"))?;
+    let snapshot = read_autostart_snapshot()?;
+    Ok(autostart_status_from_snapshot(
+        &snapshot,
+        &autostart_command(&executable),
+    ))
+}
+
+#[cfg(not(windows))]
+fn query_autostart_status(app: &AppHandle) -> Result<AutostartStatus, String> {
     app.autolaunch()
         .is_enabled()
+        .map(AutostartStatus::from_platform_enabled)
         .map_err(|error| format!("Could not read the desktop startup setting: {error}"))
 }
 
-fn set_autostart(app: &AppHandle, enabled: bool) -> Result<bool, String> {
-    let previous = query_autostart(app)?;
+#[cfg(windows)]
+fn read_autostart_snapshot() -> Result<AutostartSnapshot, String> {
+    Ok(AutostartSnapshot {
+        run: read_autostart_value(AUTOSTART_RUN_KEY)?,
+        approval: read_autostart_value(AUTOSTART_APPROVAL_KEY)?,
+    })
+}
+
+#[cfg(windows)]
+fn read_autostart_value(key_path: &str) -> Result<AutostartValue, String> {
+    use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+
+    let current_user = RegKey::predef(HKEY_CURRENT_USER);
+    let key = match current_user.open_subkey(key_path) {
+        Ok(key) => key,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(AutostartValue::Missing);
+        }
+        Err(error) => {
+            return Err(format!(
+                "Could not open the Windows startup entry {key_path}: {error}"
+            ));
+        }
+    };
+    match key.get_raw_value(AUTOSTART_VALUE_NAME) {
+        Ok(value) => Ok(AutostartValue::Present {
+            value_type: value.vtype,
+            bytes: value.bytes,
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(AutostartValue::Missing),
+        Err(error) => Err(format!(
+            "Could not read the Windows startup entry {key_path}: {error}"
+        )),
+    }
+}
+
+#[cfg(windows)]
+fn autostart_status_from_snapshot(
+    snapshot: &AutostartSnapshot,
+    expected_command: &str,
+) -> AutostartStatus {
+    use winreg::enums::{REG_BINARY, REG_SZ};
+
+    let (registered, command_matches, run_valid) = match &snapshot.run {
+        AutostartValue::Missing => (false, false, true),
+        AutostartValue::Present { value_type, bytes } if *value_type == REG_SZ => {
+            match decode_registry_string(bytes) {
+                Some(command) => (true, command == expected_command, true),
+                None => (true, false, false),
+            }
+        }
+        AutostartValue::Present { .. } => (true, false, false),
+    };
+    if !registered {
+        return AutostartStatus::off();
+    }
+
+    let (user_disabled, approval_valid) = match &snapshot.approval {
+        AutostartValue::Missing => (false, true),
+        AutostartValue::Present { value_type, bytes }
+            if *value_type == REG_BINARY && bytes.len() >= 8 =>
+        {
+            let disabled = bytes.iter().rev().take(8).any(|byte| *byte != 0);
+            (disabled, true)
+        }
+        AutostartValue::Present { .. } => (false, false),
+    };
+    let state_valid = run_valid && approval_valid;
+    AutostartStatus {
+        enabled: command_matches && state_valid && !user_disabled,
+        registered,
+        user_disabled,
+        command_matches,
+        state_valid,
+    }
+}
+
+#[cfg(windows)]
+fn decode_registry_string(bytes: &[u8]) -> Option<String> {
+    if bytes.len() % 2 != 0 {
+        return None;
+    }
+    let mut units = bytes
+        .chunks_exact(2)
+        .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+        .collect::<Vec<_>>();
+    if units.last() == Some(&0) {
+        units.pop();
+    }
+    if units.is_empty() || units.contains(&0) {
+        return None;
+    }
+    String::from_utf16(&units).ok()
+}
+
+fn set_autostart(app: &AppHandle, enabled: bool) -> Result<AutostartStatus, String> {
+    let previous = query_autostart_status(app)?.enabled;
     update_autostart_state(previous, enabled, |requested| {
         if requested {
             enable_autostart(app)
         } else {
             disable_autostart(app)
         }
-    })
+    })?;
+    query_autostart_status(app)
 }
 
 fn update_autostart_state(
@@ -720,9 +901,12 @@ fn enable_autostart(app: &AppHandle) -> Result<(), String> {
         .enable()
         .map_err(|error| format!("Could not enable startup: {error}"))?;
     repair_autostart_command()?;
-    match query_autostart(app) {
-        Ok(true) => Ok(()),
-        Ok(false) => Err("Windows did not keep the SoniMesh startup setting enabled.".into()),
+    match query_autostart_status(app) {
+        Ok(status) if status.enabled => Ok(()),
+        Ok(_) => Err(
+            "Windows did not keep the SoniMesh startup setting enabled at the current executable path."
+                .into(),
+        ),
         Err(error) => Err(error),
     }
 }
@@ -731,8 +915,8 @@ fn disable_autostart(app: &AppHandle) -> Result<(), String> {
     app.autolaunch()
         .disable()
         .map_err(|error| format!("Could not disable startup: {error}"))?;
-    if query_autostart(app)? {
-        return Err("Windows still reports the SoniMesh startup setting as enabled.".into());
+    if query_autostart_status(app)?.registered {
+        return Err("Windows still reports a SoniMesh startup entry.".into());
     }
     Ok(())
 }
@@ -1199,11 +1383,11 @@ fn startup_should_hide(autostart: bool, hide_on_autostart: bool) -> bool {
 }
 
 fn startup_should_repair_autostart(
-    autostart_enabled: bool,
+    autostart_registered: bool,
     from_autostart: bool,
     debug_build: bool,
 ) -> bool {
-    autostart_enabled && !from_autostart && !debug_build
+    autostart_registered && !from_autostart && !debug_build
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1731,9 +1915,14 @@ fn main() {
                 path: preferences_path,
                 preferences: Mutex::new(preferences.clone()),
             });
-            let autostart_from_saved_preference = app.autolaunch().is_enabled().unwrap_or(false);
+            let autostart_registered = query_autostart_status(app.handle())
+                .map(|status| status.registered)
+                .unwrap_or_else(|error| {
+                    eprintln!("Could not verify the SoniMesh startup setting: {error}");
+                    false
+                });
             if startup_should_repair_autostart(
-                autostart_from_saved_preference,
+                autostart_registered,
                 app.state::<StartupContext>().from_autostart,
                 cfg!(debug_assertions),
             ) {
@@ -1813,6 +2002,11 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    use super::{
+        AutostartSnapshot, AutostartStatus, AutostartValue, autostart_status_from_snapshot,
+        decode_registry_string,
+    };
     use super::{
         CloseRequestAction, DesktopCapabilities, DesktopPreferences, DesktopSnapshot,
         OpenSettingsRequest, OutputDevice, OutputInventory, OutputTestTone, TRAY_EXIT_ID,
@@ -1870,6 +2064,127 @@ mod tests {
             autostart_command(Path::new(r"C:\Users\Example User\SoniMesh.exe")),
             r#""C:\Users\Example User\SoniMesh.exe" --autostart"#
         );
+    }
+
+    #[cfg(windows)]
+    fn registry_string(value: &str) -> Vec<u8> {
+        value
+            .encode_utf16()
+            .chain([0])
+            .flat_map(u16::to_le_bytes)
+            .collect()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn autostart_status_requires_the_current_executable_command_and_approval() {
+        use winreg::enums::{REG_BINARY, REG_SZ};
+
+        let expected = r#""C:\Apps\SoniMesh.exe" --autostart"#;
+        let snapshot = AutostartSnapshot {
+            run: AutostartValue::Present {
+                value_type: REG_SZ,
+                bytes: registry_string(expected),
+            },
+            approval: AutostartValue::Missing,
+        };
+        assert_eq!(
+            autostart_status_from_snapshot(&snapshot, expected),
+            AutostartStatus {
+                enabled: true,
+                registered: true,
+                user_disabled: false,
+                command_matches: true,
+                state_valid: true,
+            }
+        );
+
+        let disabled = AutostartSnapshot {
+            approval: AutostartValue::Present {
+                value_type: REG_BINARY,
+                bytes: vec![2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0],
+            },
+            ..snapshot.clone()
+        };
+        let status = autostart_status_from_snapshot(&disabled, expected);
+        assert!(!status.enabled);
+        assert!(status.registered);
+        assert!(status.user_disabled);
+        assert!(status.command_matches);
+        assert!(status.state_valid);
+
+        let stale = AutostartSnapshot {
+            run: AutostartValue::Present {
+                value_type: REG_SZ,
+                bytes: registry_string(r#""C:\Old\SoniMesh.exe" --autostart"#),
+            },
+            approval: AutostartValue::Missing,
+        };
+        let status = autostart_status_from_snapshot(&stale, expected);
+        assert!(!status.enabled);
+        assert!(status.registered);
+        assert!(!status.command_matches);
+        assert!(status.state_valid);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn malformed_registry_values_are_reported_as_unverified() {
+        use winreg::enums::{REG_BINARY, REG_SZ};
+
+        let expected = r#""C:\Apps\SoniMesh.exe" --autostart"#;
+        let snapshot = AutostartSnapshot {
+            run: AutostartValue::Present {
+                value_type: REG_SZ,
+                bytes: registry_string(expected),
+            },
+            approval: AutostartValue::Present {
+                value_type: REG_BINARY,
+                bytes: vec![2, 0, 0],
+            },
+        };
+        let status = autostart_status_from_snapshot(&snapshot, expected);
+        assert!(!status.enabled);
+        assert!(status.registered);
+        assert!(!status.state_valid);
+
+        let snapshot = AutostartSnapshot {
+            run: AutostartValue::Present {
+                value_type: REG_BINARY,
+                bytes: registry_string(expected),
+            },
+            approval: AutostartValue::Missing,
+        };
+        let status = autostart_status_from_snapshot(&snapshot, expected);
+        assert!(!status.enabled);
+        assert!(status.registered);
+        assert!(!status.command_matches);
+        assert!(!status.state_valid);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn registry_strings_are_decoded_strictly() {
+        assert_eq!(
+            decode_registry_string(&registry_string("abc")),
+            Some("abc".into())
+        );
+        assert_eq!(
+            decode_registry_string(
+                &"abc"
+                    .encode_utf16()
+                    .flat_map(u16::to_le_bytes)
+                    .collect::<Vec<_>>()
+            ),
+            Some("abc".into())
+        );
+        assert_eq!(decode_registry_string(&[b'a', 0, b'b']), None);
+        assert_eq!(decode_registry_string(&[0x00, 0xd8]), None);
+        assert_eq!(
+            decode_registry_string(&[b'a', 0, 0, 0, b'b', 0, 0, 0]),
+            None
+        );
+        assert_eq!(decode_registry_string(&[0, 0]), None);
     }
 
     #[test]

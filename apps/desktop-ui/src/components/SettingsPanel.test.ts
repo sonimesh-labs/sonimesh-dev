@@ -17,6 +17,10 @@ afterEach(() => {
 function settings(overrides: Partial<DesktopSettings> = {}): DesktopSettings {
   return {
     autostartEnabled: false,
+    autostartRegistered: false,
+    autostartUserDisabled: false,
+    autostartCommandMatches: false,
+    autostartStateValid: true,
     hideOnAutostart: true,
     trayLocale: 'en',
     appVersion: '0.1.0',
@@ -151,6 +155,30 @@ describe('SettingsPanel', () => {
     const hideOnAutostart = wrapper.get('[role="switch"][aria-labelledby="hide-on-autostart-label"]')
     expect(hideOnAutostart.attributes('disabled')).toBeDefined()
     expect(hideOnAutostart.element.closest('.settings-row')?.classList.contains('is-disabled')).toBe(true)
+  })
+
+  it('explains when Windows disabled or invalidated the startup entry', async () => {
+    const wrapper = mountPanel({
+      settings: settings({
+        autostartRegistered: true,
+        autostartUserDisabled: true,
+      }),
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('Windows disabled SoniMesh startup')
+
+    await wrapper.setProps({
+      settings: settings({
+        autostartRegistered: true,
+        autostartCommandMatches: false,
+      }),
+    })
+    expect(wrapper.text()).toContain('points to another copy of SoniMesh')
+
+    await wrapper.setProps({
+      settings: settings({ autostartStateValid: false }),
+    })
+    expect(wrapper.text()).toContain('could not be verified')
   })
 
   it('disables all switches while either settings mutation is pending', async () => {
