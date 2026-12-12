@@ -31,6 +31,7 @@ const TRAY_ID: &str = "sonimesh-tray";
 const DESKTOP_PREFERENCES_FILE: &str = "desktop-preferences.json";
 const DESKTOP_PREFERENCES_SCHEMA_VERSION: u32 = 1;
 const EXIT_CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
+const TRAY_STATUS_ID: &str = "tray_status";
 const TRAY_OPEN_ID: &str = "tray_open";
 const TRAY_TOGGLE_MUTE_ID: &str = "tray_toggle_mute";
 const TRAY_STOP_ID: &str = "tray_stop";
@@ -107,6 +108,13 @@ impl Default for TrayPresentation {
             muted: None,
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum TrayMenuEntry {
+    Status(String),
+    Command { id: &'static str, label: String },
+    Separator,
 }
 
 struct TrayState {
@@ -1295,91 +1303,78 @@ fn tray_mute_available(presentation: &TrayPresentation) -> bool {
     presentation.source == TraySource::LocalNetwork && presentation.muted.is_some()
 }
 
+fn tray_menu_entries(presentation: &TrayPresentation) -> Vec<TrayMenuEntry> {
+    let command = |id: &'static str, label: &str| TrayMenuEntry::Command {
+        id,
+        label: label.to_owned(),
+    };
+    let mut items = vec![
+        TrayMenuEntry::Status(format!("SoniMesh · {}", tray_status_text(presentation))),
+        TrayMenuEntry::Separator,
+        command(TRAY_OPEN_ID, &presentation.labels.open),
+    ];
+    if tray_mute_available(presentation) {
+        items.push(command(
+            TRAY_TOGGLE_MUTE_ID,
+            if presentation.muted.unwrap_or(false) {
+                &presentation.labels.unmute
+            } else {
+                &presentation.labels.mute
+            },
+        ));
+    }
+    if presentation.source != TraySource::None {
+        items.push(command(TRAY_STOP_ID, &presentation.labels.stop_receiving));
+    }
+    if presentation.source == TraySource::Bluetooth {
+        items.push(command(
+            TRAY_SOUND_SETTINGS_ID,
+            &presentation.labels.sound_settings,
+        ));
+    }
+    items.push(command(TRAY_SETTINGS_ID, &presentation.labels.settings));
+    items.push(TrayMenuEntry::Separator);
+    items.push(command(TRAY_EXIT_ID, &presentation.labels.exit));
+    items
+}
+
+enum BuiltTrayMenuItem {
+    Item(MenuItem<tauri::Wry>),
+    Separator(PredefinedMenuItem<tauri::Wry>),
+}
+
+impl BuiltTrayMenuItem {
+    fn as_menu_item(&self) -> &dyn tauri::menu::IsMenuItem<tauri::Wry> {
+        match self {
+            Self::Item(item) => item,
+            Self::Separator(item) => item,
+        }
+    }
+}
+
 fn build_tray_menu(
     app: &AppHandle,
     presentation: &TrayPresentation,
 ) -> tauri::Result<Menu<tauri::Wry>> {
-    let status = MenuItem::with_id(
-        app,
-        "tray_status",
-        format!("SoniMesh · {}", tray_status_text(presentation)),
-        false,
-        None::<&str>,
-    )?;
-    let open = MenuItem::with_id(
-        app,
-        TRAY_OPEN_ID,
-        &presentation.labels.open,
-        true,
-        None::<&str>,
-    )?;
-    let mute = tray_mute_available(presentation)
-        .then(|| {
-            MenuItem::with_id(
-                app,
-                TRAY_TOGGLE_MUTE_ID,
-                if presentation.muted.unwrap_or(false) {
-                    &presentation.labels.unmute
-                } else {
-                    &presentation.labels.mute
-                },
-                true,
-                None::<&str>,
-            )
+    let built = tray_menu_entries(presentation)
+        .into_iter()
+        .map(|entry| match entry {
+            TrayMenuEntry::Status(label) => {
+                MenuItem::with_id(app, TRAY_STATUS_ID, label, false, None::<&str>)
+                    .map(BuiltTrayMenuItem::Item)
+            }
+            TrayMenuEntry::Command { id, label } => {
+                MenuItem::with_id(app, id, label, true, None::<&str>).map(BuiltTrayMenuItem::Item)
+            }
+            TrayMenuEntry::Separator => {
+                PredefinedMenuItem::separator(app).map(BuiltTrayMenuItem::Separator)
+            }
         })
-        .transpose()?;
-    let sound_settings = (presentation.source == TraySource::Bluetooth)
-        .then(|| {
-            MenuItem::with_id(
-                app,
-                TRAY_SOUND_SETTINGS_ID,
-                &presentation.labels.sound_settings,
-                true,
-                None::<&str>,
-            )
-        })
-        .transpose()?;
-    let stop = (presentation.source != TraySource::None)
-        .then(|| {
-            MenuItem::with_id(
-                app,
-                TRAY_STOP_ID,
-                &presentation.labels.stop_receiving,
-                true,
-                None::<&str>,
-            )
-        })
-        .transpose()?;
-    let settings = MenuItem::with_id(
-        app,
-        TRAY_SETTINGS_ID,
-        &presentation.labels.settings,
-        true,
-        None::<&str>,
-    )?;
-    let exit = MenuItem::with_id(
-        app,
-        TRAY_EXIT_ID,
-        &presentation.labels.exit,
-        true,
-        None::<&str>,
-    )?;
-    let first_separator = PredefinedMenuItem::separator(app)?;
-    let last_separator = PredefinedMenuItem::separator(app)?;
-    let mut items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
-        vec![&status, &first_separator, &open];
-    if let Some(item) = &mute {
-        items.push(item);
-    }
-    if let Some(item) = &stop {
-        items.push(item);
-    }
-    if let Some(item) = &sound_settings {
-        items.push(item);
-    }
-    items.push(&settings);
-    items.push(&last_separator);
-    items.push(&exit);
+        .collect::<tauri::Result<Vec<_>>>()?;
+    let items = built
+        .iter()
+        .map(BuiltTrayMenuItem::as_menu_item)
+        .collect::<Vec<_>>();
     Menu::with_items(app, &items)
 }
 
@@ -1774,13 +1769,14 @@ fn main() {
 mod tests {
     use super::{
         DesktopCapabilities, DesktopPreferences, DesktopSnapshot, OutputDevice, OutputInventory,
-        OutputTestTone, TrayPresentation, TraySource, TrayStatus, autostart_command, begin_exit,
-        close_request_hides_window, is_autostart_args, load_desktop_preferences,
-        load_selected_output, local_network_tray_state, persist_output_preference,
-        refresh_output_selection, release_failed_exit, resolve_output_selection,
-        save_desktop_preferences, save_selected_output, select_available_output,
-        startup_should_hide, startup_should_repair_autostart, tray_mute_available,
-        usable_lab_addresses, validate_lab_output_id,
+        OutputTestTone, TRAY_EXIT_ID, TRAY_OPEN_ID, TRAY_SETTINGS_ID, TRAY_SOUND_SETTINGS_ID,
+        TRAY_STOP_ID, TRAY_TOGGLE_MUTE_ID, TrayMenuEntry, TrayPresentation, TraySource, TrayStatus,
+        autostart_command, begin_exit, close_request_hides_window, is_autostart_args,
+        load_desktop_preferences, load_selected_output, local_network_tray_state,
+        persist_output_preference, refresh_output_selection, release_failed_exit,
+        resolve_output_selection, save_desktop_preferences, save_selected_output,
+        select_available_output, startup_should_hide, startup_should_repair_autostart, tray_labels,
+        tray_menu_entries, tray_mute_available, usable_lab_addresses, validate_lab_output_id,
     };
     use sonimesh_paired_lab_control::LabSnapshot;
     use sonimesh_platform::RenderSource;
@@ -1885,6 +1881,107 @@ mod tests {
             ..presentation
         }));
         assert!(!tray_mute_available(&TrayPresentation::default()));
+    }
+
+    fn tray_menu_command_ids(presentation: &TrayPresentation) -> Vec<&'static str> {
+        tray_menu_entries(presentation)
+            .into_iter()
+            .filter_map(|entry| match entry {
+                TrayMenuEntry::Command { id, .. } => Some(id),
+                TrayMenuEntry::Status(_) | TrayMenuEntry::Separator => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn tray_menu_exposes_mode_specific_commands_in_documented_order() {
+        let idle = TrayPresentation::default();
+        assert_eq!(
+            tray_menu_command_ids(&idle),
+            vec![TRAY_OPEN_ID, TRAY_SETTINGS_ID, TRAY_EXIT_ID]
+        );
+
+        let local_network = TrayPresentation {
+            source: TraySource::LocalNetwork,
+            muted: Some(false),
+            ..TrayPresentation::default()
+        };
+        assert_eq!(
+            tray_menu_command_ids(&local_network),
+            vec![
+                TRAY_OPEN_ID,
+                TRAY_TOGGLE_MUTE_ID,
+                TRAY_STOP_ID,
+                TRAY_SETTINGS_ID,
+                TRAY_EXIT_ID,
+            ]
+        );
+
+        let bluetooth = TrayPresentation {
+            source: TraySource::Bluetooth,
+            ..TrayPresentation::default()
+        };
+        assert_eq!(
+            tray_menu_command_ids(&bluetooth),
+            vec![
+                TRAY_OPEN_ID,
+                TRAY_STOP_ID,
+                TRAY_SOUND_SETTINGS_ID,
+                TRAY_SETTINGS_ID,
+                TRAY_EXIT_ID,
+            ]
+        );
+
+        let entries = tray_menu_entries(&local_network);
+        assert!(matches!(entries.first(), Some(TrayMenuEntry::Status(_))));
+        assert!(matches!(entries.get(1), Some(TrayMenuEntry::Separator)));
+        assert!(matches!(
+            entries.get(entries.len() - 2),
+            Some(TrayMenuEntry::Separator)
+        ));
+        assert!(matches!(
+            entries.last(),
+            Some(TrayMenuEntry::Command {
+                id: TRAY_EXIT_ID,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn tray_labels_cover_every_supported_locale() {
+        let english = tray_labels("en");
+        for locale in ["zh-Hans", "zh-Hant", "ja", "ko", "es", "pt-BR"] {
+            let labels = tray_labels(locale);
+            for (name, translated, fallback) in [
+                ("waiting", &labels.waiting, &english.waiting),
+                ("connected", &labels.connected, &english.connected),
+                ("stopped", &labels.stopped, &english.stopped),
+                ("error", &labels.error, &english.error),
+                ("open", &labels.open, &english.open),
+                ("mute", &labels.mute, &english.mute),
+                ("unmute", &labels.unmute, &english.unmute),
+                (
+                    "stop_receiving",
+                    &labels.stop_receiving,
+                    &english.stop_receiving,
+                ),
+                (
+                    "sound_settings",
+                    &labels.sound_settings,
+                    &english.sound_settings,
+                ),
+                ("settings", &labels.settings, &english.settings),
+                ("exit", &labels.exit, &english.exit),
+            ] {
+                assert!(!translated.trim().is_empty(), "{locale} has empty {name}");
+                assert_ne!(
+                    translated, fallback,
+                    "{locale} is missing tray translation for {name}"
+                );
+            }
+        }
+        assert_eq!(tray_labels("unsupported-locale"), english);
     }
 
     #[test]
