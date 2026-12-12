@@ -35,8 +35,9 @@ download the archive for your platform:
 
 Pushing a tag such as `0.1.0-alpha.1` runs the complete validation and packaging
 chain, then creates a GitHub Release after every required job succeeds. Release
-archive names use the form `sonimesh-<platform>-<tag>.zip`. Releases whose tag
-contains a hyphen are marked as prereleases.
+assets are uploaded as independent files without an outer wrapper archive.
+Existing portable package formats remain unchanged. Releases whose tag contains
+a hyphen are marked as prereleases.
 
 See the [build guide](docs/build.md#tagged-releases) for installation,
 requirements, and checksum verification. Linux and macOS are experimental

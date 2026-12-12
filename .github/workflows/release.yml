@@ -39,7 +39,7 @@ jobs:
         with:
           pattern: sonimesh-*
           path: release-assets
-      - name: Prepare release archives
+      - name: Prepare independent release files
         shell: bash
         run: |
           set -euo pipefail
@@ -50,21 +50,42 @@ jobs:
             exit 1
           fi
           mkdir release
+          short_sha="${GITHUB_SHA:0:7}"
           for artifact_dir in "${artifact_dirs[@]}"; do
             artifact_name="$(basename "$artifact_dir")"
             platform="${artifact_name#sonimesh-}"
             platform="${platform%-"$GITHUB_SHA"}"
-            (
-              cd "$artifact_dir"
-              zip -qr "../../release/sonimesh-${platform}-${GITHUB_REF_NAME}.zip" .
-            )
+            while IFS= read -r -d '' source; do
+              file_name="$(basename "$source")"
+              case "$file_name" in
+                README.txt|BUILD-INFO.json|SHA256SUMS)
+                  continue
+                  ;;
+              esac
+              file_name="${file_name//-$short_sha-/-}"
+              file_name="${file_name//-lab-/-}"
+              if [[ "$file_name" == *"$short_sha"* ]]; then
+                echo "Release asset still contains the short commit: $source" >&2
+                exit 1
+              fi
+              if [[ "$file_name" == *-lab-* ]]; then
+                echo "Release asset still contains the lab marker: $source" >&2
+                exit 1
+              fi
+              destination="release/${file_name}"
+              if [[ -e "$destination" ]]; then
+                echo "Release asset name collision: $destination" >&2
+                exit 1
+              fi
+              cp -p "$source" "$destination"
+            done < <(find "$artifact_dir" -type f -print0 | sort -z)
           done
           (
             cd release
-            sha256sum ./*.zip > SHA256SUMS
+            sha256sum ./* > SHA256SUMS
           )
           ls -lh release
-      - name: Create GitHub Release
+      - name: Create or replace GitHub Release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -80,7 +101,10 @@ jobs:
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then
             prerelease_args+=(--prerelease)
           fi
-          gh release create "$GITHUB_REF_NAME" release/*.zip release/SHA256SUMS \
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release delete "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --yes
+          fi
+          gh release create "$GITHUB_REF_NAME" release/* \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --generate-notes \

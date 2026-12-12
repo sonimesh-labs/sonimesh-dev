@@ -115,14 +115,18 @@ inputs are uploaded on failure.
 
 Pushing a tag runs `Release CI` through the same complete validation and
 packaging chain as a manual build. After every required job succeeds, CI creates
-a GitHub Release containing one ZIP per platform plus `SHA256SUMS`. Tags that
-contain a hyphen, such as `0.1.0-alpha.1`, are marked as prereleases.
+a GitHub Release containing the platform files as independent assets plus one
+global `SHA256SUMS`. There is no outer wrapper archive; the Windows portable ZIP
+and Linux/macOS portable tar.gz files remain because they are product formats.
+Tags that contain a hyphen, such as `0.1.0-alpha.1`, are marked as prereleases.
 
 Release assets remain available after the shorter-lived Actions artifacts
-expire. Each release archive wraps the files from its matching
-`sonimesh-<platform>-<full commit>` artifact. Download the release archive and
-verify the outer archive against `SHA256SUMS`; the platform-specific
-`SHA256SUMS` remains inside the archive for the packaged files.
+expire. Files from each matching `sonimesh-<platform>-<full commit>` artifact
+are uploaded directly, except for the per-artifact `README.txt`,
+`BUILD-INFO.json`, and `SHA256SUMS` metadata. Release filenames omit the short
+commit and `-lab-` marker because the Release tag and notes already identify the
+source and test status. Re-running CI for an existing tag replaces that tag's
+previous Release. Verify the downloaded files against the global `SHA256SUMS`.
 
 ## Manual CI test packages
 

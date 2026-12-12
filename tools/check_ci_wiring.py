@@ -450,11 +450,31 @@ def release_wiring_errors(release_text: str) -> list[str]:
         isinstance(step, dict)
         and "gh release create" in step.get("run", "")
         and '"$GITHUB_REF_NAME"' in step.get("run", "")
-        and "release/*.zip" in step.get("run", "")
+        and "release/* " in step.get("run", "") + " "
+        and "release/*.zip" not in step.get("run", "")
         for step in steps
     )
     if not publishes_release:
-        errors.append("GitHub Release must publish release archives")
+        errors.append("GitHub Release must publish independent files")
+    release_scripts = "\n".join(
+        step.get("run", "") for step in steps if isinstance(step, dict)
+    )
+    if "zip -" in release_scripts:
+        errors.append("GitHub Release must not create wrapper archives")
+    if not all(
+        name in release_scripts and "continue" in release_scripts
+        for name in ("README.txt", "BUILD-INFO.json")
+    ):
+        errors.append("GitHub Release must omit per-artifact metadata files")
+    if (
+        "short_sha" not in release_scripts
+        or '"${file_name//-$short_sha-/-}"' not in release_scripts
+    ):
+        errors.append("GitHub Release filenames must omit the short commit")
+    if '"${file_name//-lab-/-}"' not in release_scripts:
+        errors.append("GitHub Release filenames must omit the lab marker")
+    if "gh release delete" not in release_scripts:
+        errors.append("GitHub Release must replace an existing release")
     return errors
 
 
@@ -618,8 +638,19 @@ def wired_release_document() -> dict:
                     },
                     {
                         "run": (
+                            "case \"$file_name\" in "
+                            "README.txt|BUILD-INFO.json|SHA256SUMS) continue;; esac\n"
+                            "short_sha=\"${GITHUB_SHA:0:7}\"\n"
+                            'file_name="${file_name//-$short_sha-/-}"\n'
+                            'file_name="${file_name//-lab-/-}"\n'
+                            'cp "$source" "release/$destination"'
+                        ),
+                    },
+                    {
+                        "run": (
+                            'gh release delete "$GITHUB_REF_NAME" --yes\n'
                             "gh release create \"$GITHUB_REF_NAME\" "
-                            "release/*.zip release/SHA256SUMS --verify-tag"
+                            "release/* --verify-tag"
                         )
                     },
                 ],
@@ -888,10 +919,68 @@ class CiWiringTests(unittest.TestCase):
             self.release_errors(),
         )
 
-    def test_release_must_publish_archives(self) -> None:
+    def test_release_must_publish_independent_files(self) -> None:
         self.release["jobs"]["release"]["steps"][-1]["run"] = "echo skip"
         self.assertIn(
-            "GitHub Release must publish release archives",
+            "GitHub Release must publish independent files",
+            self.release_errors(),
+        )
+
+    def test_release_must_not_wrap_assets_in_zip(self) -> None:
+        self.release["jobs"]["release"]["steps"].insert(
+            1, {"run": 'zip -qr "release/assets.zip" .'}
+        )
+        self.assertIn(
+            "GitHub Release must not create wrapper archives",
+            self.release_errors(),
+        )
+
+    def test_release_must_omit_per_artifact_metadata(self) -> None:
+        self.release["jobs"]["release"]["steps"][1]["run"] = (
+            'cp "$source" "release/$destination"'
+        )
+        self.assertIn(
+            "GitHub Release must omit per-artifact metadata files",
+            self.release_errors(),
+        )
+
+    def test_release_filenames_must_omit_short_commit(self) -> None:
+        self.release["jobs"]["release"]["steps"][1]["run"] = (
+            "case \"$file_name\" in "
+            "README.txt|BUILD-INFO.json|SHA256SUMS) continue;; esac\n"
+            'cp "$source" "release/$destination"'
+        )
+        self.assertIn(
+            "GitHub Release filenames must omit the short commit",
+            self.release_errors(),
+        )
+
+    def test_release_filenames_must_omit_lab_marker(self) -> None:
+        self.release["jobs"]["release"]["steps"][1]["run"] = (
+            "case \"$file_name\" in "
+            "README.txt|BUILD-INFO.json|SHA256SUMS) continue;; esac\n"
+            "short_sha=\"${GITHUB_SHA:0:7}\"\n"
+            'file_name="${file_name//-$short_sha-/-}"\n'
+            "gh release delete \"$GITHUB_REF_NAME\" --yes"
+        )
+        self.assertIn(
+            "GitHub Release filenames must omit the lab marker",
+            self.release_errors(),
+        )
+
+    def test_release_must_replace_an_existing_release(self) -> None:
+        self.release["jobs"]["release"]["steps"][1]["run"] = (
+            "case \"$file_name\" in "
+            "README.txt|BUILD-INFO.json|SHA256SUMS) continue;; esac\n"
+            "short_sha=\"${GITHUB_SHA:0:7}\"\n"
+            'file_name="${file_name//-$short_sha-/-}"\n'
+            'file_name="${file_name//-lab-/-}"'
+        )
+        self.release["jobs"]["release"]["steps"][2]["run"] = (
+            'gh release create "$GITHUB_REF_NAME" release/* --verify-tag'
+        )
+        self.assertIn(
+            "GitHub Release must replace an existing release",
             self.release_errors(),
         )
 
