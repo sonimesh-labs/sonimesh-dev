@@ -2580,6 +2580,27 @@ mod tests {
     }
 
     #[test]
+    fn main_window_can_listen_for_tray_events() {
+        let capability: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/default.json"))
+                .expect("desktop capability should be valid JSON");
+        assert_eq!(
+            capability["windows"],
+            serde_json::json!(["main"]),
+            "the event capability must target the main window"
+        );
+        let permissions = capability["permissions"]
+            .as_array()
+            .expect("desktop capability permissions should be an array");
+        for permission in ["core:event:allow-listen", "core:event:allow-unlisten"] {
+            assert!(
+                permissions.iter().any(|candidate| candidate == permission),
+                "missing desktop event permission: {permission}"
+            );
+        }
+    }
+
+    #[test]
     fn close_requests_are_always_prevented_and_hide_only_when_not_exiting() {
         assert_eq!(close_request_action(false), CloseRequestAction::HideToTray);
         assert_eq!(
