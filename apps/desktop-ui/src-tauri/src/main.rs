@@ -1782,6 +1782,19 @@ fn build_tray_menu(
     Menu::with_items(app, &items)
 }
 
+fn tray_icon_asset(scale_factor: f64) -> &'static [u8] {
+    let target_size = (16.0 * scale_factor.max(1.0)).round() as u32;
+    match target_size {
+        0..=16 => include_bytes!("../icons/tray-icon-16.png"),
+        17..=20 => include_bytes!("../icons/tray-icon-20.png"),
+        21..=24 => include_bytes!("../icons/tray-icon-24.png"),
+        25..=28 => include_bytes!("../icons/tray-icon-28.png"),
+        29..=32 => include_bytes!("../icons/tray-icon-32.png"),
+        33..=40 => include_bytes!("../icons/tray-icon-40.png"),
+        _ => include_bytes!("../icons/tray-icon-48.png"),
+    }
+}
+
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let presentation = app
         .state::<TrayState>()
@@ -1790,7 +1803,13 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         .map_err(|_| tauri::Error::Io(std::io::Error::other("tray state is unavailable")))?
         .clone();
     let menu = build_tray_menu(app, &presentation)?;
-    let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/icon.ico"))?;
+    let scale_factor = app
+        .get_webview_window(MAIN_WINDOW_LABEL)
+        .and_then(|window| window.primary_monitor().ok().flatten())
+        .map_or(1.0, |monitor| monitor.scale_factor());
+    // Tauri decodes an ICO to one bitmap, so use a simplified tray-specific
+    // image at the nearest Windows icon size instead of scaling the full logo.
+    let icon = tauri::image::Image::from_bytes(tray_icon_asset(scale_factor))?;
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon)
         .tooltip(tray_tooltip(&presentation))
@@ -2884,6 +2903,26 @@ mod tests {
             }
         }
         assert_eq!(tray_labels("unsupported-locale"), english);
+    }
+
+    #[test]
+    fn tray_icon_asset_tracks_windows_scale_factor() {
+        for (scale_factor, expected_size) in [
+            (1.0, 16),
+            (1.25, 20),
+            (1.5, 24),
+            (1.75, 28),
+            (2.0, 32),
+            (2.5, 40),
+            (3.0, 48),
+        ] {
+            let image =
+                tauri::image::Image::from_bytes(crate::tray_icon_asset(scale_factor)).unwrap();
+            assert_eq!(
+                (image.width(), image.height()),
+                (expected_size, expected_size)
+            );
+        }
     }
 
     #[test]
