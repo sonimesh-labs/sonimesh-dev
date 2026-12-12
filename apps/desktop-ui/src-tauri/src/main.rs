@@ -31,6 +31,7 @@ const TRAY_ID: &str = "sonimesh-tray";
 const DESKTOP_PREFERENCES_FILE: &str = "desktop-preferences.json";
 const DESKTOP_PREFERENCES_SCHEMA_VERSION: u32 = 1;
 const EXIT_CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
+const EXIT_TOTAL_CLEANUP_TIMEOUT: Duration = Duration::from_secs(7);
 const TRAY_STATUS_ID: &str = "tray_status";
 const TRAY_OPEN_ID: &str = "tray_open";
 const TRAY_TOGGLE_MUTE_ID: &str = "tray_toggle_mute";
@@ -1278,12 +1279,27 @@ fn cleanup_runtime_best_effort(app: &AppHandle) {
     }
 }
 
+fn cleanup_runtime_best_effort_in_background(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || cleanup_runtime_best_effort(&app));
+}
+
 fn cleanup_runtime_for_exit(app: &AppHandle) -> bool {
     let bluetooth = app.state::<BluetoothReceiver>();
     bluetooth.begin_shutdown();
     let shell_stopped = stop_shell_runtime_blocking(app, EXIT_CLEANUP_TIMEOUT);
     let bluetooth_stopped = bluetooth.shutdown_blocking(EXIT_CLEANUP_TIMEOUT);
     shell_stopped && bluetooth_stopped
+}
+
+async fn await_exit_cleanup(
+    cleanup: tauri::async_runtime::JoinHandle<bool>,
+    timeout: Duration,
+) -> bool {
+    match tokio::time::timeout(timeout, cleanup).await {
+        Ok(Ok(cleaned)) => cleaned,
+        Ok(Err(_)) | Err(_) => false,
+    }
 }
 
 fn request_app_exit(app: &AppHandle) {
@@ -1295,10 +1311,9 @@ fn request_app_exit(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let cleanup_app = app.clone();
-        let cleaned =
-            tauri::async_runtime::spawn_blocking(move || cleanup_runtime_for_exit(&cleanup_app))
-                .await
-                .unwrap_or(false);
+        let cleanup =
+            tauri::async_runtime::spawn_blocking(move || cleanup_runtime_for_exit(&cleanup_app));
+        let cleaned = await_exit_cleanup(cleanup, EXIT_TOTAL_CLEANUP_TIMEOUT).await;
         if let Some(diagnostic) = exit_cleanup_diagnostic(cleaned) {
             eprintln!("{diagnostic}");
         }
@@ -1791,9 +1806,7 @@ fn main() {
                     let _ = hide_main_window(app);
                 }
             }
-            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => {
-                cleanup_runtime_best_effort(app);
-            }
+            tauri::RunEvent::Exit => cleanup_runtime_best_effort_in_background(app),
             _ => {}
         });
 }
@@ -1804,13 +1817,14 @@ mod tests {
         CloseRequestAction, DesktopCapabilities, DesktopPreferences, DesktopSnapshot,
         OpenSettingsRequest, OutputDevice, OutputInventory, OutputTestTone, TRAY_EXIT_ID,
         TRAY_OPEN_ID, TRAY_SETTINGS_ID, TRAY_SOUND_SETTINGS_ID, TRAY_STOP_ID, TRAY_TOGGLE_MUTE_ID,
-        TrayMenuEntry, TrayPresentation, TraySource, TrayStatus, autostart_command, begin_exit,
-        close_request_action, exit_cleanup_diagnostic, is_autostart_args, load_desktop_preferences,
-        load_selected_output, local_network_tray_state, persist_output_preference,
-        refresh_output_selection, resolve_output_selection, save_desktop_preferences,
-        save_selected_output, select_available_output, startup_should_hide,
-        startup_should_repair_autostart, tray_labels, tray_menu_entries, tray_mute_available,
-        update_autostart_state, usable_lab_addresses, validate_lab_output_id,
+        TrayMenuEntry, TrayPresentation, TraySource, TrayStatus, autostart_command,
+        await_exit_cleanup, begin_exit, close_request_action, exit_cleanup_diagnostic,
+        is_autostart_args, load_desktop_preferences, load_selected_output,
+        local_network_tray_state, persist_output_preference, refresh_output_selection,
+        resolve_output_selection, save_desktop_preferences, save_selected_output,
+        select_available_output, startup_should_hide, startup_should_repair_autostart, tray_labels,
+        tray_menu_entries, tray_mute_available, update_autostart_state, usable_lab_addresses,
+        validate_lab_output_id,
     };
     use sonimesh_paired_lab_control::LabSnapshot;
     use sonimesh_platform::RenderSource;
@@ -1893,6 +1907,33 @@ mod tests {
                 .unwrap()
                 .contains("terminating with partial cleanup")
         );
+    }
+
+    #[test]
+    fn explicit_exit_cleanup_wait_is_bounded() {
+        let (release, wait) = std::sync::mpsc::channel();
+        let cleanup = tauri::async_runtime::spawn_blocking(move || {
+            let _ = wait.recv();
+            false
+        });
+        let cleaned = tauri::async_runtime::block_on(await_exit_cleanup(
+            cleanup,
+            std::time::Duration::from_millis(20),
+        ));
+
+        assert!(!cleaned);
+        release.send(()).expect("release cleanup worker");
+    }
+
+    #[test]
+    fn explicit_exit_cleanup_returns_the_completion_state() {
+        let cleanup = tauri::async_runtime::spawn_blocking(|| true);
+        let cleaned = tauri::async_runtime::block_on(await_exit_cleanup(
+            cleanup,
+            std::time::Duration::from_secs(1),
+        ));
+
+        assert!(cleaned);
     }
 
     #[test]

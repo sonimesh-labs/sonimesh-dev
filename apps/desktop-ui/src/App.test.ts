@@ -614,6 +614,35 @@ describe('receiver app', () => {
     await wrapper.get('.toast-close').trigger('click')
     expect(wrapper.find('.toast').exists()).toBe(false)
   })
+  it('pauses notification dismissal while hovered or focused', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText: vi.fn().mockResolvedValue(undefined) } } }))
+      const wrapper = mount(App, { attachTo: document.body })
+      await flushPromises()
+      await wrapper.findAll('button').find(button => button.text() === 'Copy invitation instead')!.trigger('click')
+      await flushPromises()
+      const toast = wrapper.get('.toast-success')
+
+      await toast.trigger('mouseenter')
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(wrapper.find('.toast-success').exists()).toBe(true)
+
+      await toast.trigger('mouseleave')
+      toast.get<HTMLButtonElement>('.toast-close').element.focus()
+      await toast.trigger('focusin')
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(wrapper.find('.toast-success').exists()).toBe(true)
+
+      await toast.trigger('focusout', { relatedTarget: document.body })
+      await vi.advanceTimersByTimeAsync(4_999)
+      expect(wrapper.find('.toast-success').exists()).toBe(true)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(wrapper.find('.toast-success').exists()).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
   it('ignores a clipboard result for an invitation that has been withdrawn', async () => {
     let finishCopy!: () => void
     vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText: vi.fn(() => new Promise<void>(resolve => { finishCopy = resolve })) } } }))

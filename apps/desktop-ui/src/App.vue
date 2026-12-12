@@ -21,7 +21,11 @@ interface Toast {
   kind: ToastKind
   title: string
   message: string
-  timer: ReturnType<typeof setTimeout>
+  timer: ReturnType<typeof setTimeout> | null
+  remaining: number
+  expiresAt: number
+  hovered: boolean
+  focused: boolean
 }
 
 const { snapshot, busy, refreshing, snapshotError, controlError, outputInventoryError, refresh, refreshOutputDevices, selectOutput, testOutput, outputTestStatus,
@@ -88,23 +92,67 @@ const customWindowChrome = hasCustomWindowChrome()
 function dismissToast(id: number) {
   const index = toasts.value.findIndex(toast => toast.id === id)
   if (index === -1) return
-  clearTimeout(toasts.value[index]!.timer)
+  const toast = toasts.value[index]!
+  if (toast.timer !== null) clearTimeout(toast.timer)
   toasts.value.splice(index, 1)
+}
+
+function scheduleToast(toast: Toast) {
+  if (toast.timer !== null || toast.hovered || toast.focused) return
+  toast.expiresAt = Date.now() + toast.remaining
+  toast.timer = setTimeout(() => dismissToast(toast.id), toast.remaining)
+}
+
+function pauseToast(id: number) {
+  const toast = toasts.value.find(item => item.id === id)
+  if (!toast || toast.timer === null) return
+  clearTimeout(toast.timer)
+  toast.timer = null
+  toast.remaining = Math.max(0, toast.expiresAt - Date.now())
+}
+
+function setToastHovered(id: number, hovered: boolean) {
+  const toast = toasts.value.find(item => item.id === id)
+  if (!toast) return
+  toast.hovered = hovered
+  if (hovered) pauseToast(id)
+  else scheduleToast(toast)
+}
+
+function setToastFocused(id: number, focused: boolean) {
+  const toast = toasts.value.find(item => item.id === id)
+  if (!toast) return
+  toast.focused = focused
+  if (focused) pauseToast(id)
+  else scheduleToast(toast)
+}
+
+function handleToastFocusOut(id: number, event: FocusEvent) {
+  const next = event.relatedTarget
+  const container = event.currentTarget
+  if (container instanceof Node && next instanceof Node && container.contains(next)) return
+  setToastFocused(id, false)
 }
 
 function notify(kind: ToastKind, message: string, options: { title?: string, duration?: number } = {}) {
   const id = toastSequence += 1
+  const duration = options.duration ?? 5000
   const toast: Toast = {
     id,
     kind,
     title: options.title ?? '',
     message,
-    timer: setTimeout(() => dismissToast(id), options.duration ?? 5000),
+    timer: null,
+    remaining: duration,
+    expiresAt: 0,
+    hovered: false,
+    focused: false,
   }
   toasts.value.push(toast)
+  scheduleToast(toast)
   while (toasts.value.length > MAX_TOASTS) {
     const oldest = toasts.value[0]!
-    clearTimeout(oldest.timer)
+    if (oldest.timer !== null) clearTimeout(oldest.timer)
     toasts.value.shift()
   }
 }
@@ -134,7 +182,9 @@ onBeforeUnmount(() => {
   disposed = true
   document.removeEventListener('pointerdown', closeOutputOnOutsidePress)
   unlistenOpenSettings?.()
-  for (const toast of toasts.value) clearTimeout(toast.timer)
+  for (const toast of toasts.value) {
+    if (toast.timer !== null) clearTimeout(toast.timer)
+  }
 })
 
 const preview = computed(() => snapshot.value?.previewAdapter === true)
@@ -876,7 +926,18 @@ async function copyInvitation() {
     />
 
     <TransitionGroup name="toast" tag="div" class="toast-stack" role="region" :aria-label="t('Notifications')">
-      <div v-for="toast in toasts" :key="toast.id" class="toast" :class="`toast-${toast.kind}`" :role="toast.kind === 'error' ? 'alert' : 'status'">
+      <div
+        v-for="toast in toasts"
+        :key="toast.id"
+        class="toast"
+        :class="`toast-${toast.kind}`"
+        :role="toast.kind === 'error' ? 'alert' : 'status'"
+        :data-toast-id="toast.id"
+        @mouseenter="setToastHovered(toast.id, true)"
+        @mouseleave="setToastHovered(toast.id, false)"
+        @focusin="setToastFocused(toast.id, true)"
+        @focusout="handleToastFocusOut(toast.id, $event)"
+      >
         <CircleCheck v-if="toast.kind === 'success'" :size="16" aria-hidden="true" />
         <CircleAlert v-else-if="toast.kind === 'error'" :size="16" aria-hidden="true" />
         <Info v-else :size="16" aria-hidden="true" />
