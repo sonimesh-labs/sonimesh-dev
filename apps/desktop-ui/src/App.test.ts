@@ -128,6 +128,28 @@ describe('receiver app', () => {
     }
   })
 
+  it('does not repeat automatic preparation while waiting for a network choice', async () => {
+    bridge.labHosts.mockResolvedValue(['192.168.1.5', '10.0.0.2'])
+    vi.useFakeTimers()
+    try {
+      const wrapper = mount(App)
+      await flushPromises()
+
+      expect(wrapper.find('#connection-options').exists()).toBe(true)
+      expect(bridge.labStart).not.toHaveBeenCalled()
+      expect(bridge.labHosts).toHaveBeenCalledOnce()
+      expect(wrapper.text()).not.toContain('Preparing connection…')
+
+      await vi.advanceTimersByTimeAsync(3000)
+      await flushPromises()
+
+      expect(bridge.labHosts).toHaveBeenCalledOnce()
+      expect(wrapper.text()).not.toContain('Preparing connection…')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('hides Bluetooth when the native platform does not support it', async () => {
     snapshot.capabilities!.bluetooth = false
     const wrapper = mount(App)

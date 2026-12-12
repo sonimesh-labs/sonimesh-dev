@@ -630,7 +630,7 @@ watch(() => [snapshot.value, startupContext.value] as const, ([next, context]) =
   }
   if (!next.outputDevices.length) return
   void prepare('', context.fromAutostart).then(started => {
-    if (!disposed && (started || controlError.value)) attempted.value = true
+    if (!disposed && (started || controlError.value || connectionOptions.value)) attempted.value = true
   })
 })
 
