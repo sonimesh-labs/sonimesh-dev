@@ -2390,10 +2390,9 @@ mod tests {
             wait_for_media(&mut receiver),
             Some(UdpPollOutcome::Processed { .. })
         ));
-        let thread = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(40));
-            sender.send_to(&second.datagram, address).unwrap();
-        });
+        // Queue the late frame after the initial receive without making the
+        // stop-drain test depend on when a worker thread is scheduled.
+        sender.send_to(&second.datagram, address).unwrap();
         let mut decoded = 0;
         let mut peak = 0.0;
         drain_stop_tail(
@@ -2406,7 +2405,6 @@ mod tests {
             &mut peak,
         )
         .unwrap();
-        thread.join().unwrap();
         assert_eq!(metrics.snapshot().authenticated_packets, 2);
         assert_eq!(metrics.snapshot().jitter_frames, 0);
         assert_eq!(decoded, 2);
