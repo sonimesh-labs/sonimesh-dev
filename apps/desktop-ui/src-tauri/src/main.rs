@@ -54,6 +54,21 @@ struct LifecycleState {
     exiting: AtomicBool,
 }
 
+#[derive(Default)]
+struct OpenSettingsRequest {
+    pending: AtomicBool,
+}
+
+impl OpenSettingsRequest {
+    fn request(&self) {
+        self.pending.store(true, Ordering::Release);
+    }
+
+    fn take(&self) -> bool {
+        self.pending.swap(false, Ordering::AcqRel)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TrayStatus {
     Waiting,
@@ -619,6 +634,11 @@ fn desktop_sync_tray_locale(
 }
 
 #[tauri::command]
+fn desktop_take_pending_open_settings(request: tauri::State<'_, OpenSettingsRequest>) -> bool {
+    request.take()
+}
+
+#[tauri::command]
 fn desktop_open_startup_settings() -> Result<(), String> {
     #[cfg(windows)]
     {
@@ -668,28 +688,28 @@ fn query_autostart(app: &AppHandle) -> Result<bool, String> {
 
 fn set_autostart(app: &AppHandle, enabled: bool) -> Result<bool, String> {
     let previous = query_autostart(app)?;
-    let result = if enabled {
-        enable_autostart(app)
-    } else {
-        disable_autostart(app)
-    };
-    if result.is_err() {
-        let _ = restore_autostart(app, previous);
-    }
-    result.map(|()| enabled)
+    update_autostart_state(previous, enabled, |requested| {
+        if requested {
+            enable_autostart(app)
+        } else {
+            disable_autostart(app)
+        }
+    })
 }
 
-fn restore_autostart(app: &AppHandle, enabled: bool) -> Result<(), String> {
-    let manager = app.autolaunch();
-    if enabled {
-        manager
-            .enable()
-            .map_err(|error| format!("Could not restore startup: {error}"))?;
-        repair_autostart_command()
-    } else {
-        manager
-            .disable()
-            .map_err(|error| format!("Could not restore startup: {error}"))
+fn update_autostart_state(
+    previous: bool,
+    requested: bool,
+    mut transition: impl FnMut(bool) -> Result<(), String>,
+) -> Result<bool, String> {
+    match transition(requested) {
+        Ok(()) => Ok(requested),
+        Err(error) => match transition(previous) {
+            Ok(()) => Err(error),
+            Err(restore_error) => Err(format!(
+                "{error} The previous startup setting could not be restored: {restore_error}"
+            )),
+        },
     }
 }
 
@@ -698,20 +718,11 @@ fn enable_autostart(app: &AppHandle) -> Result<(), String> {
     manager
         .enable()
         .map_err(|error| format!("Could not enable startup: {error}"))?;
-    if let Err(error) = repair_autostart_command() {
-        let _ = manager.disable();
-        return Err(error);
-    }
+    repair_autostart_command()?;
     match query_autostart(app) {
         Ok(true) => Ok(()),
-        Ok(false) => {
-            let _ = manager.disable();
-            Err("Windows did not keep the SoniMesh startup setting enabled.".into())
-        }
-        Err(error) => {
-            let _ = manager.disable();
-            Err(error)
-        }
+        Ok(false) => Err("Windows did not keep the SoniMesh startup setting enabled.".into()),
+        Err(error) => Err(error),
     }
 }
 
@@ -1194,16 +1205,28 @@ fn startup_should_repair_autostart(
     autostart_enabled && !from_autostart && !debug_build
 }
 
-fn close_request_hides_window(exiting: bool) -> bool {
-    !exiting
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CloseRequestAction {
+    HideToTray,
+    IgnoreWhileExiting,
+}
+
+fn close_request_action(exiting: bool) -> CloseRequestAction {
+    if exiting {
+        CloseRequestAction::IgnoreWhileExiting
+    } else {
+        CloseRequestAction::HideToTray
+    }
 }
 
 fn begin_exit(exiting: &AtomicBool) -> bool {
     !exiting.swap(true, Ordering::AcqRel)
 }
 
-fn release_failed_exit(exiting: &AtomicBool) {
-    exiting.store(false, Ordering::Release);
+fn exit_cleanup_diagnostic(cleaned: bool) -> Option<&'static str> {
+    (!cleaned).then_some(
+        "SoniMesh exit cleanup reached its bounded timeout; terminating with partial cleanup.",
+    )
 }
 
 fn stop_shell_runtime_blocking(app: &AppHandle, timeout: Duration) -> bool {
@@ -1276,12 +1299,10 @@ fn request_app_exit(app: &AppHandle) {
             tauri::async_runtime::spawn_blocking(move || cleanup_runtime_for_exit(&cleanup_app))
                 .await
                 .unwrap_or(false);
-        if !cleaned {
-            eprintln!("SoniMesh exit cleanup reached its bounded timeout.");
-            release_failed_exit(&app.state::<LifecycleState>().exiting);
-            mark_tray_action_failed(&app);
-            return;
+        if let Some(diagnostic) = exit_cleanup_diagnostic(cleaned) {
+            eprintln!("{diagnostic}");
         }
+        // Explicit exit is terminal: never leave a half-closed receiver and tray behind.
         app.exit(0);
     });
 }
@@ -1610,6 +1631,18 @@ fn stop_tray_reception(app: &AppHandle) {
     });
 }
 
+fn request_open_settings(app: &AppHandle) {
+    app.state::<OpenSettingsRequest>().request();
+    if show_main_window(app).is_err() {
+        let _ = app.state::<OpenSettingsRequest>().take();
+        mark_tray_action_failed(app);
+        return;
+    }
+    if app.emit("desktop-open-settings", ()).is_err() {
+        mark_tray_action_failed(app);
+    }
+}
+
 fn main() {
     let startup_context = StartupContext {
         from_autostart: is_autostart_args(&std::env::args().collect::<Vec<_>>()),
@@ -1627,6 +1660,7 @@ fn main() {
                 .build(),
         )
         .manage(LifecycleState::default())
+        .manage(OpenSettingsRequest::default())
         .manage(startup_context)
         .manage(BluetoothReceiver::default())
         .on_menu_event(|app, event| {
@@ -1643,13 +1677,7 @@ fn main() {
                     mark_tray_action_failed(app);
                 }
             } else if event.id() == TRAY_SETTINGS_ID {
-                if show_main_window(app).is_ok() {
-                    if app.emit("desktop-open-settings", ()).is_err() {
-                        mark_tray_action_failed(app);
-                    }
-                } else {
-                    mark_tray_action_failed(app);
-                }
+                request_open_settings(app);
             } else if event.id() == TRAY_EXIT_ID {
                 request_app_exit(app);
             }
@@ -1695,7 +1723,10 @@ fn main() {
                 cfg!(debug_assertions),
             ) {
                 // Refresh the registered executable path after portable or installed-path moves.
-                let _ = enable_autostart(app.handle());
+                // Do not disable an existing registration if this best-effort refresh fails.
+                if let Err(error) = repair_autostart_command() {
+                    eprintln!("Could not refresh the SoniMesh startup command: {error}");
+                }
             }
             let tray_state = TrayState::default();
             tray_state
@@ -1723,6 +1754,7 @@ fn main() {
             desktop_set_autostart,
             desktop_set_hide_on_autostart,
             desktop_sync_tray_locale,
+            desktop_take_pending_open_settings,
             desktop_open_startup_settings,
             desktop_snapshot,
             desktop_open_sound_settings,
@@ -1749,12 +1781,13 @@ fn main() {
                 event: tauri::WindowEvent::CloseRequested { api, .. },
                 ..
             } if label == MAIN_WINDOW_LABEL => {
-                if close_request_hides_window(
+                let action = close_request_action(
                     app.state::<LifecycleState>()
                         .exiting
                         .load(Ordering::Acquire),
-                ) {
-                    api.prevent_close();
+                );
+                api.prevent_close();
+                if action == CloseRequestAction::HideToTray {
                     let _ = hide_main_window(app);
                 }
             }
@@ -1768,15 +1801,16 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        DesktopCapabilities, DesktopPreferences, DesktopSnapshot, OutputDevice, OutputInventory,
-        OutputTestTone, TRAY_EXIT_ID, TRAY_OPEN_ID, TRAY_SETTINGS_ID, TRAY_SOUND_SETTINGS_ID,
-        TRAY_STOP_ID, TRAY_TOGGLE_MUTE_ID, TrayMenuEntry, TrayPresentation, TraySource, TrayStatus,
-        autostart_command, begin_exit, close_request_hides_window, is_autostart_args,
-        load_desktop_preferences, load_selected_output, local_network_tray_state,
-        persist_output_preference, refresh_output_selection, release_failed_exit,
-        resolve_output_selection, save_desktop_preferences, save_selected_output,
-        select_available_output, startup_should_hide, startup_should_repair_autostart, tray_labels,
-        tray_menu_entries, tray_mute_available, usable_lab_addresses, validate_lab_output_id,
+        CloseRequestAction, DesktopCapabilities, DesktopPreferences, DesktopSnapshot,
+        OpenSettingsRequest, OutputDevice, OutputInventory, OutputTestTone, TRAY_EXIT_ID,
+        TRAY_OPEN_ID, TRAY_SETTINGS_ID, TRAY_SOUND_SETTINGS_ID, TRAY_STOP_ID, TRAY_TOGGLE_MUTE_ID,
+        TrayMenuEntry, TrayPresentation, TraySource, TrayStatus, autostart_command, begin_exit,
+        close_request_action, exit_cleanup_diagnostic, is_autostart_args, load_desktop_preferences,
+        load_selected_output, local_network_tray_state, persist_output_preference,
+        refresh_output_selection, resolve_output_selection, save_desktop_preferences,
+        save_selected_output, select_available_output, startup_should_hide,
+        startup_should_repair_autostart, tray_labels, tray_menu_entries, tray_mute_available,
+        update_autostart_state, usable_lab_addresses, validate_lab_output_id,
     };
     use sonimesh_paired_lab_control::LabSnapshot;
     use sonimesh_platform::RenderSource;
@@ -1825,9 +1859,22 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_window_close_hides_without_starting_exit_cleanup() {
-        assert!(close_request_hides_window(false));
-        assert!(!close_request_hides_window(true));
+    fn pending_open_settings_request_is_consumed_once() {
+        let request = OpenSettingsRequest::default();
+        assert!(!request.take());
+
+        request.request();
+        assert!(request.take());
+        assert!(!request.take());
+    }
+
+    #[test]
+    fn close_requests_are_always_prevented_and_hide_only_when_not_exiting() {
+        assert_eq!(close_request_action(false), CloseRequestAction::HideToTray);
+        assert_eq!(
+            close_request_action(true),
+            CloseRequestAction::IgnoreWhileExiting
+        );
     }
 
     #[test]
@@ -1836,8 +1883,63 @@ mod tests {
 
         assert!(begin_exit(&exiting));
         assert!(!begin_exit(&exiting));
-        release_failed_exit(&exiting);
-        assert!(begin_exit(&exiting));
+    }
+
+    #[test]
+    fn explicit_exit_logs_but_terminates_after_a_cleanup_timeout() {
+        assert_eq!(exit_cleanup_diagnostic(true), None);
+        assert!(
+            exit_cleanup_diagnostic(false)
+                .unwrap()
+                .contains("terminating with partial cleanup")
+        );
+    }
+
+    #[test]
+    fn autostart_mutation_rolls_back_the_previous_state() {
+        let mut transitions = Vec::new();
+        let result = update_autostart_state(false, true, |state| {
+            transitions.push(state);
+            if state {
+                Err("enable failed".into())
+            } else {
+                Ok(())
+            }
+        });
+
+        assert_eq!(result.unwrap_err(), "enable failed");
+        assert_eq!(transitions, vec![true, false]);
+    }
+
+    #[test]
+    fn autostart_rollback_failure_is_reported_with_both_errors() {
+        let mut transitions = Vec::new();
+        let result = update_autostart_state(true, false, |state| {
+            transitions.push(state);
+            Err(if state {
+                "restore failed"
+            } else {
+                "disable failed"
+            }
+            .into())
+        });
+
+        let error = result.unwrap_err();
+        assert!(error.contains("disable failed"));
+        assert!(error.contains("restore failed"));
+        assert_eq!(transitions, vec![false, true]);
+    }
+
+    #[test]
+    fn autostart_mutation_reports_the_requested_state_after_success() {
+        let mut transitions = Vec::new();
+        let result = update_autostart_state(false, true, |state| {
+            transitions.push(state);
+            Ok(())
+        });
+
+        assert!(result.unwrap());
+        assert_eq!(transitions, vec![true]);
     }
 
     #[test]
