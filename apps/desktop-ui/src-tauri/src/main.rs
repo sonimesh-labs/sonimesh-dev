@@ -841,11 +841,11 @@ fn autostart_status_from_snapshot(
 
     let (user_disabled, approval_valid) = match &snapshot.approval {
         AutostartValue::Missing => (false, true),
-        AutostartValue::Present { value_type, bytes }
-            if *value_type == REG_BINARY && bytes.len() >= 8 =>
-        {
-            let disabled = bytes.iter().rev().take(8).any(|byte| *byte != 0);
-            (disabled, true)
+        AutostartValue::Present { value_type, bytes } if *value_type == REG_BINARY => {
+            match startup_approval_disabled(bytes) {
+                Some(disabled) => (disabled, true),
+                None => (false, false),
+            }
         }
         AutostartValue::Present { .. } => (false, false),
     };
@@ -856,6 +856,16 @@ fn autostart_status_from_snapshot(
         user_disabled,
         command_matches,
         state_valid,
+    }
+}
+
+#[cfg(windows)]
+fn startup_approval_disabled(bytes: &[u8]) -> Option<bool> {
+    let status = u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?);
+    match status {
+        2 => Some(false),
+        3 => Some(true),
+        _ => None,
     }
 }
 
@@ -2283,7 +2293,7 @@ mod tests {
         let disabled = AutostartSnapshot {
             approval: AutostartValue::Present {
                 value_type: REG_BINARY,
-                bytes: vec![2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0],
+                bytes: vec![3, 0, 0, 0, 0x87, 0xA1, 0xF0, 0xAE, 0xE1, 0x89, 0xDD, 0x01],
             },
             ..snapshot.clone()
         };
@@ -2291,6 +2301,20 @@ mod tests {
         assert!(!status.enabled);
         assert!(status.registered);
         assert!(status.user_disabled);
+        assert!(status.command_matches);
+        assert!(status.state_valid);
+
+        let enabled = AutostartSnapshot {
+            approval: AutostartValue::Present {
+                value_type: REG_BINARY,
+                bytes: vec![2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            },
+            ..snapshot.clone()
+        };
+        let status = autostart_status_from_snapshot(&enabled, expected);
+        assert!(status.enabled);
+        assert!(status.registered);
+        assert!(!status.user_disabled);
         assert!(status.command_matches);
         assert!(status.state_valid);
 
@@ -2340,6 +2364,23 @@ mod tests {
         assert!(!status.enabled);
         assert!(status.registered);
         assert!(!status.command_matches);
+        assert!(!status.state_valid);
+
+        let snapshot = AutostartSnapshot {
+            run: AutostartValue::Present {
+                value_type: REG_SZ,
+                bytes: registry_string(expected),
+            },
+            approval: AutostartValue::Present {
+                value_type: REG_BINARY,
+                bytes: vec![4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            },
+        };
+        let status = autostart_status_from_snapshot(&snapshot, expected);
+        assert!(!status.enabled);
+        assert!(status.registered);
+        assert!(!status.user_disabled);
+        assert!(status.command_matches);
         assert!(!status.state_valid);
     }
 
