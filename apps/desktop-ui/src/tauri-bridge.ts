@@ -46,6 +46,10 @@ export class TauriDesktopBridge implements DesktopBridge {
     return this.invoke<void>('desktop_sync_tray_locale', { locale })
   }
 
+  takePendingOpenSettings(): Promise<boolean> {
+    return this.invoke<boolean>('desktop_take_pending_open_settings')
+  }
+
   openStartupSettings(): Promise<void> {
     return this.invoke<void>('desktop_open_startup_settings')
   }

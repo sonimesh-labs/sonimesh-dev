@@ -726,5 +726,9 @@
   "Could not load desktop settings. Try again.": "デスクトップ設定を読み込めませんでした。もう一度お試しください。",
   "Could not update desktop settings. Try again.": "デスクトップ設定を更新できませんでした。もう一度お試しください。",
   "Dismiss notification": "通知を閉じる",
-  "Minimize": "最小化"
+  "Minimize": "最小化",
+  "Minimize to tray": "トレイに最小化",
+  "Close to tray": "トレイに閉じる",
+  "Applying changes…": "変更を適用中…",
+  "Could not update the tray language. The main window language still changed.": "トレイの言語を更新できませんでした。メインウィンドウの言語は変更されています。"
 }

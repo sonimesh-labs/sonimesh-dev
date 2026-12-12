@@ -726,5 +726,9 @@
   "Could not load desktop settings. Try again.": "無法載入桌面設定，請重試。",
   "Could not update desktop settings. Try again.": "無法更新桌面設定，請重試。",
   "Dismiss notification": "關閉通知",
-  "Minimize": "最小化"
+  "Minimize": "最小化",
+  "Minimize to tray": "最小化至系統匣",
+  "Close to tray": "關閉至系統匣",
+  "Applying changes…": "正在套用變更…",
+  "Could not update the tray language. The main window language still changed.": "無法更新系統匣語言。主視窗語言已變更。"
 }

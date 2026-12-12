@@ -10,7 +10,8 @@ const bridge = vi.hoisted(() => ({
   refreshOutputDevices: vi.fn(), openSoundSettings: vi.fn(), testOutput: vi.fn(),
   startWindowDrag: vi.fn(), hideWindow: vi.fn(),
   startupContext: vi.fn(), getSettings: vi.fn(), setAutostart: vi.fn(),
-  setHideOnAutostart: vi.fn(), syncTrayLocale: vi.fn(), openStartupSettings: vi.fn(),
+  setHideOnAutostart: vi.fn(), syncTrayLocale: vi.fn(), takePendingOpenSettings: vi.fn(),
+  openStartupSettings: vi.fn(),
   bluetooth: { openSettings: vi.fn(), sources: vi.fn(), connect: vi.fn(), status: vi.fn(), retry: vi.fn(), disconnect: vi.fn() },
 }))
 vi.mock('./bridge', async importOriginal => ({
@@ -51,6 +52,7 @@ beforeEach(async () => {
     autostartEnabled: true, hideOnAutostart: enabled, trayLocale: 'en', appVersion: '0.1.0',
   }))
   bridge.syncTrayLocale.mockResolvedValue(undefined)
+  bridge.takePendingOpenSettings.mockResolvedValue(false)
   bridge.openStartupSettings.mockResolvedValue(undefined)
   bridge.bluetooth.sources.mockResolvedValue({ generation: 4, names: ['Test phone'], ids: ['test-id'] })
   bridge.bluetooth.status.mockResolvedValue('idle')
@@ -157,8 +159,8 @@ describe('receiver app', () => {
     const controls = titlebar.findAll('.window-control')
     expect(titlebar.text()).toContain('SoniMesh')
     expect(controls).toHaveLength(2)
-    expect(controls[0]!.attributes('aria-label')).toBe('Minimize')
-    expect(controls[1]!.attributes('aria-label')).toBe('Close')
+    expect(controls[0]!.attributes('aria-label')).toBe('Minimize to tray')
+    expect(controls[1]!.attributes('aria-label')).toBe('Close to tray')
 
     await titlebar.trigger('mousedown', { button: 0 })
     await controls[0]!.trigger('click')
@@ -179,6 +181,11 @@ describe('receiver app', () => {
     expect(wrapper.get('#output-settings').text()).toContain('Bluetooth uses the Windows playback device')
     await button('Open Windows sound settings').trigger('click')
     expect(bridge.openSoundSettings).toHaveBeenCalledOnce()
+
+    await wrapper.get('[aria-controls="settings-dialog"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('#settings-dialog').text()).not.toContain('Current output:')
+    expect(wrapper.get('#settings-dialog').text()).toContain('Bluetooth uses the Windows playback device')
   })
 
   it('keeps the connect action label stable while focus refreshes output devices', async () => {
@@ -811,6 +818,40 @@ describe('receiver app', () => {
     expect(wrapper.find('#settings-dialog [role="alert"]').exists()).toBe(false)
   })
 
+  it('keeps the previous hide-on-autostart value and retries the requested value', async () => {
+    bridge.getSettings.mockResolvedValue({
+      autostartEnabled: true, hideOnAutostart: true, trayLocale: 'en', appVersion: '0.1.0',
+    })
+    bridge.setHideOnAutostart.mockRejectedValueOnce(new Error('preferences unavailable'))
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+    await wrapper.get('[aria-controls="settings-dialog"]').trigger('click')
+    await flushPromises()
+    const hide = wrapper.get('[role="switch"][aria-labelledby="hide-on-autostart-label"]')
+
+    await hide.trigger('click')
+    await flushPromises()
+
+    expect(hide.attributes('aria-checked')).toBe('true')
+    expect(wrapper.find('#settings-dialog [role="alert"]').exists()).toBe(true)
+    await wrapper.findAll('button').find(button => button.text() === 'Try again')!.trigger('click')
+    await flushPromises()
+
+    expect(bridge.setHideOnAutostart).toHaveBeenCalledTimes(2)
+    expect(bridge.setHideOnAutostart).toHaveBeenLastCalledWith(false)
+    expect(hide.attributes('aria-checked')).toBe('false')
+  })
+
+  it('reports a tray localization failure without duplicating live regions', async () => {
+    bridge.syncTrayLocale.mockRejectedValueOnce(new Error('tray unavailable'))
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+
+    expect(wrapper.get('.toast-error').text()).toContain('Could not update the tray language')
+    expect(wrapper.get('.toast-stack').attributes('aria-live')).toBeUndefined()
+    expect(wrapper.get('.toast-error').attributes('role')).toBe('alert')
+  })
+
   it('reports a settings mutation failure when the panel was closed while it was pending', async () => {
     let rejectWrite!: (reason: Error) => void
     bridge.setAutostart.mockImplementationOnce(() => new Promise<DesktopSettings>((_resolve, reject) => {
@@ -859,13 +900,24 @@ describe('receiver app', () => {
       await flushPromises()
       expect(listen).toHaveBeenCalledWith('desktop-open-settings', expect.any(Function))
 
+      bridge.takePendingOpenSettings.mockResolvedValueOnce(true)
       openSettings!()
       await flushPromises()
 
       expect(wrapper.find('#settings-dialog').exists()).toBe(true)
+      expect(bridge.takePendingOpenSettings).toHaveBeenCalled()
     } finally {
       window.__TAURI__ = previous
     }
+  })
+
+  it('opens settings when a tray request was queued before the listener mounted', async () => {
+    bridge.takePendingOpenSettings.mockResolvedValueOnce(true)
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+
+    expect(bridge.takePendingOpenSettings).toHaveBeenCalled()
+    expect(wrapper.find('#settings-dialog').exists()).toBe(true)
   })
 
   it('opens Bluetooth guidance from settings and returns focus to settings', async () => {

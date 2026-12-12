@@ -103,6 +103,7 @@ describe('TauriDesktopBridge', () => {
     await bridge.setAutostart(true)
     await bridge.setHideOnAutostart(false)
     await bridge.syncTrayLocale('ja')
+    await bridge.takePendingOpenSettings()
     await bridge.openStartupSettings()
     await bridge.snapshot()
     await bridge.startStream()
@@ -132,6 +133,7 @@ describe('TauriDesktopBridge', () => {
       ['desktop_set_autostart', { enabled: true }],
       ['desktop_set_hide_on_autostart', { enabled: false }],
       ['desktop_sync_tray_locale', { locale: 'ja' }],
+      ['desktop_take_pending_open_settings', undefined],
       ['desktop_open_startup_settings', undefined],
       ['desktop_snapshot', undefined],
       ['desktop_start_stream', undefined],

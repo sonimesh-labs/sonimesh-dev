@@ -726,5 +726,9 @@
   "Could not load desktop settings. Try again.": "Could not load desktop settings. Try again.",
   "Could not update desktop settings. Try again.": "Could not update desktop settings. Try again.",
   "Dismiss notification": "Dismiss notification",
-  "Minimize": "Minimize"
+  "Minimize": "Minimize",
+  "Minimize to tray": "Minimize to tray",
+  "Close to tray": "Close to tray",
+  "Applying changes…": "Applying changes…",
+  "Could not update the tray language. The main window language still changed.": "Could not update the tray language. The main window language still changed."
 }

@@ -726,5 +726,9 @@
   "Could not load desktop settings. Try again.": "无法加载桌面设置，请重试。",
   "Could not update desktop settings. Try again.": "无法更新桌面设置，请重试。",
   "Dismiss notification": "关闭通知",
-  "Minimize": "最小化"
+  "Minimize": "最小化",
+  "Minimize to tray": "最小化到托盘",
+  "Close to tray": "关闭到托盘",
+  "Applying changes…": "正在应用更改…",
+  "Could not update the tray language. The main window language still changed.": "无法更新托盘语言。主窗口语言已更改。"
 }

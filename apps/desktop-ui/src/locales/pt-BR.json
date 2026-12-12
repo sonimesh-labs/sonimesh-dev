@@ -726,5 +726,9 @@
   "Could not load desktop settings. Try again.": "Não foi possível carregar as configurações da área de trabalho. Tente novamente.",
   "Could not update desktop settings. Try again.": "Não foi possível atualizar as configurações da área de trabalho. Tente novamente.",
   "Dismiss notification": "Fechar notificação",
-  "Minimize": "Minimizar"
+  "Minimize": "Minimizar",
+  "Minimize to tray": "Minimizar para a bandeja",
+  "Close to tray": "Fechar para a bandeja",
+  "Applying changes…": "Aplicando alterações…",
+  "Could not update the tray language. The main window language still changed.": "Não foi possível atualizar o idioma da bandeja. O idioma da janela principal foi alterado."
 }

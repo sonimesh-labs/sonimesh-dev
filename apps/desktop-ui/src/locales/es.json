@@ -726,5 +726,9 @@
   "Could not load desktop settings. Try again.": "No se pudo cargar la configuración del escritorio. Inténtalo de nuevo.",
   "Could not update desktop settings. Try again.": "No se pudo actualizar la configuración del escritorio. Inténtalo de nuevo.",
   "Dismiss notification": "Descartar notificación",
-  "Minimize": "Minimizar"
+  "Minimize": "Minimizar",
+  "Minimize to tray": "Minimizar a la bandeja",
+  "Close to tray": "Cerrar a la bandeja",
+  "Applying changes…": "Aplicando cambios…",
+  "Could not update the tray language. The main window language still changed.": "No se pudo actualizar el idioma de la bandeja. El idioma de la ventana principal sí cambió."
 }

@@ -38,6 +38,7 @@ export interface DesktopBridge {
   setAutostart(enabled: boolean): Promise<DesktopSettings>
   setHideOnAutostart(enabled: boolean): Promise<DesktopSettings>
   syncTrayLocale(locale: string): Promise<void>
+  takePendingOpenSettings(): Promise<boolean>
   openStartupSettings(): Promise<void>
   snapshot(): Promise<DesktopSnapshot>
   startStream(): Promise<DesktopSnapshot>

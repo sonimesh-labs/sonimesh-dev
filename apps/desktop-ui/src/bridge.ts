@@ -123,6 +123,10 @@ export class PreviewDesktopBridge implements DesktopBridge {
     this.settingsState.trayLocale = locale
   }
 
+  async takePendingOpenSettings() {
+    return false
+  }
+
   async openStartupSettings() {
     return
   }

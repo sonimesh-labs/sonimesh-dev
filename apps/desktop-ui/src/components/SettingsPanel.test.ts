@@ -163,6 +163,8 @@ describe('SettingsPanel', () => {
     for (const control of wrapper.findAll('[role="switch"]')) {
       expect(control.attributes('disabled')).toBeDefined()
     }
+    expect(wrapper.get('#startup-settings-title').element.closest('section')?.getAttribute('aria-busy')).toBe('true')
+    expect(wrapper.get('#settings-dialog [role="status"]').text()).toContain('Applying changes')
 
     await wrapper.setProps({ autostartBusy: false, hideOnAutostartBusy: true })
     for (const control of wrapper.findAll('[role="switch"]')) {
@@ -198,6 +200,14 @@ describe('SettingsPanel', () => {
     await select.setValue('')
 
     expect(wrapper.emitted('selectOutput')).toEqual([['headphones'], [null]])
+  })
+
+  it('does not present LAN output as current while Bluetooth owns playback', async () => {
+    const wrapper = mountPanel({ bluetoothOpen: true })
+    await flushPromises()
+
+    expect(wrapper.get('#output-settings-title').element.closest('section')?.textContent).not.toContain('Current output: Speakers')
+    expect(wrapper.get('#settings-dialog').text()).toContain('Bluetooth uses the Windows playback device')
   })
 
   it('disables output actions when inventory or playback state does not permit them', async () => {

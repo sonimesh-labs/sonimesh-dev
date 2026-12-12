@@ -231,7 +231,10 @@ watch(outputOpen, open => {
 
 watch(locale, value => {
   void desktopBridge.syncTrayLocale(value).catch(() => {
-    // The window's language remains usable if the tray cannot be localized immediately.
+    notify('error', t('Could not update the tray language. The main window language still changed.'), {
+      title: t('Settings'),
+      duration: 8000,
+    })
   })
 }, { immediate: true })
 
@@ -387,6 +390,14 @@ async function openHelpFromSettings() {
   helpHeading.value?.focus()
 }
 
+async function consumePendingOpenSettings() {
+  try {
+    if (await desktopBridge.takePendingOpenSettings()) await openSettings()
+  } catch {
+    // Older desktop shells do not expose the pending tray handoff command.
+  }
+}
+
 onMounted(() => {
   void desktopBridge.startupContext().then(context => {
     if (!disposed) startupContext.value = context
@@ -395,10 +406,13 @@ onMounted(() => {
   })
   void loadSettings()
   void listenForDesktopOpenSettings(() => {
-    void openSettings()
+    void consumePendingOpenSettings()
   }).then(unlisten => {
     if (disposed) unlisten()
-    else unlistenOpenSettings = unlisten
+    else {
+      unlistenOpenSettings = unlisten
+      void consumePendingOpenSettings()
+    }
   }).catch(() => {
     // The tray event is only available in the desktop shell.
   })
@@ -655,10 +669,10 @@ async function copyInvitation() {
         <span>SoniMesh</span>
       </div>
       <div class="window-controls">
-        <button class="window-control" :disabled="windowActionBusy" :aria-label="t('Minimize')" :title="t('Minimize')" @click="hideDesktopWindow">
+        <button class="window-control" :disabled="windowActionBusy" :aria-label="t('Minimize to tray')" :title="t('Minimize to tray')" @click="hideDesktopWindow">
           <DeviceIcon name="minimize" :size="14" />
         </button>
-        <button class="window-control close" :disabled="windowActionBusy" :aria-label="t('Close')" :title="t('Close')" @click="hideDesktopWindow">
+        <button class="window-control close" :disabled="windowActionBusy" :aria-label="t('Close to tray')" :title="t('Close to tray')" @click="hideDesktopWindow">
           <DeviceIcon name="close" :size="14" />
         </button>
       </div>
@@ -861,7 +875,7 @@ async function copyInvitation() {
       @open-help="openHelpFromSettings"
     />
 
-    <TransitionGroup name="toast" tag="div" class="toast-stack" role="region" aria-live="polite" :aria-label="t('Notifications')">
+    <TransitionGroup name="toast" tag="div" class="toast-stack" role="region" :aria-label="t('Notifications')">
       <div v-for="toast in toasts" :key="toast.id" class="toast" :class="`toast-${toast.kind}`" :role="toast.kind === 'error' ? 'alert' : 'status'">
         <CircleCheck v-if="toast.kind === 'success'" :size="16" aria-hidden="true" />
         <CircleAlert v-else-if="toast.kind === 'error'" :size="16" aria-hidden="true" />

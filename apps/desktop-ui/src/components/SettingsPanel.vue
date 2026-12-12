@@ -160,7 +160,7 @@ onBeforeUnmount(() => {
         </div>
         <p v-if="!settingsError && (settingsLoading || !settings)" class="settings-note" role="status">{{ t('Loading settings…') }}</p>
 
-        <section class="settings-section" aria-labelledby="startup-settings-title">
+        <section class="settings-section" aria-labelledby="startup-settings-title" :aria-busy="settingsBusy">
           <div class="settings-section-heading">
             <h3 id="startup-settings-title">{{ t('Startup and background') }}</h3>
             <p>{{ t('Sign-in startup launches SoniMesh and prepares it to wait for a new connection. Windows may disable startup apps.') }}</p>
@@ -204,6 +204,7 @@ onBeforeUnmount(() => {
             </button>
           </div>
 
+          <p v-if="autostartBusy || hideOnAutostartBusy" class="settings-note" role="status">{{ t('Applying changes…') }}</p>
           <p class="settings-note">{{ t('Choose “Exit SoniMesh” from the tray menu to stop receiving and close the app.') }}</p>
           <div class="settings-inline-action">
             <button class="text-button" type="button" @click="emit('openStartupSettings')">{{ t('Check Windows startup apps') }}</button>
@@ -214,7 +215,7 @@ onBeforeUnmount(() => {
         <section class="settings-section" aria-labelledby="output-settings-title">
           <div class="settings-section-heading">
             <h3 id="output-settings-title">{{ t('Audio output') }}</h3>
-            <p>{{ t('Current output: {p0}', { p0: actualOutput }) }}</p>
+            <p v-if="!bluetoothOpen">{{ t('Current output: {p0}', { p0: actualOutput }) }}</p>
           </div>
 
           <p v-if="bluetoothOpen" class="settings-note">{{ t('Bluetooth uses the Windows playback device. Choose it in Windows sound settings.') }}</p>
