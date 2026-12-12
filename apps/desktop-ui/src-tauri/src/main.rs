@@ -712,7 +712,9 @@ fn desktop_open_startup_settings() -> Result<(), String> {
     }
 }
 
-#[tauri::command]
+// Polled once per second by the UI. Keep child-process and device inspection
+// off the IPC thread so native window movement stays responsive.
+#[tauri::command(async)]
 fn desktop_snapshot(state: tauri::State<'_, Mutex<ShellState>>) -> Result<DesktopSnapshot, String> {
     let mut state = state.lock().map_err(|_| "Desktop state is unavailable.")?;
     DesktopSnapshot::from_state(&mut state)
