@@ -96,9 +96,8 @@ internal class SharingView(
     init {
         val header = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
         val brand = ImageView(activity).apply {
-            setImageResource(R.drawable.ic_headphones)
-            imageTintList = ColorStateList.valueOf(onAccent)
-            background = rounded(accent, 8)
+            setImageResource(R.drawable.ic_brand_mark)
+            scaleType = ImageView.ScaleType.FIT_CENTER
             contentDescription = null
         }
         header.addView(brand, LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(9) })
