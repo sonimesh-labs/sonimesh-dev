@@ -30,6 +30,13 @@ const MAIN_WINDOW_LABEL: &str = "main";
 const TRAY_ID: &str = "sonimesh-tray";
 const DESKTOP_PREFERENCES_FILE: &str = "desktop-preferences.json";
 const DESKTOP_PREFERENCES_SCHEMA_VERSION: u32 = 1;
+const WINDOW_PLACEMENT_FILE: &str = "desktop-window.json";
+const WINDOW_PLACEMENT_SCHEMA_VERSION: u32 = 1;
+const MIN_WINDOW_WIDTH: u32 = 380;
+const MIN_WINDOW_HEIGHT: u32 = 420;
+const TITLE_STRIP_HEIGHT: i64 = 48;
+const MIN_VISIBLE_TITLE_WIDTH: i64 = 64;
+const MIN_VISIBLE_TITLE_HEIGHT: i64 = 16;
 const EXIT_CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 const EXIT_TOTAL_CLEANUP_TIMEOUT: Duration = Duration::from_secs(7);
 const TRAY_STATUS_ID: &str = "tray_status";
@@ -179,6 +186,37 @@ impl Default for DesktopPreferences {
 struct DesktopPreferencesState {
     path: PathBuf,
     preferences: Mutex<DesktopPreferences>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WindowPlacement {
+    schema_version: u32,
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+}
+
+impl WindowPlacement {
+    fn is_valid(&self) -> bool {
+        self.schema_version == WINDOW_PLACEMENT_SCHEMA_VERSION
+            && self.width >= MIN_WINDOW_WIDTH
+            && self.height >= MIN_WINDOW_HEIGHT
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ScreenRect {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+}
+
+struct WindowPlacementState {
+    path: PathBuf,
+    pending: Mutex<Option<WindowPlacement>>,
 }
 
 struct StartupContext {
@@ -535,6 +573,50 @@ fn save_desktop_preferences(path: &Path, preferences: &DesktopPreferences) -> Re
         .persist(path)
         .map(|_| ())
         .map_err(|error| format!("Could not replace desktop settings: {}", error.error))
+}
+
+fn load_window_placement(path: &Path) -> Option<WindowPlacement> {
+    let bytes = fs::read(path).ok()?;
+    let placement = serde_json::from_slice::<WindowPlacement>(&bytes).ok()?;
+    placement.is_valid().then_some(placement)
+}
+
+fn save_window_placement(path: &Path, placement: &WindowPlacement) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| "The window placement path is invalid.".to_owned())?;
+    fs::create_dir_all(parent)
+        .map_err(|error| format!("Could not create window placement settings: {error}"))?;
+    let bytes = serde_json::to_vec_pretty(placement)
+        .map_err(|error| format!("Could not encode window placement settings: {error}"))?;
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)
+        .map_err(|error| format!("Could not prepare window placement settings: {error}"))?;
+    temporary
+        .write_all(&bytes)
+        .and_then(|()| temporary.as_file_mut().sync_all())
+        .map_err(|error| format!("Could not write window placement settings: {error}"))?;
+    temporary.persist(path).map(|_| ()).map_err(|error| {
+        format!(
+            "Could not replace window placement settings: {}",
+            error.error
+        )
+    })
+}
+
+fn placement_visible_on_monitors(placement: &WindowPlacement, monitors: &[ScreenRect]) -> bool {
+    let left = i64::from(placement.x);
+    let top = i64::from(placement.y);
+    let right = left + i64::from(placement.width);
+    let bottom = top + i64::from(placement.height).min(TITLE_STRIP_HEIGHT);
+    monitors.iter().any(|monitor| {
+        let monitor_left = i64::from(monitor.x);
+        let monitor_top = i64::from(monitor.y);
+        let monitor_right = monitor_left + i64::from(monitor.width);
+        let monitor_bottom = monitor_top + i64::from(monitor.height);
+        let overlap_width = right.min(monitor_right) - left.max(monitor_left);
+        let overlap_height = bottom.min(monitor_bottom) - top.max(monitor_top);
+        overlap_width >= MIN_VISIBLE_TITLE_WIDTH && overlap_height >= MIN_VISIBLE_TITLE_HEIGHT
+    })
 }
 
 fn catalog_for_locale(locale: &str) -> Option<&'static str> {
@@ -1560,6 +1642,74 @@ fn hide_main_window(app: &AppHandle) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+fn restore_window_placement(app: &AppHandle, placement: &WindowPlacement) {
+    let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
+        return;
+    };
+    let _ = window.set_size(tauri::PhysicalSize::new(placement.width, placement.height));
+    let monitors = window
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|monitor| ScreenRect {
+            x: monitor.position().x,
+            y: monitor.position().y,
+            width: monitor.size().width,
+            height: monitor.size().height,
+        })
+        .collect::<Vec<_>>();
+    if placement_visible_on_monitors(placement, &monitors) {
+        let _ = window.set_position(tauri::PhysicalPosition::new(placement.x, placement.y));
+    } else {
+        let _ = window.center();
+    }
+}
+
+fn queue_window_placement_save(app: &AppHandle) {
+    let Some(state) = app.try_state::<WindowPlacementState>() else {
+        return;
+    };
+    let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
+        return;
+    };
+    if window.is_minimized().unwrap_or(false) || window.is_maximized().unwrap_or(false) {
+        return;
+    }
+    let (Ok(position), Ok(size)) = (window.outer_position(), window.inner_size()) else {
+        return;
+    };
+    let placement = WindowPlacement {
+        schema_version: WINDOW_PLACEMENT_SCHEMA_VERSION,
+        x: position.x,
+        y: position.y,
+        width: size.width,
+        height: size.height,
+    };
+    if !placement.is_valid() {
+        return;
+    }
+    if let Ok(mut pending) = state.pending.lock() {
+        *pending = Some(placement);
+    }
+}
+
+fn flush_window_placement(app: &AppHandle) {
+    let Some(state) = app.try_state::<WindowPlacementState>() else {
+        return;
+    };
+    let pending = state
+        .pending
+        .lock()
+        .ok()
+        .and_then(|mut pending| pending.take());
+    let Some(placement) = pending else {
+        return;
+    };
+    if let Err(error) = save_window_placement(&state.path, &placement) {
+        eprintln!("Could not save the SoniMesh window placement: {error}");
+    }
+}
+
 fn is_autostart_args(args: &[String]) -> bool {
     args.iter().any(|argument| argument == "--autostart")
 }
@@ -1673,6 +1823,8 @@ async fn await_exit_cleanup(
 }
 
 fn request_app_exit(app: &AppHandle) {
+    queue_window_placement_save(app);
+    flush_window_placement(app);
     let lifecycle = app.state::<LifecycleState>();
     if !begin_exit(&lifecycle.exiting) {
         return;
@@ -1980,6 +2132,7 @@ fn start_tray_updater(app: &AppHandle) {
             .load(Ordering::Acquire)
         {
             refresh_tray(&app);
+            flush_window_placement(&app);
             std::thread::sleep(std::time::Duration::from_secs(1));
         }
     });
@@ -2105,8 +2258,10 @@ fn main() {
         .setup(|app| {
             let selection_path = app.path().app_config_dir()?.join("output-selection.json");
             let preferences_path = app.path().app_config_dir()?.join(DESKTOP_PREFERENCES_FILE);
+            let window_placement_path = app.path().app_config_dir()?.join(WINDOW_PLACEMENT_FILE);
             let preferences = load_desktop_preferences(&preferences_path);
             let preferred_output_id = load_selected_output(&selection_path);
+            let window_placement = load_window_placement(&window_placement_path);
             app.manage(Mutex::new(ShellState {
                 output: CpalOutput::new(),
                 lab: Lab::default(),
@@ -2119,6 +2274,10 @@ fn main() {
             app.manage(DesktopPreferencesState {
                 path: preferences_path,
                 preferences: Mutex::new(preferences.clone()),
+            });
+            app.manage(WindowPlacementState {
+                path: window_placement_path,
+                pending: Mutex::new(None),
             });
             let autostart_registered = query_autostart_status(app.handle())
                 .map(|status| status.registered)
@@ -2151,6 +2310,9 @@ fn main() {
                 }
             }
             refresh_tray(app.handle());
+            if let Some(placement) = window_placement {
+                restore_window_placement(app.handle(), &placement);
+            }
             if !startup_should_hide(
                 app.state::<StartupContext>().from_autostart,
                 preferences.hide_on_autostart,
@@ -2190,22 +2352,29 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("failed to build SoniMesh desktop shell")
         .run(|app, event| match event {
-            tauri::RunEvent::WindowEvent {
-                label,
-                event: tauri::WindowEvent::CloseRequested { api, .. },
-                ..
-            } if label == MAIN_WINDOW_LABEL => {
-                let action = close_request_action(
-                    app.state::<LifecycleState>()
-                        .exiting
-                        .load(Ordering::Acquire),
-                );
-                api.prevent_close();
-                if action == CloseRequestAction::HideToTray {
-                    let _ = hide_main_window(app);
+            tauri::RunEvent::WindowEvent { label, event, .. } if label == MAIN_WINDOW_LABEL => {
+                match event {
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                        let action = close_request_action(
+                            app.state::<LifecycleState>()
+                                .exiting
+                                .load(Ordering::Acquire),
+                        );
+                        api.prevent_close();
+                        if action == CloseRequestAction::HideToTray {
+                            let _ = hide_main_window(app);
+                        }
+                    }
+                    tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+                        queue_window_placement_save(app);
+                    }
+                    _ => {}
                 }
             }
-            tauri::RunEvent::Exit => cleanup_runtime_best_effort_in_background(app),
+            tauri::RunEvent::Exit => {
+                flush_window_placement(app);
+                cleanup_runtime_best_effort_in_background(app);
+            }
             _ => {}
         });
 }
@@ -2221,13 +2390,15 @@ mod tests {
     };
     use super::{
         CloseRequestAction, DesktopCapabilities, DesktopPreferences, DesktopSnapshot,
-        OpenSettingsRequest, OutputDevice, OutputInventory, OutputTestTone, TRAY_EXIT_ID,
-        TRAY_OPEN_ID, TRAY_SETTINGS_ID, TRAY_SOUND_SETTINGS_ID, TRAY_STOP_ID, TRAY_TOGGLE_MUTE_ID,
-        TrayMenuEntry, TrayPresentation, TraySource, TrayStatus, autostart_command,
-        await_exit_cleanup, begin_exit, close_request_action, exit_cleanup_diagnostic,
-        is_autostart_args, load_desktop_preferences, load_selected_output,
-        local_network_tray_state, persist_output_preference, refresh_output_selection,
-        resolve_output_selection, save_desktop_preferences, save_selected_output,
+        MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, OpenSettingsRequest, OutputDevice, OutputInventory,
+        OutputTestTone, ScreenRect, TRAY_EXIT_ID, TRAY_OPEN_ID, TRAY_SETTINGS_ID,
+        TRAY_SOUND_SETTINGS_ID, TRAY_STOP_ID, TRAY_TOGGLE_MUTE_ID, TrayMenuEntry, TrayPresentation,
+        TraySource, TrayStatus, WINDOW_PLACEMENT_SCHEMA_VERSION, WindowPlacement,
+        autostart_command, await_exit_cleanup, begin_exit, close_request_action,
+        exit_cleanup_diagnostic, is_autostart_args, load_desktop_preferences, load_selected_output,
+        load_window_placement, local_network_tray_state, persist_output_preference,
+        placement_visible_on_monitors, refresh_output_selection, resolve_output_selection,
+        save_desktop_preferences, save_selected_output, save_window_placement,
         select_autostart_lab_host, select_available_output, startup_should_hide,
         startup_should_repair_autostart, tray_labels, tray_menu_entries, tray_mute_available,
         update_autostart_state, usable_lab_addresses, validate_lab_output_id,
@@ -2996,6 +3167,132 @@ mod tests {
 
         assert_eq!(load_desktop_preferences(&path), second);
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn window_placement_round_trips_and_ignores_invalid_files() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "sonimesh-window-placement-{}-{unique}",
+            std::process::id()
+        ));
+        let path = directory.join("desktop-window.json");
+        let placement = WindowPlacement {
+            schema_version: WINDOW_PLACEMENT_SCHEMA_VERSION,
+            x: -1280,
+            y: 120,
+            width: 900,
+            height: 700,
+        };
+
+        assert_eq!(load_window_placement(&path), None);
+        save_window_placement(&path, &placement).unwrap();
+        assert_eq!(load_window_placement(&path), Some(placement));
+
+        std::fs::write(&path, b"not json").unwrap();
+        assert_eq!(load_window_placement(&path), None);
+
+        std::fs::write(
+            &path,
+            br#"{"schemaVersion":1,"x":0,"y":0,"width":379,"height":420}"#,
+        )
+        .unwrap();
+        assert_eq!(load_window_placement(&path), None);
+
+        std::fs::write(
+            &path,
+            br#"{"schemaVersion":2,"x":0,"y":0,"width":460,"height":620}"#,
+        )
+        .unwrap();
+        assert_eq!(load_window_placement(&path), None);
+
+        std::fs::write(
+            &path,
+            br#"{"schemaVersion":1,"x":0,"y":0,"width":460,"height":620,"extra":true}"#,
+        )
+        .unwrap();
+        assert_eq!(load_window_placement(&path), None);
+
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn window_placement_requires_the_title_strip_on_a_monitor() {
+        let monitor = ScreenRect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
+        let placement = |x, y| WindowPlacement {
+            schema_version: WINDOW_PLACEMENT_SCHEMA_VERSION,
+            x,
+            y,
+            width: 460,
+            height: 620,
+        };
+
+        assert!(placement_visible_on_monitors(
+            &placement(100, 100),
+            &[monitor]
+        ));
+        assert!(placement_visible_on_monitors(
+            &placement(-380, 100),
+            &[monitor]
+        ));
+        assert!(placement_visible_on_monitors(
+            &placement(1800, 100),
+            &[monitor]
+        ));
+        assert!(placement_visible_on_monitors(
+            &placement(100, -30),
+            &[monitor]
+        ));
+        assert!(!placement_visible_on_monitors(
+            &placement(-400, 100),
+            &[monitor]
+        ));
+        assert!(!placement_visible_on_monitors(
+            &placement(100, 1065),
+            &[monitor]
+        ));
+        assert!(!placement_visible_on_monitors(
+            &placement(100, -100),
+            &[monitor]
+        ));
+        assert!(!placement_visible_on_monitors(
+            &placement(2000, 100),
+            &[monitor]
+        ));
+        assert!(!placement_visible_on_monitors(&placement(100, 100), &[]));
+
+        let secondary = ScreenRect {
+            x: 1920,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
+        assert!(placement_visible_on_monitors(
+            &placement(2000, 100),
+            &[monitor, secondary]
+        ));
+    }
+
+    #[test]
+    fn window_placement_minimum_matches_tauri_configuration() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).expect("valid tauri config");
+        assert_eq!(
+            config["app"]["windows"][0]["minWidth"],
+            serde_json::json!(MIN_WINDOW_WIDTH)
+        );
+        assert_eq!(
+            config["app"]["windows"][0]["minHeight"],
+            serde_json::json!(MIN_WINDOW_HEIGHT)
+        );
     }
 
     #[test]
