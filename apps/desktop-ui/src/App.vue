@@ -30,7 +30,20 @@ interface Toast {
 
 const { snapshot, busy, refreshing, snapshotError, controlError, outputInventoryError, refresh, refreshOutputDevices, selectOutput, testOutput, outputTestStatus,
   labHosts, labHostsBusy, labHostsError, refreshLabHosts, labStart, labStop, labControl, labSwitchOutput } = useDesktopState()
-const host = ref('')
+function isUsableHost(value: string) {
+  return validateUnicastIpv4(value) === null && !value.startsWith('127.')
+}
+const HOST_STORAGE_KEY = 'sonimesh.desktop-host'
+function savedHost() {
+  try {
+    const value = localStorage.getItem(HOST_STORAGE_KEY)
+    return value && isUsableHost(value) ? value : ''
+  } catch { return '' }
+}
+function saveHost(value: string) {
+  try { localStorage.setItem(HOST_STORAGE_KEY, value) } catch { /* Selection still works without storage. */ }
+}
+const host = ref(savedHost())
 const invitationHost = ref('')
 const preparing = ref(false)
 const attempted = ref(false)
@@ -229,7 +242,7 @@ const statusLabel = computed(() => {
 })
 const working = computed(() => busy.value || preparing.value || switchingBluetooth.value)
 const choosingNetwork = computed(() => connectionOptions.value && available.value && !snapshotError.value && !lab.value.sessionActive && !preview.value)
-const hostValid = computed(() => validateUnicastIpv4(host.value) === null && !host.value.startsWith('127.'))
+const hostValid = computed(() => isUsableHost(host.value))
 const payload = computed(() => snapshotError.value ? null : invitationPayload(lab.value))
 const volume = computed(() => volumeDraft.value ?? lab.value.volume ?? 60)
 const volumeHint = computed(() => lab.value.muted
@@ -622,6 +635,7 @@ async function prepare(restartHost = '', fromAutostart = false): Promise<boolean
     const started = lab.value.running && !controlError.value
     if (started) {
       invitationHost.value = selectedHost
+      saveHost(selectedHost)
       connectionOptions.value = false
     }
     return started

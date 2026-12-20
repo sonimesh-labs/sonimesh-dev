@@ -48,7 +48,9 @@ Exiting from the tray releases the current receiver and audio resources.
 SoniMesh remembers the main window's position and size between launches, and
 reopens on the last used **Local network** or **Bluetooth** page. If the saved
 position is not visible on any connected display, the window opens centered at
-the saved size.
+the saved size. The last computer address used for a local-network connection
+is reused when it is still available on this computer; otherwise the address
+selection form is shown.
 
 Open **Settings** from the main toolbar to manage startup behavior. **Launch
 SoniMesh when you sign in to Windows** is optional and off by default. **Hide to

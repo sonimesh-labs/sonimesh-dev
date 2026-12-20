@@ -21,7 +21,14 @@ import { PreviewDesktopBridge } from './bridge'
 import App from './App.vue'
 import { setLanguage } from './i18n'
 enableAutoUnmount(afterEach)
-afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); setLanguage('system'); localStorage.removeItem('sonimesh.desktop-mode') })
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  document.body.replaceChildren()
+  setLanguage('system')
+  localStorage.removeItem('sonimesh.desktop-mode')
+  localStorage.removeItem('sonimesh.desktop-host')
+})
 
 let snapshot: DesktopSnapshot
 const stopped: LabSnapshot = { running: false, status: 'Stopped', invitation: null }
@@ -412,6 +419,49 @@ describe('receiver app', () => {
     await flushPromises()
     expect(bridge.labStart).toHaveBeenCalledWith(expect.objectContaining({ host: '192.168.1.5' }))
     expect(wrapper.text()).toContain('Computer address: 192.168.1.5')
+  })
+  it('reuses the last successful computer address when it is still available', async () => {
+    localStorage.setItem('sonimesh.desktop-host', '192.168.1.5')
+    bridge.labHosts.mockResolvedValue(['10.0.0.1', '192.168.1.5'])
+    const wrapper = mount(App)
+    await flushPromises()
+    expect(wrapper.find('#connection-options').exists()).toBe(false)
+    expect(bridge.labStart).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ host: '192.168.1.5' }))
+  })
+  it('falls back to the network form when the saved computer address is no longer available', async () => {
+    localStorage.setItem('sonimesh.desktop-host', '192.168.1.9')
+    bridge.labHosts.mockResolvedValue(['10.0.0.1', '192.168.1.5'])
+    const wrapper = mount(App)
+    await flushPromises()
+    expect(bridge.labStart).not.toHaveBeenCalled()
+    expect(wrapper.find('#connection-options').exists()).toBe(true)
+    expect((wrapper.get('#connection-address').element as HTMLInputElement).value).toBe('')
+  })
+  it('ignores an invalid saved computer address', async () => {
+    localStorage.setItem('sonimesh.desktop-host', '127.0.0.1')
+    bridge.labHosts.mockResolvedValue(['10.0.0.1', '192.168.1.5'])
+    const wrapper = mount(App)
+    await flushPromises()
+    expect(wrapper.find('#connection-options').exists()).toBe(true)
+    expect((wrapper.get('#connection-address').element as HTMLInputElement).value).toBe('')
+  })
+  it('remembers the computer address after a successful connection', async () => {
+    bridge.labHosts.mockResolvedValue(['10.0.0.1', '192.168.1.5'])
+    const wrapper = mount(App)
+    await flushPromises()
+    await wrapper.get('#connection-address').setValue('10.0.0.1')
+    await wrapper.get('#connection-options').trigger('submit')
+    await flushPromises()
+    expect(bridge.labStart).toHaveBeenLastCalledWith(expect.objectContaining({ host: '10.0.0.1' }))
+    expect(localStorage.getItem('sonimesh.desktop-host')).toBe('10.0.0.1')
+  })
+  it('keeps the connection flow working when browser storage is unavailable', async () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked') })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
+    const wrapper = mount(App)
+    await flushPromises()
+    expect(bridge.labStart).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ host: '192.168.1.5' }))
+    expect(wrapper.text()).toContain('Ready for your phone')
   })
   it('recreates the invitation after changing output while waiting', async () => {
     bridge.selectOutput.mockResolvedValue({ ...snapshot, lab: stopped, selectedOutputId: 'usb' })
