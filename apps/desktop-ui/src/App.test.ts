@@ -21,7 +21,7 @@ import { PreviewDesktopBridge } from './bridge'
 import App from './App.vue'
 import { setLanguage } from './i18n'
 enableAutoUnmount(afterEach)
-afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); setLanguage('system') })
+afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); setLanguage('system'); localStorage.removeItem('sonimesh.desktop-mode') })
 
 let snapshot: DesktopSnapshot
 const stopped: LabSnapshot = { running: false, status: 'Stopped', invitation: null }
@@ -303,6 +303,33 @@ describe('receiver app', () => {
     await bluetooth.trigger('click')
     expect(bridge.labStop).not.toHaveBeenCalled()
     expect(bridge.bluetooth.sources).not.toHaveBeenCalled()
+  })
+
+  it('reopens on the remembered Bluetooth page and stops a waiting local-network receiver', async () => {
+    localStorage.setItem('sonimesh.desktop-mode', 'bluetooth')
+    snapshot.lab = waiting
+    const wrapper = mount(App)
+    await flushPromises()
+
+    expect(wrapper.find('#bluetooth-title').exists()).toBe(true)
+    expect(bridge.labStop).toHaveBeenCalledOnce()
+    expect(bridge.labStart).not.toHaveBeenCalled()
+    expect(bridge.bluetooth.sources).toHaveBeenCalledOnce()
+    expect(bridge.bluetooth.connect).not.toHaveBeenCalled()
+  })
+
+  it('remembers the selected mode after switching pages', async () => {
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+    const button = (label: string) => wrapper.findAll('button').find(item => item.text() === label)!
+
+    await button('Bluetooth').trigger('click')
+    await flushPromises()
+    expect(localStorage.getItem('sonimesh.desktop-mode')).toBe('bluetooth')
+
+    await button('Local network').trigger('click')
+    await flushPromises()
+    expect(localStorage.getItem('sonimesh.desktop-mode')).toBe('localNetwork')
   })
 
   it('retries the initial snapshot without probing output devices and disables duplicate retries', async () => {

@@ -36,7 +36,14 @@ const preparing = ref(false)
 const attempted = ref(false)
 const help = ref(false)
 const bluetooth = desktopBridge.bluetooth
-const bluetoothOpen = ref(false)
+const MODE_STORAGE_KEY = 'sonimesh.desktop-mode'
+function savedBluetoothMode() {
+  try { return localStorage.getItem(MODE_STORAGE_KEY) === 'bluetooth' } catch { return false }
+}
+function saveBluetoothMode(open: boolean) {
+  try { localStorage.setItem(MODE_STORAGE_KEY, open ? 'bluetooth' : 'localNetwork') } catch { /* Selection still works without storage. */ }
+}
+const bluetoothOpen = ref(savedBluetoothMode())
 const bluetoothPhase = ref<BluetoothPlaybackState>('idle')
 const switchingBluetooth = ref(false)
 const outputOpen = ref(false)
@@ -272,6 +279,12 @@ watch(() => lab.value.sessionActive, active => {
     help.value = false
     outputOpen.value = false
   }
+})
+
+watch(bluetoothOpen, saveBluetoothMode)
+
+watch(() => snapshot.value?.capabilities?.bluetooth, supported => {
+  if (supported === false && bluetoothOpen.value) bluetoothOpen.value = false
 })
 
 watch(outputOpen, open => {
@@ -623,7 +636,12 @@ async function prepare(restartHost = '', fromAutostart = false): Promise<boolean
 }
 
 watch(() => [snapshot.value, startupContext.value] as const, ([next, context]) => {
-  if (!next || !context || next.previewAdapter || attempted.value || bluetoothOpen.value) return
+  if (!next || !context || next.previewAdapter) return
+  if (bluetoothOpen.value) {
+    if (next.lab?.running && !busy.value) void labStop()
+    return
+  }
+  if (attempted.value) return
   if (!next.capabilities?.lab || next.lab?.running || (next.lab && next.lab.status !== 'Stopped')) {
     attempted.value = true
     return

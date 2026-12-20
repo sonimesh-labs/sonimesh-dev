@@ -45,9 +45,10 @@ closed. Use the SoniMesh tray icon to restore the window, mute or unmute an
 active local-network session, stop receiving, open settings, or exit completely.
 Exiting from the tray releases the current receiver and audio resources.
 
-SoniMesh remembers the main window's position and size between launches. If the
-saved position is not visible on any connected display, the window opens centered
-at the saved size.
+SoniMesh remembers the main window's position and size between launches, and
+reopens on the last used **Local network** or **Bluetooth** page. If the saved
+position is not visible on any connected display, the window opens centered at
+the saved size.
 
 Open **Settings** from the main toolbar to manage startup behavior. **Launch
 SoniMesh when you sign in to Windows** is optional and off by default. **Hide to
