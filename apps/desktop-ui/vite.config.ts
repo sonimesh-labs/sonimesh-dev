@@ -2,6 +2,8 @@ import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 import { resolve } from 'node:path'
 
+if (process.env.VITEST) process.env.NODE_ENV = 'test'
+
 export default defineConfig({
   plugins: [vue()],
   build: {
