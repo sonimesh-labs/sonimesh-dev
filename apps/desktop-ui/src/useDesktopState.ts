@@ -24,19 +24,64 @@ export function useDesktopState() {
   let outputRefreshPending = false
   let mounted = false
   let snapshotRevision = 0
+  let snapshotPollPaused = typeof document !== 'undefined' && document.visibilityState === 'hidden'
+
+  function stopSnapshotPoll() {
+    if (snapshotPollTimer !== undefined) {
+      clearInterval(snapshotPollTimer)
+      snapshotPollTimer = undefined
+    }
+  }
+
+  function startSnapshotPoll() {
+    if (!mounted || snapshotPollPaused || snapshotPollTimer !== undefined) return
+    snapshotPollTimer = setInterval(() => {
+      void refresh(false)
+    }, SNAPSHOT_POLL_INTERVAL_MS)
+  }
+
+  function pausePolling() {
+    snapshotPollPaused = true
+    stopSnapshotPoll()
+    if (outputRefreshTimer !== undefined) {
+      clearTimeout(outputRefreshTimer)
+      outputRefreshTimer = undefined
+    }
+  }
+
+  function resumePolling() {
+    const wasPaused = snapshotPollPaused
+    snapshotPollPaused = false
+    startSnapshotPoll()
+    if (wasPaused) void refresh(false)
+  }
 
   function scheduleOutputRefresh() {
-    if (!mounted || !outputRefreshPending || busy.value || refreshingDevices.value || outputRefreshTimer !== undefined) return
+    if (!mounted || !outputRefreshPending || snapshotPollPaused || busy.value || refreshingDevices.value || outputRefreshTimer !== undefined) return
     outputRefreshTimer = setTimeout(() => {
       outputRefreshTimer = undefined
-      if (mounted && outputRefreshPending && !busy.value && !refreshingDevices.value) void refreshOutputDevicesInBackground()
+      if (mounted && outputRefreshPending && !snapshotPollPaused && !busy.value && !refreshingDevices.value) void refreshOutputDevicesInBackground()
     }, 0)
   }
 
   function onWindowFocus() {
+    resumePolling()
     if (!snapshot.value || snapshot.value.previewAdapter) return
     outputRefreshPending = true
     scheduleOutputRefresh()
+  }
+
+  function onWindowBlur() {
+    pausePolling()
+  }
+
+  function onVisibilityChange() {
+    if (document.visibilityState === 'hidden') {
+      pausePolling()
+      return
+    }
+    resumePolling()
+    if (outputRefreshPending) scheduleOutputRefresh()
   }
 
   async function run(
@@ -238,23 +283,24 @@ export function useDesktopState() {
   onMounted(() => {
     mounted = true
     window.addEventListener('focus', onWindowFocus)
-    void refresh(false)
-    snapshotPollTimer = setInterval(() => {
+    window.addEventListener('blur', onWindowBlur)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    if (!snapshotPollPaused) {
       void refresh(false)
-    }, SNAPSHOT_POLL_INTERVAL_MS)
+      startSnapshotPoll()
+    }
   })
 
   onBeforeUnmount(() => {
     mounted = false
     window.removeEventListener('focus', onWindowFocus)
+    window.removeEventListener('blur', onWindowBlur)
+    document.removeEventListener('visibilitychange', onVisibilityChange)
     if (outputRefreshTimer !== undefined) {
       clearTimeout(outputRefreshTimer)
       outputRefreshTimer = undefined
     }
-    if (snapshotPollTimer !== undefined) {
-      clearInterval(snapshotPollTimer)
-      snapshotPollTimer = undefined
-    }
+    stopSnapshotPoll()
   })
 
   return {

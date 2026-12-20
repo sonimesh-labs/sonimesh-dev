@@ -265,6 +265,54 @@ describe('useDesktopState', () => {
     vi.useRealTimers()
   })
 
+  it('pauses snapshot polling when the window is hidden or unfocused and refreshes on return', async () => {
+    vi.useFakeTimers()
+    try {
+      desktopBridgeMock.snapshot.mockResolvedValue(receiverSnapshot('ready'))
+      const wrapper = mount(StateHarness)
+      await flushPromises()
+      expect(desktopBridgeMock.snapshot).toHaveBeenCalledTimes(1)
+
+      window.dispatchEvent(new Event('blur'))
+      vi.advanceTimersByTime(3_000)
+      await flushPromises()
+      expect(desktopBridgeMock.snapshot).toHaveBeenCalledTimes(1)
+
+      window.dispatchEvent(new Event('focus'))
+      await flushPromises()
+      expect(desktopBridgeMock.snapshot).toHaveBeenCalledTimes(2)
+
+      vi.advanceTimersByTime(1_000)
+      await flushPromises()
+      expect(desktopBridgeMock.snapshot).toHaveBeenCalledTimes(3)
+      wrapper.unmount()
+    } finally { vi.useRealTimers() }
+  })
+
+  it('pauses snapshot polling when the document becomes hidden', async () => {
+    vi.useFakeTimers()
+    const descriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+    try {
+      desktopBridgeMock.snapshot.mockResolvedValue(receiverSnapshot('ready'))
+      const wrapper = mount(StateHarness)
+      await flushPromises()
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+      document.dispatchEvent(new Event('visibilitychange'))
+      vi.advanceTimersByTime(3_000)
+      await flushPromises()
+      expect(desktopBridgeMock.snapshot).toHaveBeenCalledTimes(1)
+
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
+      document.dispatchEvent(new Event('visibilitychange'))
+      await flushPromises()
+      expect(desktopBridgeMock.snapshot).toHaveBeenCalledTimes(2)
+      wrapper.unmount()
+    } finally {
+      if (descriptor) Object.defineProperty(document, 'visibilityState', descriptor)
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps the last snapshot when a background poll has no response', async () => {
     vi.useFakeTimers()
     desktopBridgeMock.snapshot.mockResolvedValueOnce(receiverSnapshot('ready'))

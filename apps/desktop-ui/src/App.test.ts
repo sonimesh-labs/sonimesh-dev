@@ -288,6 +288,28 @@ describe('receiver app', () => {
     expect(bridge.labStart).not.toHaveBeenCalled()
   })
 
+  it('pauses Bluetooth status polling while the window is hidden and refreshes on return', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = mount(App, { attachTo: document.body })
+      await flushPromises()
+      await wrapper.findAll('button').find(item => item.text() === 'Bluetooth')!.trigger('click')
+      await flushPromises()
+      await wrapper.get('form.bluetooth-source-form').trigger('submit')
+      await flushPromises()
+      const callsAfterConnect = bridge.bluetooth.status.mock.calls.length
+
+      window.dispatchEvent(new Event('blur'))
+      await vi.advanceTimersByTimeAsync(2_000)
+      await flushPromises()
+      expect(bridge.bluetooth.status).toHaveBeenCalledTimes(callsAfterConnect)
+
+      window.dispatchEvent(new Event('focus'))
+      await flushPromises()
+      expect(bridge.bluetooth.status).toHaveBeenCalledTimes(callsAfterConnect + 1)
+      wrapper.unmount()
+    } finally { vi.useRealTimers() }
+  })
   it('offers paired-device recovery actions when no Bluetooth sources are found', async () => {
     bridge.bluetooth.sources.mockResolvedValue({ generation: 5, names: [], ids: [] })
     const wrapper = mount(App)

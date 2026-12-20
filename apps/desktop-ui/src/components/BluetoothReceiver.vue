@@ -24,6 +24,8 @@ let timer: ReturnType<typeof setTimeout> | undefined
 let revision = 0
 let disposed = false
 let refreshAfterSettings = false
+let paused = document.visibilityState === 'hidden'
+let pollingStatus = false
 const WAITING_POLL_MS = 250
 const ACTIVE_POLL_MS = 1000
 
@@ -31,14 +33,17 @@ watch(phase, value => emit('phaseChange', value), { immediate: true })
 
 function scheduleStatus() {
   clearTimeout(timer)
-  if (!disposed && phase.value !== 'idle') {
+  timer = undefined
+  if (!disposed && !paused && phase.value !== 'idle') {
     timer = setTimeout(pollStatus, phase.value === 'waiting' ? WAITING_POLL_MS : ACTIVE_POLL_MS)
   }
 }
 
 async function pollStatus() {
+  if (pollingStatus) return
   const request = revision
   if (!busy.value) {
+    pollingStatus = true
     try {
       const next = await receiver.status()
       if (!disposed && request === revision) {
@@ -47,9 +52,28 @@ async function pollStatus() {
       }
     } catch {
       if (!disposed && request === revision) statusError.value = true
+    } finally {
+      pollingStatus = false
     }
   }
   scheduleStatus()
+}
+
+function pausePolling() {
+  paused = true
+  clearTimeout(timer)
+  timer = undefined
+}
+
+function resumePolling() {
+  const wasPaused = paused
+  paused = false
+  if (phase.value === 'idle') {
+    scheduleStatus()
+    return
+  }
+  if (wasPaused) void pollStatus()
+  else scheduleStatus()
 }
 
 async function run(action: () => Promise<void>) {
@@ -112,14 +136,26 @@ function openSettings() {
 }
 
 function onFocus() {
+  resumePolling()
   if (!refreshAfterSettings || busy.value || phase.value !== 'idle') return
   refreshAfterSettings = false
   void run(loadSources)
 }
 
+function onBlur() {
+  pausePolling()
+}
+
+function onVisibilityChange() {
+  if (document.visibilityState === 'hidden') pausePolling()
+  else resumePolling()
+}
+
 onMounted(() => {
   heading.value?.focus()
   window.addEventListener('focus', onFocus)
+  window.addEventListener('blur', onBlur)
+  document.addEventListener('visibilitychange', onVisibilityChange)
   void run(async () => {
     phase.value = await receiver.status()
     if (phase.value === 'idle') await loadSources()
@@ -129,6 +165,8 @@ onBeforeUnmount(() => {
   disposed = true
   clearTimeout(timer)
   window.removeEventListener('focus', onFocus)
+  window.removeEventListener('blur', onBlur)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 
 defineExpose({ disconnectToLocal: () => disconnect(true) })
