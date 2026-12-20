@@ -3100,22 +3100,14 @@ mod tests {
 
     #[test]
     fn desktop_preferences_default_when_missing_or_invalid() {
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let directory = std::env::temp_dir().join(format!(
-            "sonimesh-desktop-preferences-{}-{unique}",
-            std::process::id()
-        ));
-        let path = directory.join("desktop-preferences.json");
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("desktop-preferences.json");
 
         assert_eq!(
             load_desktop_preferences(&path),
             DesktopPreferences::default()
         );
 
-        std::fs::create_dir_all(&directory).unwrap();
         std::fs::write(&path, b"not json").unwrap();
         assert_eq!(
             load_desktop_preferences(&path),
@@ -3137,20 +3129,12 @@ mod tests {
             load_desktop_preferences(&path),
             DesktopPreferences::default()
         );
-        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
     fn desktop_preferences_round_trip_with_atomic_replacement() {
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let directory = std::env::temp_dir().join(format!(
-            "sonimesh-desktop-preferences-{}-{unique}",
-            std::process::id()
-        ));
-        let path = directory.join("desktop-preferences.json");
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("desktop-preferences.json");
         let first = DesktopPreferences {
             hide_on_autostart: false,
             tray_locale: "ja".into(),
@@ -3166,20 +3150,12 @@ mod tests {
         save_desktop_preferences(&path, &second).unwrap();
 
         assert_eq!(load_desktop_preferences(&path), second);
-        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
     fn window_placement_round_trips_and_ignores_invalid_files() {
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let directory = std::env::temp_dir().join(format!(
-            "sonimesh-window-placement-{}-{unique}",
-            std::process::id()
-        ));
-        let path = directory.join("desktop-window.json");
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("desktop-window.json");
         let placement = WindowPlacement {
             schema_version: WINDOW_PLACEMENT_SCHEMA_VERSION,
             x: -1280,
@@ -3215,8 +3191,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(load_window_placement(&path), None);
-
-        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
@@ -3380,15 +3354,8 @@ mod tests {
 
     #[test]
     fn output_selection_preference_persists_and_ignores_invalid_data() {
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let directory = std::env::temp_dir().join(format!(
-            "sonimesh-output-selection-{}-{unique}",
-            std::process::id()
-        ));
-        let path = directory.join("output-selection.json");
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("output-selection.json");
 
         save_selected_output(&path, "device-a").unwrap();
         assert_eq!(load_selected_output(&path).as_deref(), Some("device-a"));
@@ -3413,7 +3380,6 @@ mod tests {
 
         std::fs::write(&path, b"{").unwrap();
         assert_eq!(load_selected_output(&path), None);
-        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
