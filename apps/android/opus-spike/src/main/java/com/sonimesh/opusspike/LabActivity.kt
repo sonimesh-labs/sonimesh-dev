@@ -593,10 +593,10 @@ open class LabActivity : Activity() {
                 onPaste = { pasteSharingInvitation() },
                 onTools = { showDeveloperTools(true) },
                 onPhoneAudio = { if (LabStatus.captureAdmission.canBegin()) phoneAudioSwitch.isChecked = it },
-                onUnmute = {
+                onMuted = { muted ->
                     startService(Intent(this, LabCaptureService::class.java)
-                        .setAction(LabCaptureService.ACTION_SET_MUTED).putExtra(LabCaptureService.EXTRA_MUTED, false))
-                    if (sharingGain == 0) startService(Intent(this, LabCaptureService::class.java)
+                        .setAction(LabCaptureService.ACTION_SET_MUTED).putExtra(LabCaptureService.EXTRA_MUTED, muted))
+                    if (!muted && sharingGain == 0) startService(Intent(this, LabCaptureService::class.java)
                         .setAction(LabCaptureService.ACTION_SET_GAIN).putExtra(LabCaptureService.EXTRA_GAIN, DEFAULT_SENDER_GAIN))
                 },
                 onSettings = { openSharingSettings() },

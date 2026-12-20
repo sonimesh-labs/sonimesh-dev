@@ -30,7 +30,7 @@ internal class SharingView(
     private val onPaste: () -> Unit,
     private val onTools: () -> Unit,
     private val onPhoneAudio: (Boolean) -> Unit,
-    private val onUnmute: () -> Unit,
+    private val onMuted: (Boolean) -> Unit,
     private val onSettings: () -> Unit,
 ) {
     private val dark = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
@@ -69,7 +69,8 @@ internal class SharingView(
     private val primary = button(R.string.connect_computer, true, onPrimary)
     private val paste = button(R.string.paste_invitation, false, onPaste)
     private val change = button(R.string.change_computer, false, onScan)
-    private val unmute = button(R.string.unmute_sender, false, onUnmute)
+    private var mutedSending = false
+    private val muteToggle = button(R.string.mute_sender, false) { onMuted(!mutedSending) }
     private val settings = button(R.string.open_app_settings, false, onSettings)
     private val destination = LinearLayout(activity)
     private val statusIcon = ImageView(activity).apply {
@@ -146,7 +147,7 @@ internal class SharingView(
         hero.addView(message, full(16))
         hero.addView(primary, full(14))
         hero.addView(settings, full(6))
-        hero.addView(unmute, full(6))
+        hero.addView(muteToggle, full(6))
         hero.addView(paste, full(6))
         hero.addView(change, full(6))
         root.addView(hero, full(10))
@@ -209,9 +210,11 @@ internal class SharingView(
         settings.visibility = if (!busy && phase == SharingPhase.Attention && sharingPermission(rawMessage) != null) View.VISIBLE else View.GONE
         change.visibility = if (hasInvitation && !busy) View.VISIBLE else View.GONE
         paste.visibility = if (!busy && !hasInvitation) View.VISIBLE else View.GONE
-        val canUnmute = phase == SharingPhase.Sharing || phase == SharingPhase.Silent || phase == SharingPhase.Reconnecting
-        unmute.visibility = if (canUnmute && mutedSending) View.VISIBLE else View.GONE
-        val showMuted = canUnmute && mutedSending
+        this.mutedSending = mutedSending
+        val canToggleMute = phase == SharingPhase.Sharing || phase == SharingPhase.Silent || phase == SharingPhase.Reconnecting
+        muteToggle.visibility = if (canToggleMute) View.VISIBLE else View.GONE
+        updateText(muteToggle, activity.getString(if (mutedSending) R.string.unmute_sender else R.string.mute_sender))
+        val showMuted = canToggleMute && mutedSending
         message.visibility = if (phase == SharingPhase.Attention || showMuted) View.VISIBLE else View.GONE
         updateText(message, if (phase == SharingPhase.Attention) activity.sharingError(rawMessage) else if (showMuted) activity.getString(R.string.sender_muted) else "")
     }

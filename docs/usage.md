@@ -22,6 +22,7 @@ production peer authentication. See [Security](security-model.md).
 7. Play audio in an application that permits playback capture. Windows provides
    one **Audio output** selector and **Phone audio** volume and mute controls.
    The default output follows Windows; selecting a device uses that device.
+   The Android sharing screen and notification can also mute or unmute sending.
 8. Stop sharing from Android or its notification, or choose **Disconnect phone**
    on Windows. Closing the desktop window hides it to the system tray; the
    receiver keeps running until you disconnect or explicitly exit SoniMesh.

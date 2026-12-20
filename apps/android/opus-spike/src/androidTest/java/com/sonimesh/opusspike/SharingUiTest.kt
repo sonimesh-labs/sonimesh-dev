@@ -148,17 +148,39 @@ class SharingUiTest {
                 activity.applyScannedInvitation(invitation())
                 LabStatus.serviceStarted(LabCaptureUsage.All, OpusBitrate.STANDARD, LabTransport.PairedUdp, destination = "192.168.1.7")
                 LabStatus.publish("Capturing audio and sending to desktop.")
+                assertTrue(visibleText(activity, activity.getString(R.string.mute_sender)))
                 LabStatus.publishSenderMuted(true)
                 assertTrue(visibleText(activity, activity.getString(R.string.sender_muted)))
                 assertTrue(visibleText(activity, activity.getString(R.string.unmute_sender)))
+                assertFalse(visibleText(activity, activity.getString(R.string.mute_sender)))
                 LabStatus.publish("Stopping capture")
                 assertFalse(visibleText(activity, activity.getString(R.string.sender_muted)))
                 assertFalse(visibleText(activity, activity.getString(R.string.unmute_sender)))
+                assertFalse(visibleText(activity, activity.getString(R.string.mute_sender)))
                 assertFalse(findButton(activity, activity.getString(R.string.stopping_action)).isEnabled)
                 LabStatus.serviceFinished()
                 LabStatus.publish("Capture stopped.")
                 assertTrue(visibleText(activity, activity.getString(R.string.ended_title)))
                 assertFalse(visibleText(activity, activity.getString(R.string.sender_muted)))
+                assertFalse(visibleText(activity, activity.getString(R.string.mute_sender)))
+            }
+        }
+    }
+
+    @Test fun sharingOffersMuteToggleAndFollowsSenderMuteState() {
+        ActivityScenario.launch(SharingActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.applyScannedInvitation(invitation())
+                LabStatus.serviceStarted(LabCaptureUsage.All, OpusBitrate.STANDARD, LabTransport.PairedUdp, destination = "192.168.1.7")
+                LabStatus.publish("Capturing audio and sending to desktop.")
+                assertTrue(visibleText(activity, activity.getString(R.string.mute_sender)))
+                assertFalse(visibleText(activity, activity.getString(R.string.unmute_sender)))
+                LabStatus.publishSenderMuted(true)
+                assertTrue(visibleText(activity, activity.getString(R.string.unmute_sender)))
+                assertFalse(visibleText(activity, activity.getString(R.string.mute_sender)))
+                LabStatus.publishSenderMuted(false)
+                assertTrue(visibleText(activity, activity.getString(R.string.mute_sender)))
+                assertFalse(visibleText(activity, activity.getString(R.string.unmute_sender)))
             }
         }
     }
