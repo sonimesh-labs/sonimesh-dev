@@ -310,6 +310,40 @@ describe('receiver app', () => {
       wrapper.unmount()
     } finally { vi.useRealTimers() }
   })
+
+  it('refreshes idle Bluetooth sources on focus with throttling', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = mount(App, { attachTo: document.body })
+      await flushPromises()
+      await wrapper.findAll('button').find(item => item.text() === 'Bluetooth')!.trigger('click')
+      await flushPromises()
+      expect(bridge.bluetooth.sources).toHaveBeenCalledOnce()
+
+      bridge.bluetooth.sources.mockResolvedValue({ generation: 5, names: ['Test phone', 'Second phone'], ids: ['test-id', 'second-id'] })
+      window.dispatchEvent(new Event('focus'))
+      await flushPromises()
+      expect(bridge.bluetooth.sources).toHaveBeenCalledOnce()
+
+      await vi.advanceTimersByTimeAsync(5_000)
+      window.dispatchEvent(new Event('focus'))
+      await flushPromises()
+      expect(bridge.bluetooth.sources).toHaveBeenCalledTimes(2)
+      expect(wrapper.text()).toContain('Second phone')
+
+      window.dispatchEvent(new Event('focus'))
+      await flushPromises()
+      expect(bridge.bluetooth.sources).toHaveBeenCalledTimes(2)
+
+      await wrapper.findAll('button').find(item => item.text() === 'Open Bluetooth settings')!.trigger('click')
+      await flushPromises()
+      window.dispatchEvent(new Event('focus'))
+      await flushPromises()
+      expect(bridge.bluetooth.sources).toHaveBeenCalledTimes(3)
+      wrapper.unmount()
+    } finally { vi.useRealTimers() }
+  })
+
   it('offers paired-device recovery actions when no Bluetooth sources are found', async () => {
     bridge.bluetooth.sources.mockResolvedValue({ generation: 5, names: [], ids: [] })
     const wrapper = mount(App)

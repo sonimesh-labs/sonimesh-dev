@@ -26,8 +26,10 @@ let disposed = false
 let refreshAfterSettings = false
 let paused = document.visibilityState === 'hidden'
 let pollingStatus = false
+let lastSourcesRefresh = 0
 const WAITING_POLL_MS = 250
 const ACTIVE_POLL_MS = 1000
+const SOURCES_REFRESH_INTERVAL_MS = 5000
 
 watch(phase, value => emit('phaseChange', value), { immediate: true })
 
@@ -93,6 +95,7 @@ async function loadSources() {
   const oldId = selected.value === '' ? undefined : sources.value?.ids[Number(selected.value)]
   try {
     sources.value = await receiver.sources()
+    lastSourcesRefresh = Date.now()
     const index = oldId === undefined ? -1 : sources.value.ids.indexOf(oldId)
     selected.value = index >= 0 ? String(index) : sources.value.names.length === 1 ? '0' : ''
   } catch (cause) {
@@ -135,11 +138,20 @@ function openSettings() {
   })
 }
 
+function refreshSourcesOnFocus() {
+  if (busy.value || phase.value !== 'idle') return
+  if (refreshAfterSettings) {
+    refreshAfterSettings = false
+    void run(loadSources)
+    return
+  }
+  if (Date.now() - lastSourcesRefresh < SOURCES_REFRESH_INTERVAL_MS) return
+  void run(loadSources)
+}
+
 function onFocus() {
   resumePolling()
-  if (!refreshAfterSettings || busy.value || phase.value !== 'idle') return
-  refreshAfterSettings = false
-  void run(loadSources)
+  refreshSourcesOnFocus()
 }
 
 function onBlur() {
@@ -147,8 +159,12 @@ function onBlur() {
 }
 
 function onVisibilityChange() {
-  if (document.visibilityState === 'hidden') pausePolling()
-  else resumePolling()
+  if (document.visibilityState === 'hidden') {
+    pausePolling()
+    return
+  }
+  resumePolling()
+  refreshSourcesOnFocus()
 }
 
 onMounted(() => {
