@@ -111,6 +111,8 @@
   "Clock drift": "클록 드리프트",
   "Computer address": "컴퓨터 주소",
   "Computer address: {p0}": "컴퓨터 주소: {p0}",
+  "Computer address copied.": "컴퓨터 주소가 복사되었습니다.",
+  "Copy unavailable. Select the address instead.": "복사할 수 없습니다. 주소를 선택하세요.",
   "Concealed frames": "손실 보완 프레임",
   "Concealed share": "손실 보완 비율",
   "Concealed share is concealed frames divided by decoded and concealed frames; it is not a listening-quality measure.": "보완 프레임을 디코딩 및 보완 프레임 합계로 나눈 값이며 청취 품질 지표가 아닙니다.",

@@ -111,6 +111,8 @@
   "Clock drift": "クロックドリフト",
   "Computer address": "パソコンのアドレス",
   "Computer address: {p0}": "パソコンのアドレス：{p0}",
+  "Computer address copied.": "パソコンのアドレスをコピーしました。",
+  "Copy unavailable. Select the address instead.": "コピーできません。アドレスを選択してください。",
   "Concealed frames": "欠損補完フレーム",
   "Concealed share": "欠損補完の割合",
   "Concealed share is concealed frames divided by decoded and concealed frames; it is not a listening-quality measure.": "欠損補完フレームをデコードと補完の合計で割った値です。聴感品質の指標ではありません。",

@@ -111,6 +111,8 @@
   "Clock drift": "时钟漂移",
   "Computer address": "电脑地址",
   "Computer address: {p0}": "电脑地址：{p0}",
+  "Computer address copied.": "电脑地址已复制。",
+  "Copy unavailable. Select the address instead.": "无法复制，请改为手动选择地址。",
   "Concealed frames": "丢包补偿帧",
   "Concealed share": "补偿帧占比",
   "Concealed share is concealed frames divided by decoded and concealed frames; it is not a listening-quality measure.": "补偿帧占比为补偿帧数除以解码帧数与补偿帧数之和，不代表听音质量。",

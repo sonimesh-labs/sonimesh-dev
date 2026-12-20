@@ -111,6 +111,8 @@
   "Clock drift": "Deriva de reloj",
   "Computer address": "Dirección del equipo",
   "Computer address: {p0}": "Dirección del equipo: {p0}",
+  "Computer address copied.": "Dirección del equipo copiada.",
+  "Copy unavailable. Select the address instead.": "No se pudo copiar. Selecciona la dirección.",
   "Concealed frames": "Tramas compensadas",
   "Concealed share": "Proporción compensada",
   "Concealed share is concealed frames divided by decoded and concealed frames; it is not a listening-quality measure.": "Es la proporción de tramas compensadas sobre decodificadas y compensadas; no mide la calidad de escucha.",

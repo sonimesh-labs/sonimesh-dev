@@ -305,7 +305,8 @@ button, a, select, input, textarea { transition: background-color 140ms ease, bo
   text-align: center;
 }
 .connection-instruction { color: var(--ink-soft); font-size: 12px; text-align: center; }
-.invitation-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 16px; }
+.invitation-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 8px; }
+.copy-address { display: inline-flex; align-items: center; gap: 6px; }
 .invitation-fallback { width: 100%; text-align: left; }
 .invitation-fallback label { display: block; margin-bottom: 5px; color: var(--muted); font-size: 11.5px; }
 .invitation-fallback textarea { min-height: 76px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; line-height: 1.45; resize: vertical; }

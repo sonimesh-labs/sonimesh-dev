@@ -81,6 +81,7 @@ const connectionHeading = ref<HTMLElement | null>(null)
 const connectionOptions = ref(false)
 const copyFailed = ref(false)
 const copying = ref(false)
+const copyingAddress = ref(false)
 const qr = ref<string | null>(null)
 const qrFailed = ref(false)
 const volumeDraft = ref<number | null>(null)
@@ -735,6 +736,22 @@ async function copyInvitation() {
     }
   } finally { copying.value = false }
 }
+
+async function copyAddress() {
+  const address = invitationHost.value
+  if (!address || copyingAddress.value) return
+  copyingAddress.value = true
+  try {
+    await navigator.clipboard.writeText(address)
+    if (!disposed && invitationHost.value === address) {
+      notify('success', t('Computer address copied.'))
+    }
+  } catch {
+    if (!disposed && invitationHost.value === address) {
+      notify('error', t('Copy unavailable. Select the address instead.'), { duration: 7000 })
+    }
+  } finally { copyingAddress.value = false }
+}
 </script>
 
 <template>
@@ -857,10 +874,10 @@ async function copyInvitation() {
                 </div>
                 <p class="connection-instruction">{{ t('On your phone, choose “Connect computer”.') }}</p>
                 <div class="invitation-actions">
-                  <button v-if="payload" class="text-button" :disabled="working || copying" :aria-busy="copying" @click="copyInvitation"><span v-if="copying" class="progress-ring small" aria-hidden="true"></span>{{ t("Copy invitation instead") }}</button>
-                  <button v-if="!preview" class="text-button" :disabled="working" @click="changeAddress">{{ t("Change network") }}</button>
+                  <button v-if="payload" class="button secondary" :disabled="working || copying" :aria-busy="copying" @click="copyInvitation"><span v-if="copying" class="progress-ring small" aria-hidden="true"></span>{{ t("Copy invitation instead") }}</button>
+                  <button v-if="!preview" class="button secondary" :disabled="working" @click="changeAddress">{{ t("Change network") }}</button>
                 </div>
-                <p v-if="!preview && invitationHost" class="small-copy">{{ t("Computer address: {p0}", { p0: invitationHost }) }}</p>
+                <button v-if="!preview && invitationHost" type="button" class="text-button copy-address" :disabled="working || copyingAddress" :aria-busy="copyingAddress" @click="copyAddress"><span v-if="copyingAddress" class="progress-ring small" aria-hidden="true"></span>{{ t("Computer address: {p0}", { p0: invitationHost }) }}</button>
                 <div v-if="payload && copyFailed" class="invitation-fallback">
                   <label for="invitation-text">{{ t('Select invitation') }}</label><textarea id="invitation-text" readonly spellcheck="false" :aria-label="t('Connection invitation')" :value="payload" @focus="($event.target as HTMLTextAreaElement).select()" />
                 </div>

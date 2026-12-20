@@ -775,6 +775,31 @@ describe('receiver app', () => {
     await wrapper.get('.toast-close').trigger('click')
     expect(wrapper.find('.toast').exists()).toBe(false)
   })
+  it('copies the computer address from the connection card', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText } } }))
+    const wrapper = mount(App)
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'Computer address: 192.168.1.5')!.trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledExactlyOnceWith('192.168.1.5')
+    expect(wrapper.get('.toast-success').text()).toContain('Computer address copied.')
+  })
+  it('reports when the computer address cannot be copied', async () => {
+    vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) } } }))
+    const wrapper = mount(App)
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'Computer address: 192.168.1.5')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.toast-error').text()).toContain('Copy unavailable. Select the address instead.')
+  })
+  it('presents invitation copy and network change as secondary actions', async () => {
+    const wrapper = mount(App)
+    await flushPromises()
+    const actions = wrapper.get('.invitation-actions').findAll('button')
+    expect(actions.map(action => action.text())).toEqual(['Copy invitation instead', 'Change network'])
+    expect(actions.every(action => action.classes().includes('secondary'))).toBe(true)
+  })
   it('pauses notification dismissal while hovered or focused', async () => {
     vi.useFakeTimers()
     try {

@@ -111,6 +111,8 @@
   "Clock drift": "Clock drift",
   "Computer address": "Computer address",
   "Computer address: {p0}": "Computer address: {p0}",
+  "Computer address copied.": "Computer address copied.",
+  "Copy unavailable. Select the address instead.": "Copy unavailable. Select the address instead.",
   "Concealed frames": "Concealed frames",
   "Concealed share": "Concealed share",
   "Concealed share is concealed frames divided by decoded and concealed frames; it is not a listening-quality measure.": "Concealed share is concealed frames divided by decoded and concealed frames; it is not a listening-quality measure.",
