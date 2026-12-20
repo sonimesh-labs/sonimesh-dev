@@ -17,8 +17,10 @@ production peer authentication. See [Security](security-model.md).
    **Create connection code**.
 5. Open **SoniMesh** on Android, choose **Connect computer**, and scan the code.
    Alternatively, copy the invitation on Windows and paste it on Android.
+   Selecting the displayed computer address on either screen copies it.
 6. Check the target address, tap **Start sharing**, and grant the system
-   permissions. Importing an invitation does not start audio capture.
+   permissions. Importing an invitation does not start audio capture. The
+   Android ready screen can forget the saved computer when you want to switch.
 7. Play audio in an application that permits playback capture. Windows provides
    one **Audio output** selector and **Phone audio** volume and mute controls.
    The default output follows Windows; selecting a device uses that device.
@@ -38,6 +40,10 @@ Connection help is available on both screens. Windows help also offers an output
 test tone after disconnecting. Experimental settings and counters are accessible
 through **Developer tools** in help. The separate **SoniMesh Capture** APK is a
 capture-only developer tool and does not send audio.
+
+In the Windows app, **Ctrl+,** opens settings, **Ctrl+Shift+M** mutes or unmutes
+phone audio during a local-network session, and **F5** refreshes the connection.
+These shortcuts are listed in connection help.
 
 ## Tray and Windows startup
 
