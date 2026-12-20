@@ -1171,7 +1171,7 @@ fn repair_autostart_command() -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn desktop_select_output(
     state: tauri::State<'_, Mutex<ShellState>>,
     device_id: Option<String>,
@@ -1187,7 +1187,7 @@ fn desktop_select_output(
     DesktopSnapshot::from_state(&mut state)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn desktop_refresh_output_devices(
     state: tauri::State<'_, Mutex<ShellState>>,
 ) -> Result<DesktopSnapshot, String> {
@@ -1224,7 +1224,7 @@ async fn desktop_test_output(state: tauri::State<'_, Mutex<ShellState>>) -> Resu
     .map_err(|_| "The output test could not complete.".to_owned())?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn desktop_lab_start(
     app: AppHandle,
     host: String,
@@ -1285,7 +1285,7 @@ fn start_lab_receiver(app: &AppHandle, options: LabStartOptions) -> Result<LabSn
         .map_err(|error| error.to_owned())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn desktop_lab_stop(
     app: AppHandle,
     state: tauri::State<'_, Mutex<ShellState>>,
@@ -1312,7 +1312,7 @@ fn desktop_lab_control(
     Ok(state.lab.refresh())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn desktop_lab_switch_output(
     state: tauri::State<'_, Mutex<ShellState>>,
     output_id: Option<String>,
@@ -1332,7 +1332,7 @@ fn desktop_lab_switch_output(
         .map_err(str::to_owned)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn desktop_lab_hosts() -> Result<Vec<String>, String> {
     discover_lab_hosts()
 }
