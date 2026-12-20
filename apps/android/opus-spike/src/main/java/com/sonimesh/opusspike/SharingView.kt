@@ -32,6 +32,7 @@ internal class SharingView(
     private val onPhoneAudio: (Boolean) -> Unit,
     private val onMuted: (Boolean) -> Unit,
     private val onCopyAddress: (String) -> Unit,
+    private val onForget: () -> Unit,
     private val onSettings: () -> Unit,
 ) {
     private val dark = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
@@ -72,6 +73,7 @@ internal class SharingView(
     private val change = button(R.string.change_computer, false, onScan)
     private var mutedSending = false
     private val muteToggle = button(R.string.mute_sender, false) { onMuted(!mutedSending) }
+    private val forget = button(R.string.forget_computer, false, onForget)
     private val settings = button(R.string.open_app_settings, false, onSettings)
     private val destination = LinearLayout(activity)
     private val statusIcon = ImageView(activity).apply {
@@ -156,6 +158,7 @@ internal class SharingView(
         hero.addView(muteToggle, full(6))
         hero.addView(paste, full(6))
         hero.addView(change, full(6))
+        hero.addView(forget, full(6))
         root.addView(hero, full(10))
         val footer = LinearLayout(activity).apply { gravity = Gravity.BOTTOM }
         val helpButton = button(R.string.help_action, false) { showHelp() }
@@ -221,6 +224,7 @@ internal class SharingView(
         primary.alpha = if (primary.isEnabled) 1f else .55f
         settings.visibility = if (!busy && phase == SharingPhase.Attention && sharingPermission(rawMessage) != null) View.VISIBLE else View.GONE
         change.visibility = if (hasInvitation && !busy) View.VISIBLE else View.GONE
+        forget.visibility = if (hasInvitation && !busy) View.VISIBLE else View.GONE
         paste.visibility = if (!busy && !hasInvitation) View.VISIBLE else View.GONE
         this.mutedSending = mutedSending
         val canToggleMute = phase == SharingPhase.Sharing || phase == SharingPhase.Silent || phase == SharingPhase.Reconnecting

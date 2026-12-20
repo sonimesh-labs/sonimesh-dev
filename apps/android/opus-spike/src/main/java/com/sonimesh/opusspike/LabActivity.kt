@@ -604,6 +604,7 @@ open class LabActivity : Activity() {
                         ClipData.newPlainText(getString(R.string.app_name), address))
                     Toast.makeText(this, R.string.address_copied, Toast.LENGTH_SHORT).show()
                 },
+                onForget = { if (LabStatus.captureAdmission.canBegin()) clearSavedLabSetup() },
                 onSettings = { openSharingSettings() },
             )
             setContentView(FrameLayout(this).apply {

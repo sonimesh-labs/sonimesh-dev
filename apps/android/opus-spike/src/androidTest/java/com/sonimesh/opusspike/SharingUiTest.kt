@@ -83,6 +83,22 @@ class SharingUiTest {
         }
     }
 
+    @Test fun forgettingComputerClearsTheSavedInvitation() {
+        ActivityScenario.launch(SharingActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.applyScannedInvitation(invitation("192.168.1.7"))
+                assertTrue(visibleText(activity, "Computer · 192.168.1.7"))
+                findButton(activity, "Forget computer").performClick()
+                assertFalse(visibleText(activity, "Computer · 192.168.1.7"))
+                assertTrue(visibleText(activity, "Connect computer"))
+                assertNull(
+                    instrumentation.targetContext.getSharedPreferences("SharingActivity", Context.MODE_PRIVATE)
+                        .getString("sharingInvitation", null),
+                )
+            }
+        }
+    }
+
     @Test fun shareIntentImportsWithoutStarting() {
         val intent = Intent(instrumentation.targetContext, SharingActivity::class.java).apply {
             action = Intent.ACTION_SEND
