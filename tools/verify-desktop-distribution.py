@@ -14,6 +14,9 @@ PLATFORMS = {
     "linux-x64": ("x86_64-unknown-linux-gnu", ".deb", "-portable.tar.gz"),
     "macos-arm64": ("aarch64-apple-darwin", ".dmg", "-portable.tar.gz"),
 }
+VERSION_PATTERN = re.compile(
+    r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
+)
 
 
 def verify(directory: Path, commit: str, platform: str):
@@ -26,7 +29,7 @@ def verify(directory: Path, commit: str, platform: str):
         raise ValueError("Unexpected distribution metadata")
     target, installer, archive = PLATFORMS[platform]
     version = info.get("version", "")
-    if info.get("target") != target or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+    if info.get("target") != target or not VERSION_PATTERN.fullmatch(version):
         raise ValueError("Unexpected distribution platform or version")
     stem = f"SoniMesh-{version}-lab-{commit[:7]}-{platform}"
     expected = {"BUILD-INFO.json", "README.txt", stem + installer, stem + archive}
@@ -55,9 +58,9 @@ class DistributionTests(unittest.TestCase):
             directory = Path(temporary)
             (directory / "BUILD-INFO.json").write_text(json.dumps({"schemaVersion": 1, "commit": commit,
                 "workingTreeDirty": False, "distribution": "controlled-lab",
-                "version": "0.1.0", "target": "x86_64-pc-windows-msvc"}), encoding="utf-8")
-            portable = "SoniMesh-0.1.0-lab-1111111-windows-x64-portable.zip"
-            for name in ("README.txt", "SoniMesh-0.1.0-lab-1111111-windows-x64-setup.exe", portable):
+                "version": "0.1.0-alpha.2", "target": "x86_64-pc-windows-msvc"}), encoding="utf-8")
+            portable = "SoniMesh-0.1.0-alpha.2-lab-1111111-windows-x64-portable.zip"
+            for name in ("README.txt", "SoniMesh-0.1.0-alpha.2-lab-1111111-windows-x64-setup.exe", portable):
                 (directory / name).write_bytes(b"fixture")
             sums = "".join(f"{hashlib.sha256(file.read_bytes()).hexdigest()}  {file.name}\n" for file in sorted(directory.iterdir()))
             (directory / "SHA256SUMS").write_text(sums, encoding="ascii")

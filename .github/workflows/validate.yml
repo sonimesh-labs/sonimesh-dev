@@ -41,6 +41,8 @@ env:
   # clippy steps that compile the native opus-codec-prototype member and the
   # fuzz smoke step that compiles the native opus decode fuzz target.
   CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+  # Release tags carry their prerelease version into packaged filenames.
+  SONIMESH_BUILD_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
 
 jobs:
   checks:

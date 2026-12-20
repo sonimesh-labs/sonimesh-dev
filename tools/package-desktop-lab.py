@@ -5,7 +5,9 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tarfile
@@ -14,6 +16,16 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
 SHELL = ROOT / "apps/desktop-ui/src-tauri"
+VERSION_PATTERN = re.compile(
+    r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
+)
+
+
+def distribution_version(base_version: str) -> str:
+    version = os.environ.get("SONIMESH_BUILD_VERSION", "").strip() or base_version
+    if not VERSION_PATTERN.fullmatch(version):
+        raise ValueError(f"Invalid distribution version: {version!r}")
+    return version
 
 
 def main():
@@ -33,7 +45,11 @@ def main():
     platform, pattern = platforms[target]
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip())
-    version = json.loads((SHELL / "tauri.conf.json").read_text(encoding="utf-8"))["version"]
+    base_version = json.loads((SHELL / "tauri.conf.json").read_text(encoding="utf-8"))["version"]
+    try:
+        version = distribution_version(base_version)
+    except ValueError as error:
+        parser.error(str(error))
     stem = f"SoniMesh-{version}-lab-{commit[:7]}-{platform}"
     bundles = list((SHELL / "target/release/bundle").glob(pattern))
     if len(bundles) != 1 or bundles[0].stat().st_size == 0:

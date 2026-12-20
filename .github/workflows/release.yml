@@ -72,6 +72,10 @@ jobs:
                 echo "Release asset still contains the lab marker: $source" >&2
                 exit 1
               fi
+              if [[ "$file_name" == SoniMesh-* && "$file_name" != "SoniMesh-${GITHUB_REF_NAME}-"* ]]; then
+                echo "Release asset filename does not contain the tag version: $source" >&2
+                exit 1
+              fi
               destination="release/${file_name}"
               if [[ -e "$destination" ]]; then
                 echo "Release asset name collision: $destination" >&2

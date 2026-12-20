@@ -12,6 +12,9 @@ on:
 permissions:
   contents: read
 
+env:
+  SONIMESH_BUILD_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+
 jobs:
   desktop:
     name: Verify ${{ matrix.platform }} package
@@ -65,8 +68,11 @@ jobs:
         run: |
           $android = Get-Content .dev/package-inputs/android/output-metadata.json -Raw | ConvertFrom-Json
           if ($android.elements.Count -ne 1 -or $android.elements[0].outputFile -ne 'opus-spike-debug.apk') { throw 'Unexpected Android build metadata.' }
-          $version = $android.elements[0].versionName
-          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid Android version.' }
+          $baseVersion = $android.elements[0].versionName
+          if ($baseVersion -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid Android version.' }
+          $version = $env:SONIMESH_BUILD_VERSION
+          if (-not $version) { $version = $baseVersion }
+          if ($version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$') { throw 'Invalid distribution version.' }
           $shortCommit = $env:GITHUB_SHA.Substring(0, 7)
           New-Item -ItemType Directory -Path .dev/android-distribution -ErrorAction Stop | Out-Null
           $apk = ".dev/android-distribution/SoniMesh-$version-lab-$shortCommit-android-debug.apk"

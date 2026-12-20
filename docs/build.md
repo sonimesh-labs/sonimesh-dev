@@ -118,14 +118,19 @@ packaging chain as a manual build. After every required job succeeds, CI creates
 a GitHub Release containing the platform files as independent assets plus one
 global `SHA256SUMS`. There is no outer wrapper archive; the Windows portable ZIP
 and Linux/macOS portable tar.gz files remain because they are product formats.
-Tags that contain a hyphen, such as `0.1.0-alpha.1`, are marked as prereleases.
+Tags that contain a hyphen, such as `0.1.0-alpha.2`, are marked as prereleases.
+Installers, portable archives, and the standalone Android APK include the full
+tag version in their filenames, for example
+`SoniMesh-0.1.0-alpha.2-windows-x64-setup.exe` and
+`SoniMesh-0.1.0-alpha.2-android-debug.apk`.
 
 Release assets remain available after the shorter-lived Actions artifacts
 expire. Files from each matching `sonimesh-<platform>-<full commit>` artifact
 are uploaded directly, except for the per-artifact `README.txt`,
 `BUILD-INFO.json`, and `SHA256SUMS` metadata. Release filenames omit the short
-commit and `-lab-` marker because the Release tag and notes already identify the
-source and test status. Re-running CI for an existing tag replaces that tag's
+commit and `-lab-` marker because the tag version and Release notes identify the
+source and test status. Raw helper binaries from the combined lab keep their
+runtime filenames. Re-running CI for an existing tag replaces that tag's
 previous Release. Verify the downloaded files against the global `SHA256SUMS`.
 
 ## Manual CI test packages

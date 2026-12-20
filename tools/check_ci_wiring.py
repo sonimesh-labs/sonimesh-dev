@@ -80,6 +80,7 @@ VALIDATION_CONCURRENCY_GROUP = (
 )
 BUILD_CONCURRENCY_GROUP = "sonimesh-build-${{ github.ref }}"
 RELEASE_CONCURRENCY_GROUP = "sonimesh-release-${{ github.ref }}"
+RELEASE_VERSION_ENV = "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
 
 
 def discover_tools() -> list[str]:
@@ -276,6 +277,9 @@ def ci_wiring_errors(ci_text: str) -> list[str]:
         if task not in gradle_tasks:
             errors.append(f"CI is missing Gradle task: {task}")
     workflow = yaml.load(ci_text, Loader=WorkflowLoader)
+    env = workflow.get("env")
+    if not isinstance(env, dict) or env.get("SONIMESH_BUILD_VERSION") != RELEASE_VERSION_ENV:
+        errors.append("Validation CI must export the tagged build version")
     errors.extend(ci_trigger_errors(workflow))
     errors.extend(
         workflow_concurrency_errors(
@@ -357,6 +361,9 @@ def package_wiring_errors(package_text: str) -> list[str]:
     errors: list[str] = []
     if workflow.get("name") != PACKAGE_NAME:
         errors.append(f"Package workflow must be named {PACKAGE_NAME}")
+    env = workflow.get("env")
+    if not isinstance(env, dict) or env.get("SONIMESH_BUILD_VERSION") != RELEASE_VERSION_ENV:
+        errors.append("Package CI must export the tagged build version")
     triggers = workflow.get("on")
     if not isinstance(triggers, dict) or set(triggers) != {"workflow_call"}:
         errors.append("Package workflow must remain reusable-only")
@@ -473,6 +480,11 @@ def release_wiring_errors(release_text: str) -> list[str]:
         errors.append("GitHub Release filenames must omit the short commit")
     if '"${file_name//-lab-/-}"' not in release_scripts:
         errors.append("GitHub Release filenames must omit the lab marker")
+    if (
+        "SoniMesh-${GITHUB_REF_NAME}-" not in release_scripts
+        or "Release asset filename does not contain the tag version" not in release_scripts
+    ):
+        errors.append("GitHub Release filenames must contain the tag version")
     if "gh release delete" not in release_scripts:
         errors.append("GitHub Release must replace an existing release")
     return errors
@@ -513,6 +525,7 @@ def wired_ci_document() -> dict:
     lines.append("./gradlew " + " ".join(GRADLE_TASKS) + " --no-daemon")
     return {
         "name": VALIDATION_NAME,
+        "env": {"SONIMESH_BUILD_VERSION": RELEASE_VERSION_ENV},
         "on": {
             "push": {"branches": ["main"]},
             "pull_request": None,
@@ -588,6 +601,7 @@ def wired_package_document() -> dict:
     matrix = "${{ fromJSON(inputs.include_macos && '[]' || '[]') }}"
     return {
         "name": PACKAGE_NAME,
+        "env": {"SONIMESH_BUILD_VERSION": RELEASE_VERSION_ENV},
         "on": {
             "workflow_call": {
                 "inputs": {
@@ -643,6 +657,10 @@ def wired_release_document() -> dict:
                             "short_sha=\"${GITHUB_SHA:0:7}\"\n"
                             'file_name="${file_name//-$short_sha-/-}"\n'
                             'file_name="${file_name//-lab-/-}"\n'
+                            'if [[ "$file_name" == SoniMesh-* && "$file_name" != "SoniMesh-${GITHUB_REF_NAME}-"* ]]; then\n'
+                            '  echo "Release asset filename does not contain the tag version: $source" >&2\n'
+                            '  exit 1\n'
+                            'fi\n'
                             'cp "$source" "release/$destination"'
                         ),
                     },
@@ -829,6 +847,10 @@ class CiWiringTests(unittest.TestCase):
         self.assertIn("Validation CI must be named Validation CI", self.errors())
         self.assertIn("Build CI must be named Build CI", self.build_errors())
 
+    def test_ci_must_export_tagged_build_version(self) -> None:
+        self.workflow["env"].pop("SONIMESH_BUILD_VERSION")
+        self.assertIn("Validation CI must export the tagged build version", self.errors())
+
     def test_cargo_building_without_running_tests_is_not_a_gate(self) -> None:
         command = "cargo test --locked --workspace --all-targets --all-features"
         self.step["run"] = self.step["run"].replace(command, command + " --no-run")
@@ -898,6 +920,10 @@ class CiWiringTests(unittest.TestCase):
     def test_package_workflow_fixture_is_valid(self) -> None:
         self.assertEqual(package_wiring_errors(wired_package_text()), [])
 
+    def test_package_must_export_tagged_build_version(self) -> None:
+        self.package["env"].pop("SONIMESH_BUILD_VERSION")
+        self.assertIn("Package CI must export the tagged build version", self.package_errors())
+
     def test_release_workflow_fixture_is_valid(self) -> None:
         self.assertEqual(release_wiring_errors(wired_release_text()), [])
 
@@ -965,6 +991,15 @@ class CiWiringTests(unittest.TestCase):
         )
         self.assertIn(
             "GitHub Release filenames must omit the lab marker",
+            self.release_errors(),
+        )
+
+    def test_release_filenames_must_include_tag_version(self) -> None:
+        self.release["jobs"]["release"]["steps"][1]["run"] = (
+            'cp "$source" "release/$destination"\n'
+        )
+        self.assertIn(
+            "GitHub Release filenames must contain the tag version",
             self.release_errors(),
         )
 
