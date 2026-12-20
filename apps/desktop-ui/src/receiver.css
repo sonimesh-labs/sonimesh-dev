@@ -390,6 +390,7 @@ input[type="range"] { width: 100%; min-width: 0; height: 26px; margin: 0; accent
 
 .bluetooth-card { display: grid; align-content: start; gap: 12px; }
 .bluetooth-heading { display: flex; align-items: flex-start; gap: 10px; }
+.bluetooth-heading h1:focus, .bluetooth-heading h1:focus-visible { outline: none; }
 .bluetooth-symbol {
   width: 36px;
   height: 36px;
