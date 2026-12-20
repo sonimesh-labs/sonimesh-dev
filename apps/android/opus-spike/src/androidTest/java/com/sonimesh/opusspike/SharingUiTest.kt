@@ -3,6 +3,7 @@ package com.sonimesh.opusspike
 import android.Manifest
 import android.app.Activity
 import android.app.Instrumentation
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -65,6 +66,19 @@ class SharingUiTest {
             scenario.onActivity { activity ->
                 assertTrue(visibleText(activity, "Computer · 192.168.1.7"))
                 assertTrue(LabStatus.captureAdmission.canBegin())
+            }
+        }
+    }
+
+    @Test fun tappingTargetAddressCopiesIt() {
+        ActivityScenario.launch(SharingActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.applyScannedInvitation(invitation("192.168.1.7"))
+                val target = views(activity.window.decorView).filterIsInstance<TextView>()
+                    .first { it.isShown && it.text.toString() == "Computer · 192.168.1.7" }
+                assertTrue(target.performClick())
+                val clip = requireNotNull(activity.getSystemService(ClipboardManager::class.java).primaryClip)
+                assertEquals("192.168.1.7", clip.getItemAt(0).coerceToText(activity).toString())
             }
         }
     }

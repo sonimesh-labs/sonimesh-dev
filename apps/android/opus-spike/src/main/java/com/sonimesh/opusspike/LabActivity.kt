@@ -599,6 +599,11 @@ open class LabActivity : Activity() {
                     if (!muted && sharingGain == 0) startService(Intent(this, LabCaptureService::class.java)
                         .setAction(LabCaptureService.ACTION_SET_GAIN).putExtra(LabCaptureService.EXTRA_GAIN, DEFAULT_SENDER_GAIN))
                 },
+                onCopyAddress = { address ->
+                    getSystemService(ClipboardManager::class.java).setPrimaryClip(
+                        ClipData.newPlainText(getString(R.string.app_name), address))
+                    Toast.makeText(this, R.string.address_copied, Toast.LENGTH_SHORT).show()
+                },
                 onSettings = { openSharingSettings() },
             )
             setContentView(FrameLayout(this).apply {

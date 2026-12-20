@@ -66,6 +66,7 @@
     <string name="unmute_sender">Unmute sending</string>
     <string name="mute_sender">Mute sending</string>
     <string name="sender_muted">Sending is muted on this phone.</string>
+    <string name="address_copied">Computer address copied</string>
     <string name="sharing_duration">Sharing for %1$d s</string>
     <string name="text_check_the_desktop_ipv4_for_udp_separately_f9cb8"> Check the desktop IPv4 for UDP separately.</string>
     <string name="text_udp_uses_the_same_address_49bc2"> UDP uses the same address.</string>

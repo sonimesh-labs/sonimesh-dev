@@ -65,6 +65,7 @@
     <string name="unmute_sender">送信のミュートを解除</string>
     <string name="mute_sender">送信をミュート</string>
     <string name="sender_muted">このスマートフォンで送信をミュートしています。</string>
+    <string name="address_copied">パソコンのアドレスをコピーしました</string>
     <string name="sharing_duration">共有時間：%1$d 秒</string>
     <string name="text_check_the_desktop_ipv4_for_udp_separately_f9cb8">UDP 用 PC IPv4 を別途確認してください。</string>
     <string name="text_udp_uses_the_same_address_49bc2">UDP は同じアドレスを使用します。</string>

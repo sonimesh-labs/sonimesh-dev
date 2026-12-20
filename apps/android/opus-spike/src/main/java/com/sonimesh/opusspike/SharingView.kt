@@ -31,6 +31,7 @@ internal class SharingView(
     private val onTools: () -> Unit,
     private val onPhoneAudio: (Boolean) -> Unit,
     private val onMuted: (Boolean) -> Unit,
+    private val onCopyAddress: (String) -> Unit,
     private val onSettings: () -> Unit,
 ) {
     private val dark = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
@@ -90,6 +91,7 @@ internal class SharingView(
     }
     private var phoneAudio = false
     private var active = false
+    private var currentAddress = ""
     private var helpPhoneAudio: Switch? = null
     private var updatingPhoneAudio = false
     private var renderedPhase: SharingPhase? = null
@@ -137,7 +139,11 @@ internal class SharingView(
             background = rounded(surfaceSoft, 9)
             setPadding(dp(12), dp(10), dp(12), dp(10))
             isScreenReaderFocusable = true
+            setOnClickListener { copyAddress() }
+            setOnLongClickListener { copyAddress(); true }
         }
+        target.setOnClickListener { copyAddress() }
+        target.setOnLongClickListener { copyAddress(); true }
         destination.addView(label(activity.getString(R.string.target_caption), 10, muted, true))
         destination.addView(target, full(4))
         destination.addView(targetHint, full(3))
@@ -193,8 +199,14 @@ internal class SharingView(
             message.background = rounded(if (phase == SharingPhase.Attention) attentionSurface else soft, 12)
             renderedPhase = phase
         }
+        currentAddress = address
         updateText(target, if (busy && address.isEmpty()) activity.getString(R.string.developer_session) else if (hasInvitation || busy) activity.getString(R.string.target_address, address) else activity.getString(R.string.target_empty))
         destination.visibility = if (hasInvitation || busy) View.VISIBLE else View.GONE
+        val copyable = (hasInvitation || busy) && address.isNotEmpty()
+        destination.isClickable = copyable
+        destination.isLongClickable = copyable
+        target.isClickable = copyable
+        target.isLongClickable = copyable
         updateText(targetHint, activity.getString(if (hasInvitation) R.string.target_ready else R.string.target_hint))
         targetHint.visibility = if (busy) View.GONE else View.VISIBLE
         updateText(primary, activity.getString(when {
@@ -217,6 +229,10 @@ internal class SharingView(
         val showMuted = canToggleMute && mutedSending
         message.visibility = if (phase == SharingPhase.Attention || showMuted) View.VISIBLE else View.GONE
         updateText(message, if (phase == SharingPhase.Attention) activity.sharingError(rawMessage) else if (showMuted) activity.getString(R.string.sender_muted) else "")
+    }
+
+    private fun copyAddress() {
+        if (currentAddress.isNotEmpty()) onCopyAddress(currentAddress)
     }
 
     private fun showHelp() {

@@ -65,6 +65,7 @@
     <string name="unmute_sender">取消发送端静音</string>
     <string name="mute_sender">将发送端静音</string>
     <string name="sender_muted">已在这台手机上静音发送。</string>
+    <string name="address_copied">已复制电脑地址</string>
     <string name="sharing_duration">已分享 %1$d 秒</string>
     <string name="text_check_the_desktop_ipv4_for_udp_separately_f9cb8">请另行检查用于 UDP 的电脑 IPv4 地址。</string>
     <string name="text_udp_uses_the_same_address_49bc2">UDP 使用相同地址。</string>

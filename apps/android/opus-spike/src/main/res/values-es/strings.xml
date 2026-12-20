@@ -65,6 +65,7 @@
     <string name="unmute_sender">Activar sonido del envío</string>
     <string name="mute_sender">Silenciar envío</string>
     <string name="sender_muted">El envío está silenciado en este teléfono.</string>
+    <string name="address_copied">Dirección del equipo copiada</string>
     <string name="sharing_duration">Compartiendo durante %1$d s</string>
     <string name="text_check_the_desktop_ipv4_for_udp_separately_f9cb8">Comprueba por separado la IPv4 del PC para UDP.</string>
     <string name="text_udp_uses_the_same_address_49bc2">UDP usa la misma dirección.</string>

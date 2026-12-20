@@ -65,6 +65,7 @@
     <string name="unmute_sender">Ativar som do envio</string>
     <string name="mute_sender">Silenciar envio</string>
     <string name="sender_muted">O envio está silenciado neste celular.</string>
+    <string name="address_copied">Endereço do computador copiado</string>
     <string name="sharing_duration">Compartilhando há %1$d s</string>
     <string name="text_check_the_desktop_ipv4_for_udp_separately_f9cb8">Verifique separadamente o IPv4 do PC para UDP.</string>
     <string name="text_udp_uses_the_same_address_49bc2">UDP usa o mesmo endereço.</string>

@@ -65,6 +65,7 @@
     <string name="unmute_sender">전송 음소거 해제</string>
     <string name="mute_sender">전송 음소거</string>
     <string name="sender_muted">이 휴대폰에서 전송이 음소거되었습니다.</string>
+    <string name="address_copied">컴퓨터 주소를 복사했습니다</string>
     <string name="sharing_duration">공유 시간: %1$d초</string>
     <string name="text_check_the_desktop_ipv4_for_udp_separately_f9cb8">UDP용 PC IPv4를 별도로 확인하세요.</string>
     <string name="text_udp_uses_the_same_address_49bc2">UDP는 같은 주소를 사용합니다.</string>
