@@ -59,6 +59,8 @@
   "Attention": "Attention",
   "Audio is moving privately across your local network.": "Audio is moving privately across your local network.",
   "Audio output": "Audio output",
+  "Audio output: {p0}": "Audio output: {p0}",
+  "Change": "Change",
   "Audio recovery": "Audio recovery",
   "Authenticated": "Authenticated",
   "Authenticated transport counters": "Authenticated transport counters",

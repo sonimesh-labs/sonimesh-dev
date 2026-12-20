@@ -59,6 +59,8 @@
   "Attention": "Atención",
   "Audio is moving privately across your local network.": "El audio se transmite de forma privada por tu red local.",
   "Audio output": "Salida de audio",
+  "Audio output: {p0}": "Salida de audio: {p0}",
+  "Change": "Cambiar",
   "Audio recovery": "Recuperación de audio",
   "Authenticated": "Autenticado",
   "Authenticated transport counters": "Contadores de transporte autenticado",

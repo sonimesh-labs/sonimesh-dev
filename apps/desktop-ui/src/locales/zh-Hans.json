@@ -59,6 +59,8 @@
   "Attention": "需要处理",
   "Audio is moving privately across your local network.": "音频正在通过局域网私密传输。",
   "Audio output": "音频输出",
+  "Audio output: {p0}": "音频输出：{p0}",
+  "Change": "更改",
   "Audio recovery": "音频恢复",
   "Authenticated": "已认证",
   "Authenticated transport counters": "已认证传输计数",

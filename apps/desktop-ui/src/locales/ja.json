@@ -59,6 +59,8 @@
   "Attention": "要確認",
   "Audio is moving privately across your local network.": "音声をローカルネットワーク内でプライベートに転送中です。",
   "Audio output": "音声出力",
+  "Audio output: {p0}": "音声出力：{p0}",
+  "Change": "変更",
   "Audio recovery": "音声の復元",
   "Authenticated": "認証済み",
   "Authenticated transport counters": "認証済み転送のカウンター",

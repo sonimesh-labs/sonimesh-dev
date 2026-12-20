@@ -1103,6 +1103,15 @@ describe('receiver app', () => {
     expect(wrapper.text()).toContain('Connect your phone')
     expect(bridge.labStart).not.toHaveBeenCalled()
   })
+  it('shows the active output device in the session card and opens output selection', async () => {
+    snapshot.lab = receiving
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+    const activeOutput = wrapper.get('.output-card .active-output')
+    expect(activeOutput.text()).toContain('Audio output: System default output')
+    await activeOutput.get('button').trigger('click')
+    expect(wrapper.get('#output-settings').isVisible()).toBe(true)
+  })
   it('shows only the acknowledged output while a switch is pending', async () => {
     snapshot.lab = receiving
     bridge.labSwitchOutput.mockResolvedValue({ ...receiving, outputSwitch: { id: '1', status: 'pending' } })

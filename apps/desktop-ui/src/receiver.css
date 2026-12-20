@@ -369,6 +369,8 @@ input[aria-invalid="true"] { border-color: var(--danger); }
 
 .output-card { display: grid; gap: 8px; }
 .output-card select { min-height: 38px; font-size: 13px; }
+.active-output { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.active-output-label { min-width: 0; color: var(--muted); font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
 .output-row { display: flex; align-items: center; gap: 9px; }
 .output-symbol { width: 32px; height: 32px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 8px; color: var(--accent); background: var(--accent-soft); }
 .output-row h2 { font-size: 12.5px; font-weight: 650; }

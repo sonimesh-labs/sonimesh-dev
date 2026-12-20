@@ -869,6 +869,10 @@ async function copyInvitation() {
           <div v-if="outputInventoryError || !snapshot.outputDevices.length" class="output-notice" :role="outputInventoryError ? 'alert' : 'status'"><p class="small-copy">{{ t(outputInventoryError || 'No output devices found. Connect an output device, then refresh.') }}</p><button class="text-button" :disabled="working || preview" @click="refreshOutputDevices">{{ t("Refresh outputs") }}</button></div>
           <p v-if="!lab.running && snapshot.output.selectionFallback" class="small-copy">{{ t("Your saved output is unavailable. Using {p0}.", { p0: actualOutput }) }}</p>
 
+          <div v-if="lab.sessionActive" class="active-output">
+            <span class="active-output-label">{{ t("Audio output: {p0}", { p0: actualOutput }) }}</span>
+            <button type="button" class="text-button" :disabled="working || preview" @click="toggleOutput">{{ t("Change") }}</button>
+          </div>
           <div v-if="lab.sessionActive" class="phone-volume">
             <div class="volume-title"><label for="phone-volume">{{ t("Phone audio") }}</label><output for="phone-volume">{{ percent(volume) }}</output></div>
             <div class="volume-controls">
