@@ -277,6 +277,7 @@
   "Jitter drops": "ジッターによる破棄",
   "Jitter scheduling": "ジッター制御",
   "Keep both devices on the same local network.": "両方のデバイスを同じローカルネットワークに接続してください。",
+  "Keyboard shortcuts: Ctrl+, Settings · Ctrl+Shift+M Mute · F5 Refresh": "ショートカット：Ctrl+, 設定 · Ctrl+Shift+M ミュート · F5 更新",
   "Keep this output": "この出力を固定",
   "Keep this window open while the sender verifies the invitation.": "送信側が招待を確認する間、このウィンドウを開いたままにしてください。",
   "Keep your phone and computer on the same network.": "スマートフォンとパソコンを同じネットワークに接続してください。",

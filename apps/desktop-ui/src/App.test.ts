@@ -800,6 +800,42 @@ describe('receiver app', () => {
     expect(actions.map(action => action.text())).toEqual(['Copy invitation instead', 'Change network'])
     expect(actions.every(action => action.classes().includes('secondary'))).toBe(true)
   })
+  it('opens settings with Ctrl+,', async () => {
+    const wrapper = mount(App, { attachTo: document.body })
+    await flushPromises()
+    const event = new KeyboardEvent('keydown', { key: ',', code: 'Comma', ctrlKey: true, cancelable: true })
+    window.dispatchEvent(event)
+    await flushPromises()
+    expect(event.defaultPrevented).toBe(true)
+    expect(wrapper.find('#settings-dialog').exists()).toBe(true)
+  })
+  it('toggles phone audio mute with Ctrl+Shift+M', async () => {
+    snapshot.lab = receiving
+    bridge.labControl.mockResolvedValue({ ...receiving, muted: true })
+    const wrapper = mount(App)
+    await flushPromises()
+    const event = new KeyboardEvent('keydown', { key: 'M', code: 'KeyM', ctrlKey: true, shiftKey: true, cancelable: true })
+    window.dispatchEvent(event)
+    await flushPromises()
+    expect(event.defaultPrevented).toBe(true)
+    expect(bridge.labControl).toHaveBeenCalledExactlyOnceWith(null, true, undefined)
+  })
+  it('refreshes the connection with F5', async () => {
+    const wrapper = mount(App)
+    await flushPromises()
+    expect(bridge.snapshot).toHaveBeenCalledTimes(1)
+    const event = new KeyboardEvent('keydown', { key: 'F5', cancelable: true })
+    window.dispatchEvent(event)
+    await flushPromises()
+    expect(event.defaultPrevented).toBe(true)
+    expect(bridge.snapshot).toHaveBeenCalledTimes(2)
+  })
+  it('lists keyboard shortcuts in help', async () => {
+    const wrapper = mount(App)
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'No sound? Get help')!.trigger('click')
+    expect(wrapper.get('#connection-help').text()).toContain('Keyboard shortcuts: Ctrl+, Settings · Ctrl+Shift+M Mute · F5 Refresh')
+  })
   it('pauses notification dismissal while hovered or focused', async () => {
     vi.useFakeTimers()
     try {

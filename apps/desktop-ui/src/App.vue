@@ -201,6 +201,7 @@ function startDesktopWindowDrag(event: MouseEvent) {
 
 onBeforeUnmount(() => {
   disposed = true
+  window.removeEventListener('keydown', onGlobalKeydown)
   document.removeEventListener('pointerdown', closeOutputOnOutsidePress)
   unlistenOpenSettings?.()
   for (const toast of toasts.value) {
@@ -475,7 +476,34 @@ async function consumePendingOpenSettings() {
   }
 }
 
+function onGlobalKeydown(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.altKey || event.metaKey) return
+  if (event.ctrlKey && !event.shiftKey && (event.key === ',' || event.code === 'Comma')) {
+    event.preventDefault()
+    if (!settingsOpen.value) void openSettings()
+    return
+  }
+  if (event.ctrlKey && event.shiftKey && (event.key.toLowerCase() === 'm' || event.code === 'KeyM')) {
+    event.preventDefault()
+    if (
+      !bluetoothOpen.value
+      && available.value
+      && snapshot.value
+      && !snapshotError.value
+      && lab.value.sessionActive
+      && !working.value
+      && lab.value.muted != null
+    ) void toggleMute()
+    return
+  }
+  if (event.key === 'F5') {
+    event.preventDefault()
+    void refresh()
+  }
+}
+
 onMounted(() => {
+  window.addEventListener('keydown', onGlobalKeydown)
   void desktopBridge.startupContext().then(context => {
     if (!disposed) startupContext.value = context
   }).catch(() => {
@@ -948,6 +976,7 @@ async function copyAddress() {
         <p v-if="outputTestStatus" class="small-copy" role="status">{{ t(outputTestStatus) }}</p>
         <p class="small-copy">{{ t("Silence can have several causes. Some apps and protected content do not allow audio capture.") }}</p>
         <button v-if="available && !snapshotError && !preview && !lab.sessionActive && !bluetoothOpen" class="text-button" :disabled="working" aria-controls="connection-options" :aria-expanded="choosingNetwork" @click="changeAddress">{{ t("Change network") }}</button>
+        <p class="small-copy">{{ t('Keyboard shortcuts: Ctrl+, Settings · Ctrl+Shift+M Mute · F5 Refresh') }}</p>
         <p class="developer-link"><a class="text-button" href="?tools=1">{{ t("Developer tools") }}</a></p>
       </section>
     </div>
