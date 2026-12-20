@@ -836,6 +836,13 @@ describe('receiver app', () => {
     await wrapper.findAll('button').find(button => button.text() === 'No sound? Get help')!.trigger('click')
     expect(wrapper.get('#connection-help').text()).toContain('Keyboard shortcuts: Ctrl+, Settings · Ctrl+Shift+M Mute · F5 Refresh')
   })
+  it('shows the local-network footer label without a static status dot', async () => {
+    const wrapper = mount(App)
+    await flushPromises()
+    const footer = wrapper.get('.receiver-footer')
+    expect(footer.text()).toContain('Local network')
+    expect(footer.find('.local-network i').exists()).toBe(false)
+  })
   it('pauses notification dismissal while hovered or focused', async () => {
     vi.useFakeTimers()
     try {

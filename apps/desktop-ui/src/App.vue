@@ -952,7 +952,7 @@ async function copyAddress() {
 
     <footer v-if="snapshot && !bluetoothOpen" class="receiver-footer">
       <button ref="helpButton" class="text-button" :aria-expanded="help" aria-controls="connection-help" @click="toggleHelp">{{ t("No sound? Get help") }}</button>
-      <span class="local-network"><i aria-hidden="true"></i>{{ t("Local network") }}</span>
+      <span class="local-network">{{ t("Local network") }}</span>
     </footer>
     </div>
 

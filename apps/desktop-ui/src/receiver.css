@@ -445,8 +445,7 @@ input[type="range"] { width: 100%; min-width: 0; height: 26px; margin: 0; accent
   color: var(--muted);
   font-size: 11px;
 }
-.local-network { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
-.local-network i { width: 5px; height: 5px; border-radius: 50%; background: var(--muted-quiet); }
+.local-network { display: inline-flex; align-items: center; white-space: nowrap; }
 
 .modal-backdrop {
   position: fixed;
@@ -588,6 +587,6 @@ input[type="range"] { width: 100%; min-width: 0; height: 26px; margin: 0; accent
 
 @media (forced-colors: active) {
   .receiver-card, .button, .sound-button, .toolbar-action, .menu-item, .window-control { border: 1px solid ButtonText; }
-  .toolbar-status i, .local-network i { background: CanvasText; }
+  .toolbar-status i { background: CanvasText; }
   .connection-qr { forced-color-adjust: none; }
 }
